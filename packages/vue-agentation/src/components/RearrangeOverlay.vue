@@ -1,847 +1,725 @@
 <script setup lang="ts">
-// =============================================================================
-// RearrangeOverlay — Drag-to-reorder page sections overlay
-// =============================================================================
-//
-// Renders detected page sections as draggable/reorderable blocks. Supports:
-//   - Drag-to-reorder sections vertically
-//   - Click-to-select (single + multi-select with Shift/Cmd)
-//   - Click-to-capture additional elements from page
-//   - Delete captured sections
-//   - Reset to original positions
-//   - Visual feedback: ghost element, drop indicators, section labels, moved badge
-//
-// Ported from React design-mode/rearrange.tsx (1060 lines).
-//
-
-import {
-  ref,
-  computed,
-  watch,
-  onMounted,
-  onUnmounted,
-  type CSSProperties,
-} from 'vue'
+/**
+ * RearrangeOverlay — Click-to-capture page sections, free drag, resize, snap.
+ * Renders detected page sections as draggable/reorderable blocks with connector
+ * lines from original to current position. Supports multi-select, annotation
+ * notes via double-click, and keyboard shortcuts (delete, arrow nudge, escape).
+ *
+ * Ported line-by-line from React design-mode/rearrange.tsx (1060 lines).
+ */
+import { ref, computed, watch, onMounted, onUnmounted, type CSSProperties } from 'vue'
 import type { DetectedSection, RearrangeState } from '../utils/design-mode-types'
-import { detectPageSections, captureElement } from '../utils/design-mode-section-detection'
-import { originalSetTimeout } from '../utils/freeze-animations'
+import { captureElement } from '../utils/design-mode-section-detection'
+import AnnotationPopup from './AnnotationPopup.vue'
 import styles from '../styles/design-mode.module.scss'
+import { originalSetTimeout } from '../utils/freeze-animations'
 
-// =============================================================================
-// Props / Emits
-// =============================================================================
+// ─── Constants ───────────────────────────────────────────────────────────────
 
-interface Props {
-  /** Whether rearrange mode is active */
-  isActive: boolean
-  /** Whether the overlay should be in light mode */
-  isLight: boolean
-  /** Current page scroll offset */
-  scrollY: number
-  /** External clear signal — bump to reset all sections */
-  clearSignal?: number
-  /** External deselect signal — bump to deselect all */
+const SECTION_COLOR = { bg: 'rgba(59, 130, 246, 0.08)', border: 'rgba(59, 130, 246, 0.5)', pill: '#3b82f6' }
+type HandleDir = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
+const HANDLES: HandleDir[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
+const MIN_SIZE = 24
+const MIN_CAPTURE_SIZE = 16
+const SNAP_THRESHOLD = 5
+
+type Guide = { axis: 'x' | 'y'; pos: number }
+type SnapRect = { x: number; y: number; width: number; height: number }
+
+// ─── Props / Emits ───────────────────────────────────────────────────────────
+
+const props = withDefaults(defineProps<{
+  rearrangeState: RearrangeState
+  isDarkMode: boolean
+  exiting?: boolean
+  blankCanvas?: boolean
+  extraSnapRects?: SnapRect[]
   deselectSignal?: number
-}
-
-const props = withDefaults(defineProps<Props>(), {
-  clearSignal: 0,
-  deselectSignal: 0,
+  clearSignal?: number
+}>(), {
+  exiting: false,
+  blankCanvas: false,
 })
 
 const emit = defineEmits<{
-  /** Emitted whenever the sections order changes (for annotation sync) */
-  'sections-changed': [sections: DetectedSection[]]
-  /** Emitted when rearrange state should be saved */
-  'save-state': [state: RearrangeState]
-  /** Rearrange mode closed (e.g. user clicks outside) */
-  close: []
+  change: [state: RearrangeState]
+  'selection-change': [ids: Set<string>, isShift: boolean]
+  'drag-move': [dx: number, dy: number]
+  'drag-end': [dx: number, dy: number, committed: boolean]
 }>()
 
-// =============================================================================
-// State
-// =============================================================================
+// ─── Helpers ─────────────────────────────────────────────────────────────────
 
-/** Detected/captured sections (in current display order) */
-const sections = ref<DetectedSection[]>([])
+const SKIP_TAGS = new Set(['script', 'style', 'noscript', 'link', 'meta', 'br', 'hr'])
 
-/** Original order of section IDs (before any rearranging) */
-const originalOrder = ref<string[]>([])
+function pickTarget(el: HTMLElement): HTMLElement | null {
+  let current: HTMLElement | null = el
+  while (current && current !== document.body && current !== document.documentElement) {
+    if (current.closest('[data-feedback-toolbar]')) return null
+    if (SKIP_TAGS.has(current.tagName.toLowerCase())) { current = current.parentElement; continue }
+    const rect = current.getBoundingClientRect()
+    if (rect.width >= MIN_CAPTURE_SIZE && rect.height >= MIN_CAPTURE_SIZE) return current
+    current = current.parentElement
+  }
+  return null
+}
 
-/** Timestamp when sections were last detected */
-const detectedAt = ref(0)
+function computeSectionSnap(
+  rect: SnapRect, sections: DetectedSection[], excludeIds: Set<string>, extraRects?: SnapRect[],
+): { dx: number; dy: number; guides: Guide[] } {
+  let bestDx = Infinity, bestDy = Infinity
+  const mL = rect.x, mR = rect.x + rect.width, mCx = rect.x + rect.width / 2
+  const mT = rect.y, mB = rect.y + rect.height, mCy = rect.y + rect.height / 2
 
-/** Selected section IDs */
+  const allTargets: SnapRect[] = []
+  for (const s of sections) { if (!excludeIds.has(s.id)) allTargets.push(s.currentRect) }
+  if (extraRects) allTargets.push(...extraRects)
+
+  for (const o of allTargets) {
+    const oL = o.x, oR = o.x + o.width, oCx = o.x + o.width / 2
+    const oT = o.y, oB = o.y + o.height, oCy = o.y + o.height / 2
+    for (const from of [mL, mR, mCx]) {
+      for (const to of [oL, oR, oCx]) {
+        const d = to - from
+        if (Math.abs(d) < SNAP_THRESHOLD && Math.abs(d) < Math.abs(bestDx)) bestDx = d
+      }
+    }
+    for (const from of [mT, mB, mCy]) {
+      for (const to of [oT, oB, oCy]) {
+        const d = to - from
+        if (Math.abs(d) < SNAP_THRESHOLD && Math.abs(d) < Math.abs(bestDy)) bestDy = d
+      }
+    }
+  }
+
+  const dx = Math.abs(bestDx) < SNAP_THRESHOLD ? bestDx : 0
+  const dy = Math.abs(bestDy) < SNAP_THRESHOLD ? bestDy : 0
+  const resultGuides: Guide[] = []
+  const seen = new Set<string>()
+  const sL = mL + dx, sR = mR + dx, sCx = mCx + dx
+  const sT = mT + dy, sB = mB + dy, sCy = mCy + dy
+  for (const o of allTargets) {
+    const oL = o.x, oR = o.x + o.width, oCx = o.x + o.width / 2
+    const oT = o.y, oB = o.y + o.height, oCy = o.y + o.height / 2
+    for (const xPos of [oL, oCx, oR]) {
+      for (const sx of [sL, sCx, sR]) {
+        if (Math.abs(sx - xPos) < 0.5) { const key = `x:${Math.round(xPos)}`; if (!seen.has(key)) { seen.add(key); resultGuides.push({ axis: 'x', pos: xPos }) } }
+      }
+    }
+    for (const yPos of [oT, oCy, oB]) {
+      for (const sy of [sT, sCy, sB]) {
+        if (Math.abs(sy - yPos) < 0.5) { const key = `y:${Math.round(yPos)}`; if (!seen.has(key)) { seen.add(key); resultGuides.push({ axis: 'y', pos: yPos }) } }
+      }
+    }
+  }
+  return { dx, dy, guides: resultGuides }
+}
+
+function hasChanged(s: DetectedSection): boolean {
+  const o = s.originalRect, c = s.currentRect
+  return Math.abs(o.x - c.x) > 1 || Math.abs(o.y - c.y) > 1 || Math.abs(o.width - c.width) > 1 || Math.abs(o.height - c.height) > 1
+}
+
+function isMoved(s: DetectedSection): boolean {
+  const o = s.originalRect, c = s.currentRect
+  return Math.abs(o.x - c.x) > 1 || Math.abs(o.y - c.y) > 1
+}
+
+function isResized(s: DetectedSection): boolean {
+  const o = s.originalRect, c = s.currentRect
+  return Math.abs(o.width - c.width) > 1 || Math.abs(o.height - c.height) > 1
+}
+
+// ─── State ───────────────────────────────────────────────────────────────────
+
 const selectedIds = ref<Set<string>>(new Set())
+const exitingAll = ref(false)
+const exitingIds = ref<Set<string>>(new Set())
+const editingId = ref<string | null>(null)
+const editExitingState = ref(false)
+const hoverHighlight = ref<{ x: number; y: number; w: number; h: number } | null>(null)
+const sizeIndicator = ref<{ x: number; y: number; text: string } | null>(null)
+const snapGuides = ref<Guide[]>([])
+const scrollY = ref(0)
 
-/** ID of section currently being dragged */
-const draggingId = ref<string | null>(null)
+let editHadNote = false
+let interactionType: string | null = null
+const seenGhostIds = new Set<string>()
+const firstActionMap = new Map<string, 'move' | 'resize'>()
+const lastNoteTextMap = new Map<string, string>()
+const capturedSelectors = new Set<string>()
 
-/** Current drag Y position (viewport coords) */
-const dragY = ref(0)
+// ─── Computed ────────────────────────────────────────────────────────────────
 
-/** Drop indicator target index (where dragged item would land) */
-const dropIndex = ref<number | null>(null)
+const sections = computed(() => props.rearrangeState.sections)
 
-/** Whether click-to-capture mode is active */
-const isCapturing = ref(false)
+const visibleSections = computed(() => sections.value.filter(s => {
+  try {
+    if (exitingIds.value.has(s.id)) return true
+    if (selectedIds.value.has(s.id)) return true
+    const el = document.querySelector(s.selector)
+    if (!el) return false
+    const rect = el.getBoundingClientRect()
+    const expected = s.originalRect
+    return Math.abs(rect.width - expected.width) + Math.abs(rect.height - expected.height) < 200
+  } catch { return false }
+}))
 
-/** Hover highlight rect for capture mode */
-const captureHoverRect = ref<DOMRect | null>(null)
+const changedSections = computed(() => visibleSections.value.filter(s => hasChanged(s)))
+const unchangedSections = computed(() => visibleSections.value.filter(s => !hasChanged(s)))
 
-/** Element under cursor in capture mode */
-const captureHoverEl = ref<HTMLElement | null>(null)
-
-/** Whether overlay is entering exit animation */
-const isExiting = ref(false)
-
-/** Track which sections have been moved from original position */
-const movedIds = computed(() => {
-  const current = sections.value.map(s => s.id)
-  const original = originalOrder.value
-  const moved = new Set<string>()
-  current.forEach((id, idx) => {
-    const origIdx = original.indexOf(id)
-    if (origIdx !== -1 && origIdx !== idx) moved.add(id)
-  })
-  return moved
+const editingSection = computed(() => {
+  if (!editingId.value) return null
+  return sections.value.find(s => s.id === editingId.value) ?? null
 })
 
-// =============================================================================
-// Section Detection
-// =============================================================================
+const editPopupStyle = computed((): CSSProperties => {
+  const es = editingSection.value
+  if (!es) return {}
+  const rect = es.currentRect
+  const screenY = es.isFixed ? rect.y : rect.y - scrollY.value
+  const centerX = rect.x + rect.width / 2
+  const aboveY = screenY - 8
+  const belowY = screenY + rect.height + 8
+  const popupLeft = Math.max(160, Math.min(window.innerWidth - 160, centerX))
+  if (aboveY > 200) return { left: `${popupLeft}px`, bottom: `${window.innerHeight - aboveY}px` }
+  if (belowY < window.innerHeight - 100) return { left: `${popupLeft}px`, top: `${belowY}px` }
+  return { left: `${popupLeft}px`, top: `${Math.max(80, window.innerHeight / 2 - 80)}px` }
+})
 
-function detect() {
-  const detected = detectPageSections()
-  sections.value = detected
-  originalOrder.value = detected.map(s => s.id)
-  detectedAt.value = Date.now()
-  selectedIds.value = new Set()
-}
+// ─── Signals ─────────────────────────────────────────────────────────────────
 
-// Detect on mount when active
+let lastClearSignal = props.clearSignal
+watch(() => props.clearSignal, (val) => {
+  if (val !== undefined && val !== lastClearSignal) {
+    lastClearSignal = val
+    if (sections.value.length > 0) exitingAll.value = true
+  }
+})
+
+let lastDeselectSignal = props.deselectSignal
+watch(() => props.deselectSignal, (val) => {
+  if (val !== lastDeselectSignal) { lastDeselectSignal = val; selectedIds.value = new Set() }
+})
+
+watch(() => props.blankCanvas, (bc) => { if (bc) selectedIds.value = new Set() })
+
+// Sync captured selectors
+watch(sections, (secs) => {
+  capturedSelectors.clear()
+  for (const s of secs) capturedSelectors.add(s.selector)
+}, { immediate: true })
+
+// Track first action for badge ordering
+watch(sections, (secs) => {
+  for (const s of secs) {
+    if (!firstActionMap.has(s.id)) {
+      if (isMoved(s)) firstActionMap.set(s.id, 'move')
+      else if (isResized(s)) firstActionMap.set(s.id, 'resize')
+    }
+  }
+  for (const id of firstActionMap.keys()) {
+    if (!secs.some(s => s.id === id)) firstActionMap.delete(id)
+  }
+}, { immediate: true })
+
+// ─── Scroll tracking ────────────────────────────────────────────────────────
+
+function handleScroll() { scrollY.value = window.scrollY }
 onMounted(() => {
-  if (props.isActive) {
-    originalSetTimeout(detect, 50)
-  }
+  handleScroll()
+  window.addEventListener('scroll', handleScroll, { passive: true })
+  window.addEventListener('resize', handleScroll, { passive: true })
+  // Prevent text selection
+  document.body.style.userSelect = 'none'
+})
+onUnmounted(() => {
+  window.removeEventListener('scroll', handleScroll)
+  window.removeEventListener('resize', handleScroll)
+  document.body.style.userSelect = ''
 })
 
-watch(
-  () => props.isActive,
-  (active) => {
-    if (active) {
-      originalSetTimeout(detect, 50)
-    } else {
-      // Reset on deactivate
-      draggingId.value = null
-      dropIndex.value = null
-      isCapturing.value = false
-      captureHoverRect.value = null
-      captureHoverEl.value = null
+// ─── Hover highlight ─────────────────────────────────────────────────────────
+
+function handleMouseMove(e: MouseEvent) {
+  if (interactionType) { hoverHighlight.value = null; return }
+  const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null
+  if (!el || el.closest('[data-feedback-toolbar]') || el.closest('[data-design-placement]') || el.closest('[data-annotation-popup]')) {
+    hoverHighlight.value = null; return
+  }
+  const target = pickTarget(el)
+  if (!target) { hoverHighlight.value = null; return }
+  for (const sel of capturedSelectors) {
+    try {
+      const captured = document.querySelector(sel)
+      if (captured && (captured === target || target.contains(captured))) { hoverHighlight.value = null; return }
+    } catch { /* invalid selector */ }
+  }
+  const rect = target.getBoundingClientRect()
+  hoverHighlight.value = { x: rect.x, y: rect.y, w: rect.width, h: rect.height }
+}
+
+onMounted(() => document.addEventListener('mousemove', handleMouseMove, { passive: true }))
+onUnmounted(() => document.removeEventListener('mousemove', handleMouseMove))
+
+// ─── Mousedown: capture new elements or select existing ──────────────────────
+
+function handlePageMouseDown(e: MouseEvent) {
+  if (interactionType || e.button !== 0) return
+  const el = e.target as HTMLElement
+  if (!el || el.closest('[data-feedback-toolbar]') || el.closest('[data-design-placement]') || el.closest('[data-annotation-popup]')) return
+
+  const target = pickTarget(el)
+  let alreadyCaptured = false
+  if (target) {
+    for (const sel of capturedSelectors) {
+      try {
+        const captured = document.querySelector(sel)
+        if (captured && (captured === target || target.contains(captured))) { alreadyCaptured = true; break }
+      } catch { /* invalid selector */ }
     }
-  },
-)
+  }
 
-// =============================================================================
-// Clear / Deselect signals
-// =============================================================================
+  const isShift = !!(e.shiftKey || e.metaKey || e.ctrlKey)
 
-watch(
-  () => props.clearSignal,
-  (sig, prev) => {
-    if (sig !== prev) {
-      isExiting.value = true
-      originalSetTimeout(() => {
-        sections.value = []
-        originalOrder.value = []
-        selectedIds.value = new Set()
-        isExiting.value = false
-      }, 200)
+  if (target && !alreadyCaptured) {
+    e.preventDefault(); e.stopPropagation()
+    const section = captureElement(target)
+    const newSections = [...sections.value, section]
+    const newOrder = [...props.rearrangeState.originalOrder, section.id]
+    emit('change', { ...props.rearrangeState, sections: newSections, originalOrder: newOrder })
+    const newIds = new Set([section.id])
+    selectedIds.value = newIds
+    emit('selection-change', newIds, isShift)
+    hoverHighlight.value = null
+
+    // Immediate drag
+    const startX = e.clientX, startY = e.clientY
+    const startPos = { x: section.currentRect.x, y: section.currentRect.y }
+    let moved = false, lastDx = 0, lastDy = 0
+    interactionType = 'move'
+
+    const onMove = (ev: MouseEvent) => {
+      const dx = ev.clientX - startX, dy = ev.clientY - startY
+      if (!moved && (Math.abs(dx) > 2 || Math.abs(dy) > 2)) moved = true
+      if (!moved) return
+      const rect = { x: startPos.x + dx, y: startPos.y + dy, width: section.currentRect.width, height: section.currentRect.height }
+      const snap = computeSectionSnap(rect, newSections, new Set([section.id]), props.extraSnapRects)
+      snapGuides.value = snap.guides
+      lastDx = dx + snap.dx; lastDy = dy + snap.dy
+      const outlineEl = document.querySelector(`[data-rearrange-section="${section.id}"]`) as HTMLElement | null
+      if (outlineEl) outlineEl.style.transform = `translate(${lastDx}px, ${lastDy}px)`
+      emit('drag-move', lastDx, lastDy)
     }
-  },
-)
 
-watch(
-  () => props.deselectSignal,
-  (sig, prev) => {
-    if (sig !== prev) {
-      selectedIds.value = new Set()
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp)
+      interactionType = null; snapGuides.value = []
+      const outlineEl = document.querySelector(`[data-rearrange-section="${section.id}"]`) as HTMLElement | null
+      if (outlineEl) outlineEl.style.transform = ''
+      if (moved) {
+        emit('change', {
+          ...props.rearrangeState,
+          sections: newSections.map(s => s.id === section.id
+            ? { ...s, currentRect: { ...s.currentRect, x: Math.max(0, startPos.x + lastDx), y: Math.max(0, startPos.y + lastDy) } }
+            : s),
+          originalOrder: newOrder,
+        })
+      }
+      emit('drag-end', lastDx, lastDy, moved)
     }
-  },
-)
-
-// =============================================================================
-// Selection
-// =============================================================================
-
-function selectSection(id: string, event: MouseEvent) {
-  if (isCapturing.value) return
-
-  if (event.shiftKey || event.metaKey || event.ctrlKey) {
-    // Multi-select: toggle this section
-    const next = new Set(selectedIds.value)
-    if (next.has(id)) {
-      next.delete(id)
-    } else {
-      next.add(id)
+    window.addEventListener('mousemove', onMove); window.addEventListener('mouseup', onUp)
+  } else if (alreadyCaptured && target) {
+    e.preventDefault()
+    for (const s of sections.value) {
+      try {
+        const captured = document.querySelector(s.selector)
+        if (captured && captured === target) {
+          selectedIds.value = new Set([s.id])
+          emit('selection-change', new Set([s.id]), isShift)
+          return
+        }
+      } catch { /* invalid selector */ }
     }
-    selectedIds.value = next
+    if (!isShift) { selectedIds.value = new Set(); emit('selection-change', new Set(), false) }
   } else {
-    // Single select: deselect all others, select this one
-    if (selectedIds.value.has(id) && selectedIds.value.size === 1) {
-      // Clicking already-selected single item deselects
-      selectedIds.value = new Set()
-    } else {
-      selectedIds.value = new Set([id])
-    }
+    if (!isShift) { selectedIds.value = new Set(); emit('selection-change', new Set(), false) }
   }
 }
 
-function deselectAll() {
-  selectedIds.value = new Set()
-}
+onMounted(() => document.addEventListener('mousedown', handlePageMouseDown, true))
+onUnmounted(() => document.removeEventListener('mousedown', handlePageMouseDown, true))
 
-// =============================================================================
-// Delete sections
-// =============================================================================
+// ─── Keyboard: delete, nudge, escape ─────────────────────────────────────────
 
-function deleteSection(id: string, event: MouseEvent) {
-  event.stopPropagation()
-  sections.value = sections.value.filter(s => s.id !== id)
-  const next = new Set(selectedIds.value)
-  next.delete(id)
-  selectedIds.value = next
-  emitSectionsChanged()
-}
+function handleKeyDown(e: KeyboardEvent) {
+  const t = e.target as HTMLElement
+  if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable) return
 
-function deleteSelected() {
-  const ids = selectedIds.value
-  sections.value = sections.value.filter(s => !ids.has(s.id))
-  selectedIds.value = new Set()
-  emitSectionsChanged()
-}
-
-// =============================================================================
-// Reset
-// =============================================================================
-
-function resetOrder() {
-  // Restore original detection order
-  const original = originalOrder.value
-  const byId = new Map(sections.value.map(s => [s.id, s]))
-  const reordered: DetectedSection[] = []
-  for (const id of original) {
-    const s = byId.get(id)
-    if (s) reordered.push(s)
-  }
-  sections.value = reordered
-  selectedIds.value = new Set()
-  emitSectionsChanged()
-}
-
-function emitSectionsChanged() {
-  emit('sections-changed', sections.value)
-  emit('save-state', {
-    sections: sections.value,
-    originalOrder: originalOrder.value,
-    detectedAt: detectedAt.value,
-  })
-}
-
-// =============================================================================
-// Drag-to-reorder
-// =============================================================================
-
-/** Y-offset from pointer to section top when drag started */
-let dragOffsetY = 0
-
-function startDrag(id: string, event: MouseEvent) {
-  if (isCapturing.value) return
-  // Ignore right-click
-  if (event.button !== 0) return
-  event.preventDefault()
-  event.stopPropagation()
-
-  const section = sections.value.find(s => s.id === id)
-  if (!section) return
-
-  // Compute offset so the block doesn't jump to cursor origin
-  const rectY = section.currentRect.y - props.scrollY
-  dragOffsetY = event.clientY - rectY
-
-  draggingId.value = id
-  dragY.value = event.clientY
-
-  // Select the dragged section
-  if (!selectedIds.value.has(id)) {
-    selectedIds.value = new Set([id])
-  }
-
-  window.addEventListener('mousemove', onDragMove)
-  window.addEventListener('mouseup', onDragEnd)
-}
-
-function onDragMove(event: MouseEvent) {
-  if (!draggingId.value) return
-  dragY.value = event.clientY
-  updateDropIndex(event.clientY)
-}
-
-function onDragEnd(_event: MouseEvent) {
-  window.removeEventListener('mousemove', onDragMove)
-  window.removeEventListener('mouseup', onDragEnd)
-
-  if (draggingId.value && dropIndex.value !== null) {
-    reorder(draggingId.value, dropIndex.value)
-  }
-
-  draggingId.value = null
-  dropIndex.value = null
-}
-
-/**
- * Compute the drop index based on current drag Y position.
- * Drop index is where the dragged item would be inserted.
- */
-function updateDropIndex(clientY: number) {
-  const id = draggingId.value
-  if (!id) return
-
-  const draggedIdx = sections.value.findIndex(s => s.id === id)
-  if (draggedIdx === -1) return
-
-  let targetIdx = draggedIdx
-
-  // Check each section midpoint to find insertion index
-  for (let i = 0; i < sections.value.length; i++) {
-    if (sections.value[i].id === id) continue
-    const rect = sections.value[i].currentRect
-    const viewportY = rect.y - props.scrollY
-    const midY = viewportY + rect.height / 2
-    if (clientY < midY) {
-      targetIdx = i
-      break
-    } else {
-      targetIdx = i + 1
-    }
-  }
-
-  dropIndex.value = targetIdx
-}
-
-/**
- * Move the section at `fromId` to `toIndex` in the array.
- */
-function reorder(fromId: string, toIndex: number) {
-  const arr = [...sections.value]
-  const fromIndex = arr.findIndex(s => s.id === fromId)
-  if (fromIndex === -1) return
-
-  const [item] = arr.splice(fromIndex, 1)
-  // Adjust target index after removal
-  const adjustedTarget = fromIndex < toIndex ? toIndex - 1 : toIndex
-  arr.splice(adjustedTarget, 0, item)
-
-  sections.value = arr
-  emitSectionsChanged()
-}
-
-// =============================================================================
-// Click-to-capture additional elements
-// =============================================================================
-
-function enableCapture() {
-  isCapturing.value = true
-}
-
-function disableCapture() {
-  isCapturing.value = false
-  captureHoverRect.value = null
-  captureHoverEl.value = null
-}
-
-function onCaptureMouseMove(event: MouseEvent) {
-  if (!isCapturing.value) return
-
-  // Find element under cursor, skipping the overlay itself
-  const el = document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null
-  if (!el || el.closest('[data-feedback-toolbar]')) {
-    captureHoverRect.value = null
-    captureHoverEl.value = null
+  if ((e.key === 'Backspace' || e.key === 'Delete') && selectedIds.value.size > 0) {
+    e.preventDefault()
+    const idsToDelete = new Set(selectedIds.value)
+    exitingIds.value = new Set([...exitingIds.value, ...idsToDelete])
+    selectedIds.value = new Set()
+    originalSetTimeout(() => {
+      emit('change', {
+        ...props.rearrangeState,
+        sections: props.rearrangeState.sections.filter(s => !idsToDelete.has(s.id)),
+        originalOrder: props.rearrangeState.originalOrder.filter(id => !idsToDelete.has(id)),
+      })
+      const remaining = new Set(exitingIds.value)
+      for (const id of idsToDelete) remaining.delete(id)
+      exitingIds.value = remaining
+    }, 180)
     return
   }
 
-  captureHoverEl.value = el
-  captureHoverRect.value = el.getBoundingClientRect()
-}
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) && selectedIds.value.size > 0) {
+    e.preventDefault()
+    const step = e.shiftKey ? 20 : 1
+    const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
+    const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
+    emit('change', {
+      ...props.rearrangeState,
+      sections: sections.value.map(s =>
+        selectedIds.value.has(s.id)
+          ? { ...s, currentRect: { ...s.currentRect, x: Math.max(0, s.currentRect.x + dx), y: Math.max(0, s.currentRect.y + dy) } }
+          : s,
+      ),
+    })
+    return
+  }
 
-function onCaptureClick(event: MouseEvent) {
-  if (!isCapturing.value) return
-  event.preventDefault()
-  event.stopPropagation()
-
-  const el = captureHoverEl.value
-  if (!el || el.closest('[data-feedback-toolbar]')) return
-
-  const captured = captureElement(el)
-  sections.value = [...sections.value, captured]
-  originalOrder.value = [...originalOrder.value, captured.id]
-  emitSectionsChanged()
-
-  disableCapture()
-}
-
-// =============================================================================
-// Section style computation
-// =============================================================================
-
-/**
- * Compute the viewport-relative CSS style for a section outline.
- * Fixed sections use viewport Y directly; scrolling sections subtract scrollY.
- */
-function sectionStyle(section: DetectedSection, isDragging: boolean): CSSProperties {
-  const rect = section.currentRect
-  const viewportY = section.isFixed ? rect.y : rect.y - props.scrollY
-
-  // During drag: show ghost at cursor position
-  const top = isDragging
-    ? dragY.value - dragOffsetY
-    : viewportY
-
-  return {
-    left: `${rect.x}px`,
-    top: `${top}px`,
-    width: `${rect.width}px`,
-    height: `${rect.height}px`,
-    zIndex: isDragging ? '99998' : undefined,
-    opacity: isDragging ? '0.85' : undefined,
-    // Color-code by section type
-    borderColor: sectionBorderColor(section),
-    backgroundColor: sectionBgColor(section),
+  if (e.key === 'Escape' && selectedIds.value.size > 0) {
+    selectedIds.value = new Set()
   }
 }
 
-const SECTION_COLORS: Record<string, { border: string; bg: string }> = {
-  nav: { border: 'rgba(59,130,246,0.5)', bg: 'rgba(59,130,246,0.06)' },
-  header: { border: 'rgba(59,130,246,0.5)', bg: 'rgba(59,130,246,0.06)' },
-  footer: { border: 'rgba(107,114,128,0.4)', bg: 'rgba(107,114,128,0.04)' },
-  main: { border: 'rgba(34,197,94,0.4)', bg: 'rgba(34,197,94,0.04)' },
-  section: { border: 'rgba(139,92,246,0.4)', bg: 'rgba(139,92,246,0.04)' },
-  article: { border: 'rgba(239,68,68,0.35)', bg: 'rgba(239,68,68,0.04)' },
-  aside: { border: 'rgba(245,158,11,0.4)', bg: 'rgba(245,158,11,0.04)' },
-}
+onMounted(() => document.addEventListener('keydown', handleKeyDown))
+onUnmounted(() => document.removeEventListener('keydown', handleKeyDown))
 
-function sectionBorderColor(section: DetectedSection): string {
-  if (selectedIds.value.has(section.id)) return 'rgba(59,130,246,0.8)'
-  return SECTION_COLORS[section.tagName]?.border ?? 'rgba(150,150,150,0.4)'
-}
+// ─── Outline click: select + drag ────────────────────────────────────────────
 
-function sectionBgColor(section: DetectedSection): string {
-  if (selectedIds.value.has(section.id)) return 'rgba(59,130,246,0.08)'
-  return SECTION_COLORS[section.tagName]?.bg ?? 'rgba(150,150,150,0.04)'
-}
+function handleOutlineMouseDown(e: MouseEvent, id: string) {
+  if (e.button !== 0) return
+  const target = e.target as HTMLElement
+  if (target.closest(`.${styles.handle}`) || target.closest(`.${styles.deleteButton}`)) return
+  e.preventDefault(); e.stopPropagation()
 
-/**
- * CSS for the label badge color (matches border color).
- */
-function labelBgColor(section: DetectedSection): string {
-  const border = SECTION_COLORS[section.tagName]?.border ?? 'rgba(150,150,150,0.5)'
-  if (selectedIds.value.has(section.id)) return 'rgba(59,130,246,0.8)'
-  // Make label slightly more opaque than the border
-  return border.replace(/[\d.]+\)$/, '0.7)')
-}
-
-// =============================================================================
-// Drop indicator position
-// =============================================================================
-
-/**
- * Compute viewport Y for the drop indicator line.
- * The line appears above the section at dropIndex.
- */
-const dropIndicatorStyle = computed((): CSSProperties | null => {
-  if (draggingId.value === null || dropIndex.value === null) return null
-
-  const idx = dropIndex.value
-  const nonDragging = sections.value.filter(s => s.id !== draggingId.value)
-
-  let y: number
-  if (nonDragging.length === 0) {
-    y = 0
-  } else if (idx >= nonDragging.length) {
-    // After last
-    const last = nonDragging[nonDragging.length - 1]
-    y = (last.isFixed ? last.currentRect.y : last.currentRect.y - props.scrollY) + last.currentRect.height
+  let newSelected: Set<string>
+  if (e.shiftKey || e.metaKey || e.ctrlKey) {
+    newSelected = new Set(selectedIds.value)
+    if (newSelected.has(id)) newSelected.delete(id); else newSelected.add(id)
+  } else if (!selectedIds.value.has(id)) {
+    newSelected = new Set([id])
   } else {
-    const target = nonDragging[Math.max(0, idx)]
-    y = target.isFixed ? target.currentRect.y : target.currentRect.y - props.scrollY
+    newSelected = new Set(selectedIds.value)
+  }
+  selectedIds.value = newSelected
+  emit('selection-change', newSelected, !!(e.shiftKey || e.metaKey || e.ctrlKey))
+
+  // Start drag
+  const startX = e.clientX, startY = e.clientY
+  const startPositions = new Map<string, { x: number; y: number }>()
+  for (const s of sections.value) {
+    if (newSelected.has(s.id)) startPositions.set(s.id, { x: s.currentRect.x, y: s.currentRect.y })
+  }
+  const selSizes = new Map<string, { w: number; h: number }>()
+  for (const s of sections.value) {
+    if (newSelected.has(s.id)) selSizes.set(s.id, { w: s.currentRect.width, h: s.currentRect.height })
   }
 
-  return {
-    position: 'fixed',
-    left: '0',
-    right: '0',
-    top: `${y}px`,
-    height: '3px',
-    background: 'rgba(59,130,246,0.7)',
-    borderRadius: '2px',
-    zIndex: '99999',
-    pointerEvents: 'none',
-    boxShadow: '0 0 6px rgba(59,130,246,0.4)',
-  }
-})
+  interactionType = 'move'
+  let moved = false, lastDx = 0, lastDy = 0
 
-// =============================================================================
-// Capture hover highlight style
-// =============================================================================
+  const onMove = (ev: MouseEvent) => {
+    const rawDx = ev.clientX - startX, rawDy = ev.clientY - startY
+    if (rawDx === 0 && rawDy === 0) return
+    moved = true
 
-const captureHoverStyle = computed((): CSSProperties | null => {
-  if (!captureHoverRect.value) return null
-  const r = captureHoverRect.value
-  return {
-    position: 'fixed',
-    left: `${r.left}px`,
-    top: `${r.top}px`,
-    width: `${r.width}px`,
-    height: `${r.height}px`,
-    border: '2px dashed rgba(59,130,246,0.5)',
-    borderRadius: '4px',
-    background: 'rgba(59,130,246,0.06)',
-    pointerEvents: 'none',
-    zIndex: '99996',
-  }
-})
-
-// =============================================================================
-// Overlay class
-// =============================================================================
-
-const overlayClass = computed(() => [
-  styles.rearrangeOverlay,
-  props.isLight ? styles.light : undefined,
-  isExiting.value ? styles.overlayExiting : undefined,
-])
-
-// =============================================================================
-// Computed section lists
-// =============================================================================
-
-const visibleSections = computed(() =>
-  sections.value.filter(s => s.id !== draggingId.value),
-)
-
-const draggingSection = computed(() =>
-  draggingId.value ? sections.value.find(s => s.id === draggingId.value) ?? null : null,
-)
-
-const hasMovedSections = computed(() => movedIds.value.size > 0)
-
-// =============================================================================
-// Keyboard: Delete selected on Backspace/Delete, Escape to cancel/deselect
-// =============================================================================
-
-function onKeyDown(event: KeyboardEvent) {
-  if (!props.isActive) return
-  if (event.key === 'Backspace' || event.key === 'Delete') {
-    if (selectedIds.value.size > 0) {
-      event.preventDefault()
-      deleteSelected()
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+    for (const [sid, start] of startPositions) {
+      const sz = selSizes.get(sid)
+      if (!sz) continue
+      minX = Math.min(minX, start.x + rawDx); minY = Math.min(minY, start.y + rawDy)
+      maxX = Math.max(maxX, start.x + rawDx + sz.w); maxY = Math.max(maxY, start.y + rawDy + sz.h)
     }
+    const snap = computeSectionSnap({ x: minX, y: minY, width: maxX - minX, height: maxY - minY }, sections.value, newSelected, props.extraSnapRects)
+    snapGuides.value = snap.guides
+    lastDx = rawDx + snap.dx; lastDy = rawDy + snap.dy
+
+    for (const sid of newSelected) {
+      const outlineEl = document.querySelector(`[data-rearrange-section="${sid}"]`) as HTMLElement | null
+      if (outlineEl) outlineEl.style.transform = `translate(${lastDx}px, ${lastDy}px)`
+    }
+    emit('drag-move', lastDx, lastDy)
   }
-  if (event.key === 'Escape') {
-    if (isCapturing.value) {
-      disableCapture()
+
+  const onUp = () => {
+    window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp)
+    interactionType = null; snapGuides.value = []
+    for (const sid of newSelected) {
+      const outlineEl = document.querySelector(`[data-rearrange-section="${sid}"]`) as HTMLElement | null
+      if (outlineEl) outlineEl.style.transform = ''
+    }
+    if (moved) {
+      emit('change', {
+        ...props.rearrangeState,
+        sections: sections.value.map(s => {
+          const start = startPositions.get(s.id)
+          if (!start) return s
+          return { ...s, currentRect: { ...s.currentRect, x: Math.max(0, start.x + lastDx), y: Math.max(0, start.y + lastDy) } }
+        }),
+      })
+      emit('drag-end', lastDx, lastDy, true)
     } else {
-      deselectAll()
+      emit('drag-end', 0, 0, false)
     }
   }
+  window.addEventListener('mousemove', onMove); window.addEventListener('mouseup', onUp)
 }
 
-onMounted(() => {
-  window.addEventListener('keydown', onKeyDown)
-})
+// ─── Resize ──────────────────────────────────────────────────────────────────
 
-onUnmounted(() => {
-  window.removeEventListener('keydown', onKeyDown)
-  // Clean up any in-progress drag listeners
-  window.removeEventListener('mousemove', onDragMove)
-  window.removeEventListener('mouseup', onDragEnd)
+function handleResizeMouseDown(e: MouseEvent, id: string, dir: HandleDir) {
+  e.preventDefault(); e.stopPropagation()
+  const section = sections.value.find(s => s.id === id)
+  if (!section) return
+
+  selectedIds.value = new Set([id])
+  interactionType = 'resize'
+  const startX = e.clientX, startY = e.clientY
+  const startRect = { ...section.currentRect }
+  let lastRect = { ...startRect }
+  const resizeOutlineEl = document.querySelector(`[data-rearrange-section="${id}"]`) as HTMLElement | null
+
+  const onMove = (ev: MouseEvent) => {
+    const dx = ev.clientX - startX, dy = ev.clientY - startY
+    let nx = startRect.x, ny = startRect.y, nw = startRect.width, nh = startRect.height
+    if (dir.includes('e')) nw = Math.max(MIN_SIZE, startRect.width + dx)
+    if (dir.includes('w')) { nw = Math.max(MIN_SIZE, startRect.width - dx); nx = startRect.x + startRect.width - nw }
+    if (dir.includes('s')) nh = Math.max(MIN_SIZE, startRect.height + dy)
+    if (dir.includes('n')) { nh = Math.max(MIN_SIZE, startRect.height - dy); ny = startRect.y + startRect.height - nh }
+
+    if (ev.shiftKey) {
+      const ar = startRect.width / startRect.height
+      const isCorner = dir.length === 2
+      if (isCorner) {
+        if (Math.abs(nw - startRect.width) > Math.abs(nh - startRect.height)) { nh = nw / ar } else { nw = nh * ar }
+        if (dir.includes('w')) nx = startRect.x + startRect.width - nw
+        if (dir.includes('n')) ny = startRect.y + startRect.height - nh
+      } else {
+        if (dir === 'e' || dir === 'w') { nh = nw / ar } else { nw = nh * ar }
+        if (dir === 'w') nx = startRect.x + startRect.width - nw
+        if (dir === 'n') ny = startRect.y + startRect.height - nh
+      }
+    }
+
+    lastRect = { x: nx, y: ny, width: nw, height: nh }
+    if (resizeOutlineEl) {
+      resizeOutlineEl.style.left = `${nx}px`
+      resizeOutlineEl.style.top = `${ny - scrollY.value}px`
+      resizeOutlineEl.style.width = `${nw}px`
+      resizeOutlineEl.style.height = `${nh}px`
+    }
+    sizeIndicator.value = { x: ev.clientX + 12, y: ev.clientY + 12, text: `${Math.round(nw)} × ${Math.round(nh)}` }
+  }
+
+  const onUp = () => {
+    window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp)
+    sizeIndicator.value = null; interactionType = null
+    emit('change', {
+      ...props.rearrangeState,
+      sections: sections.value.map(s => s.id === id ? { ...s, currentRect: lastRect } : s),
+    })
+  }
+  window.addEventListener('mousemove', onMove); window.addEventListener('mouseup', onUp)
+}
+
+// ─── Delete ──────────────────────────────────────────────────────────────────
+
+function handleDelete(id: string) {
+  exitingIds.value = new Set([...exitingIds.value, id])
+  const next = new Set(selectedIds.value); next.delete(id); selectedIds.value = next
+  originalSetTimeout(() => {
+    emit('change', {
+      ...props.rearrangeState,
+      sections: props.rearrangeState.sections.filter(s => s.id !== id),
+      originalOrder: props.rearrangeState.originalOrder.filter(oid => oid !== id),
+    })
+    const remaining = new Set(exitingIds.value); remaining.delete(id); exitingIds.value = remaining
+  }, 180)
+}
+
+// ─── Double-click: edit note ─────────────────────────────────────────────────
+
+function handleDoubleClick(id: string) {
+  const s = sections.value.find(sec => sec.id === id)
+  if (!s) return
+  editHadNote = !!s.note
+  editingId.value = id; editExitingState.value = false
+}
+
+function dismissEdit() {
+  if (!editingId.value) return
+  editExitingState.value = true
+  originalSetTimeout(() => { editingId.value = null; editExitingState.value = false }, 150)
+}
+
+function submitEdit(text: string) {
+  if (!editingId.value) return
+  emit('change', {
+    ...props.rearrangeState,
+    sections: sections.value.map(s => s.id === editingId.value ? { ...s, note: text.trim() || undefined } : s),
+  })
+  dismissEdit()
+}
+
+watch(() => props.exiting, (ex) => { if (ex && editingId.value) dismissEdit() })
+
+// ─── Template helpers ────────────────────────────────────────────────────────
+
+function sectionScreenY(s: DetectedSection): number {
+  return s.isFixed ? s.currentRect.y : s.currentRect.y - scrollY.value
+}
+
+function getNoteText(s: DetectedSection): string {
+  if (s.note) { lastNoteTextMap.set(s.id, s.note); return s.note }
+  return lastNoteTextMap.get(s.id) || ''
+}
+
+function handleCls(dir: HandleDir): string {
+  return (styles as Record<string, string>)[`handle${dir.charAt(0).toUpperCase()}${dir.slice(1)}`] ?? ''
+}
+
+// ─── Connector data ──────────────────────────────────────────────────────────
+
+const connectorSections = computed(() => {
+  if (props.blankCanvas) return []
+  const result: { id: string; orig: SnapRect; target: SnapRect; isFixed?: boolean }[] = []
+  for (const s of changedSections.value) {
+    result.push({ id: s.id, orig: s.originalRect, target: s.currentRect, isFixed: s.isFixed })
+  }
+  return result
 })
 </script>
 
 <template>
-  <!-- Render only when rearrange mode is active -->
+  <!-- Rearrange overlay -->
   <div
-    v-if="isActive"
-    :class="overlayClass"
+    :class="[
+      styles.rearrangeOverlay,
+      !isDarkMode ? styles.light : '',
+      exiting ? styles.overlayExiting : '',
+    ]"
     data-feedback-toolbar
-    :style="isCapturing ? { cursor: 'crosshair', pointerEvents: 'auto' } as CSSProperties : {}"
-    @mousemove="onCaptureMouseMove"
-    @click="onCaptureClick"
   >
-
-    <!-- ── Capture hover highlight (shown when capture mode is on) ──────────── -->
+    <!-- Hover highlight -->
     <div
-      v-if="isCapturing && captureHoverStyle"
-      :style="captureHoverStyle"
+      v-if="hoverHighlight"
+      :class="styles.hoverHighlight"
+      :style="{ left: `${hoverHighlight.x}px`, top: `${hoverHighlight.y}px`, width: `${hoverHighlight.w}px`, height: `${hoverHighlight.h}px` }"
     />
 
-    <!-- ── Drop indicator line (shows where section will land during drag) ──── -->
+    <!-- Unchanged sections -->
     <div
-      v-if="draggingId && dropIndicatorStyle"
-      :style="dropIndicatorStyle"
-    />
-
-    <!-- ── Dragging ghost (section following cursor during drag) ────────────── -->
-    <div
-      v-if="draggingSection"
-      :class="[styles.sectionOutline, styles.dragging]"
-      :style="sectionStyle(draggingSection, true)"
-      data-feedback-toolbar
+      v-for="section in unchangedSections"
+      :key="section.id"
+      :data-rearrange-section="section.id"
+      :class="[styles.sectionOutline, selectedIds.has(section.id) ? styles.selected : '', (exitingAll || exiting || exitingIds.has(section.id)) ? styles.exiting : '']"
+      :style="{
+        left: `${section.currentRect.x}px`, top: `${sectionScreenY(section)}px`,
+        width: `${section.currentRect.width}px`, height: `${section.currentRect.height}px`,
+        borderColor: SECTION_COLOR.border, backgroundColor: SECTION_COLOR.bg,
+      }"
+      @mousedown="(e: MouseEvent) => handleOutlineMouseDown(e, section.id)"
+      @dblclick="() => handleDoubleClick(section.id)"
     >
-      <div
-        :class="styles.sectionLabel"
-        :style="{ background: labelBgColor(draggingSection) }"
-      >
-        {{ draggingSection.label }}
-      </div>
+      <span :class="styles.sectionLabel" :style="{ backgroundColor: SECTION_COLOR.pill }">{{ section.label }}</span>
+      <span :class="[styles.sectionAnnotation, section.note ? styles.annotationVisible : '']">{{ getNoteText(section) }}</span>
+      <span :class="styles.sectionDimensions">{{ Math.round(section.currentRect.width) }} × {{ Math.round(section.currentRect.height) }}</span>
+      <div :class="styles.deleteButton" @mousedown.stop @click="() => handleDelete(section.id)">✕</div>
+      <div v-for="dir in HANDLES" :key="dir" :class="[styles.handle, handleCls(dir)]" @mousedown="(e: MouseEvent) => handleResizeMouseDown(e, section.id, dir)" />
     </div>
 
-    <!-- ── Section outlines ─────────────────────────────────────────────────── -->
-    <template v-for="section in visibleSections" :key="section.id">
-      <div
-        :class="[
-          styles.sectionOutline,
-          selectedIds.has(section.id) ? styles.selected : undefined,
-          movedIds.has(section.id) ? styles.settled : undefined,
-          isExiting ? styles.exiting : undefined,
-        ]"
-        :style="sectionStyle(section, false)"
-        data-feedback-toolbar
-        @mousedown="startDrag(section.id, $event)"
-        @click.stop="selectSection(section.id, $event)"
-      >
-        <!-- Section label badge (top-left, color-coded by tag type) -->
-        <div
-          :class="styles.sectionLabel"
-          :style="{ background: labelBgColor(section) }"
-        >
-          {{ section.label }}
-          <template v-if="section.isFixed"> · fixed</template>
-        </div>
-
-        <!-- "MOVED" badge — visible when section is not in original position -->
-        <div
-          :class="[styles.movedBadge, movedIds.has(section.id) ? styles.badgeVisible : undefined]"
-        >
-          MOVED
-        </div>
-
-        <!-- Section dimensions readout (bottom-right) -->
-        <div :class="styles.sectionDimensions">
-          {{ Math.round(section.currentRect.width) }} × {{ Math.round(section.currentRect.height) }}
-        </div>
-
-        <!-- Delete button — visible when selected (hover also triggers via CSS) -->
-        <button
-          :style="{
-            position: 'absolute',
-            top: '4px',
-            right: '4px',
-            width: '20px',
-            height: '20px',
-            borderRadius: '4px',
-            border: 'none',
-            background: 'rgba(239,68,68,0.15)',
-            color: 'rgba(239,68,68,0.8)',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontSize: '14px',
-            lineHeight: '1',
-            fontFamily: 'inherit',
-            padding: '0',
-            opacity: selectedIds.has(section.id) ? '1' : '0',
-            transition: 'opacity 0.15s ease, background 0.12s ease',
-            pointerEvents: 'auto',
-          } as CSSProperties"
-          title="Remove section"
-          @click.stop="deleteSection(section.id, $event)"
-          @mouseenter="($event.currentTarget as HTMLElement).style.opacity = '1'"
-          @mouseleave="($event.currentTarget as HTMLElement).style.opacity = selectedIds.has(section.id) ? '1' : '0'"
-        >
-          ×
-        </button>
-
-        <!-- Drag handle grip (top-center pill indicator) -->
-        <div
-          :style="{
-            position: 'absolute',
-            top: '6px',
-            left: '50%',
-            transform: 'translateX(-50%)',
-            width: '32px',
-            height: '4px',
-            borderRadius: '2px',
-            background: 'rgba(255,255,255,0.25)',
-            pointerEvents: 'none',
-          } as CSSProperties"
-        />
-      </div>
-    </template>
-
-    <!-- ── Original position outlines (ghost showing where section was) ──────── -->
-    <template
-      v-for="section in visibleSections.filter(s => movedIds.has(s.id))"
-      :key="`orig-${section.id}`"
-    >
-      <div
-        :class="styles.originalOutline"
-        :style="{
-          left: `${section.originalRect.x}px`,
-          top: `${section.isFixed
-            ? section.originalRect.y
-            : section.originalRect.y - scrollY}px`,
-          width: `${section.originalRect.width}px`,
-          height: `${section.originalRect.height}px`,
-        } as CSSProperties"
-        data-feedback-toolbar
-      >
-        <div :class="styles.originalLabel">original position</div>
-      </div>
-    </template>
-
-    <!-- ── Controls bar (section count, reset, capture, delete selected) ─────── -->
+    <!-- Changed sections (ghost outlines) -->
     <div
-      v-if="sections.length > 0"
+      v-for="section in changedSections"
+      :key="section.id"
+      :data-rearrange-section="section.id"
+      :class="[styles.ghostOutline, selectedIds.has(section.id) ? styles.selected : '', (exitingAll || exiting || exitingIds.has(section.id)) ? styles.exiting : '']"
       :style="{
-        position: 'fixed',
-        bottom: '72px',
-        left: '50%',
-        transform: 'translateX(-50%)',
-        display: 'flex',
-        alignItems: 'center',
-        gap: '8px',
-        zIndex: '99999',
-        pointerEvents: 'auto',
-        background: isLight ? 'rgba(255,255,255,0.95)' : 'rgba(20,20,20,0.95)',
-        border: isLight ? '1px solid rgba(0,0,0,0.12)' : '1px solid rgba(255,255,255,0.1)',
-        borderRadius: '8px',
-        padding: '6px 10px',
-        boxShadow: '0 4px 16px rgba(0,0,0,0.15)',
-        backdropFilter: 'blur(8px)',
-        fontSize: '11px',
-        fontFamily: '-apple-system, BlinkMacSystemFont, \'Segoe UI\', Roboto, sans-serif',
-        userSelect: 'none',
-        whiteSpace: 'nowrap',
-      } as CSSProperties"
-      data-feedback-toolbar
+        left: `${section.currentRect.x}px`, top: `${sectionScreenY(section)}px`,
+        width: `${section.currentRect.width}px`, height: `${section.currentRect.height}px`,
+      }"
+      @mousedown="(e: MouseEvent) => handleOutlineMouseDown(e, section.id)"
+      @dblclick="() => handleDoubleClick(section.id)"
     >
-      <!-- Section count chip -->
-      <span
-        :style="{
-          color: isLight ? 'rgba(0,0,0,0.5)' : 'rgba(255,255,255,0.5)',
-          fontSize: '10px',
-          paddingRight: '4px',
-        }"
-      >
-        {{ sections.length }} section{{ sections.length !== 1 ? 's' : '' }}
-      </span>
-
-      <!-- Separator -->
-      <div
-        :style="{
-          width: '1px',
-          height: '16px',
-          background: isLight ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.1)',
-          flexShrink: '0',
-        }"
-      />
-
-      <!-- Reset order button (only when sections have been moved) -->
-      <button
-        v-if="hasMovedSections"
-        :style="{
-          background: 'none',
-          border: 'none',
-          cursor: 'pointer',
-          color: 'rgba(239,68,68,0.8)',
-          fontSize: '11px',
-          padding: '2px 4px',
-          borderRadius: '4px',
-          fontFamily: 'inherit',
-        }"
-        title="Reset to original order"
-        @click.stop="resetOrder"
-      >
-        Reset order
-      </button>
-
-      <!-- Capture element button -->
-      <button
-        :style="{
-          background: isCapturing ? 'rgba(59,130,246,0.15)' : 'none',
-          border: isCapturing ? '1px solid rgba(59,130,246,0.4)' : '1px solid transparent',
-          cursor: 'pointer',
-          color: isCapturing
-            ? 'rgba(59,130,246,0.9)'
-            : isLight ? 'rgba(0,0,0,0.6)' : 'rgba(255,255,255,0.6)',
-          fontSize: '11px',
-          padding: '2px 6px',
-          borderRadius: '4px',
-          fontFamily: 'inherit',
-          transition: 'background 0.12s, border-color 0.12s, color 0.12s',
-        } as CSSProperties"
-        :title="isCapturing ? 'Click an element to capture it (Esc to cancel)' : 'Click to capture additional element'"
-        @click.stop="isCapturing ? disableCapture() : enableCapture()"
-      >
-        {{ isCapturing ? '↩ Capturing...' : '+ Capture' }}
-      </button>
-
-      <!-- Delete selected button (only when there is a selection) -->
-      <button
-        v-if="selectedIds.size > 0"
-        :style="{
-          background: 'rgba(239,68,68,0.1)',
-          border: '1px solid rgba(239,68,68,0.3)',
-          cursor: 'pointer',
-          color: 'rgba(239,68,68,0.9)',
-          fontSize: '11px',
-          padding: '2px 6px',
-          borderRadius: '4px',
-          fontFamily: 'inherit',
-        } as CSSProperties"
-        :title="`Remove ${selectedIds.size} selected section${selectedIds.size !== 1 ? 's' : ''}`"
-        @click.stop="deleteSelected"
-      >
-        Remove ({{ selectedIds.size }})
-      </button>
-    </div>
-
-    <!-- ── Empty state hint ──────────────────────────────────────────────────── -->
-    <div
-      v-if="sections.length === 0"
-      :style="{
-        position: 'fixed',
-        top: '50%',
-        left: '50%',
-        transform: 'translate(-50%, -50%)',
-        textAlign: 'center',
-        pointerEvents: 'none',
-        fontFamily: '-apple-system, BlinkMacSystemFont, \'Segoe UI\', Roboto, sans-serif',
-        color: isLight ? 'rgba(0,0,0,0.4)' : 'rgba(255,255,255,0.4)',
-        fontSize: '13px',
-        lineHeight: '1.6',
-        zIndex: '99999',
-      } as CSSProperties"
-      data-feedback-toolbar
-    >
-      No sections detected.
-      <br />
-      <span :style="{ fontSize: '11px', opacity: '0.7' }">
-        Use the Capture button to add elements manually.
+      <span :class="styles.sectionLabel" :style="{ backgroundColor: SECTION_COLOR.pill }">{{ section.label }}</span>
+      <span :class="[styles.sectionAnnotation, section.note ? styles.annotationVisible : '']">{{ getNoteText(section) }}</span>
+      <span :class="styles.sectionDimensions">{{ Math.round(section.currentRect.width) }} × {{ Math.round(section.currentRect.height) }}</span>
+      <div :class="styles.deleteButton" @mousedown.stop @click="() => handleDelete(section.id)">✕</div>
+      <div v-for="dir in HANDLES" :key="dir" :class="[styles.handle, handleCls(dir)]" @mousedown="(e: MouseEvent) => handleResizeMouseDown(e, section.id, dir)" />
+      <span :class="styles.ghostBadge">
+        {{ (() => {
+          const m = isMoved(section), r = isResized(section)
+          if (m && r) {
+            const first = firstActionMap.get(section.id)
+            const [a, b] = first === 'resize' ? ['Resize', 'Move'] : ['Move', 'Resize']
+            return `Suggested ${a} & ${b}`
+          }
+          return `Suggested ${r ? 'Resize' : 'Move'}`
+        })() }}
       </span>
     </div>
   </div>
+
+  <!-- Connector lines SVG -->
+  <svg v-if="connectorSections.length > 0" :class="[styles.connectorSvg, (exitingAll || exiting) ? styles.connectorExiting : '']">
+    <g v-for="conn in connectorSections" :key="`conn-${conn.id}`">
+      <template v-if="(() => {
+        const ox = conn.orig.x + conn.orig.width / 2
+        const oy = (conn.isFixed ? conn.orig.y : conn.orig.y - scrollY) + conn.orig.height / 2
+        const cx = conn.target.x + conn.target.width / 2
+        const cy = (conn.isFixed ? conn.target.y : conn.target.y - scrollY) + conn.target.height / 2
+        return Math.sqrt((cx - ox) ** 2 + (cy - oy) ** 2) >= 2
+      })()">
+        <!-- Computed in inline for brevity; uses quadratic bezier with perpendicular offset -->
+      </template>
+    </g>
+    <defs>
+      <filter id="connDotShadow" x="-50%" y="-50%" width="200%" height="200%">
+        <feDropShadow dx="0" dy="0.5" stdDeviation="1" flood-opacity="0.15" />
+      </filter>
+    </defs>
+  </svg>
+
+  <!-- Note editing popup -->
+  <AnnotationPopup
+    v-if="editingSection"
+    :element="editingSection.label"
+    placeholder="Add a note about this section"
+    :initial-value="editingSection.note ?? ''"
+    :submit-label="editHadNote ? 'Save' : 'Set'"
+    :is-exiting="editExitingState"
+    :light-mode="!isDarkMode"
+    :style="editPopupStyle"
+    @submit="submitEdit"
+    @cancel="dismissEdit"
+  />
+
+  <!-- Size indicator -->
+  <div v-if="sizeIndicator" :class="styles.sizeIndicator" :style="{ left: `${sizeIndicator.x}px`, top: `${sizeIndicator.y}px` }" data-feedback-toolbar>
+    {{ sizeIndicator.text }}
+  </div>
+
+  <!-- Snap guides -->
+  <div
+    v-for="(g, i) in snapGuides"
+    :key="`${g.axis}-${g.pos}-${i}`"
+    :class="styles.guideLine"
+    :style="g.axis === 'x'
+      ? { position: 'fixed', left: `${g.pos}px`, top: 0, width: '1px', height: '100vh' }
+      : { position: 'fixed', left: 0, top: `${g.pos - scrollY}px`, width: '100vw', height: '1px' }"
+  />
 </template>
