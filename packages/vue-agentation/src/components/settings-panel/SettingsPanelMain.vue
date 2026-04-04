@@ -59,8 +59,7 @@ const showMcpNavIndicator = computed(
         @click="emit('toggle-theme')"
       >
         <span :class="styles.themeIconWrapper">
-          <!-- key-equivalent: v-if/v-else swap triggers animation via CSS -->
-          <span :class="styles.themeIcon">
+          <span :key="isDarkMode ? 'sun' : 'moon'" :class="styles.themeIcon">
             <!-- Sun icon (dark mode active) -->
             <svg v-if="isDarkMode" width="20" height="20" viewBox="0 0 20 20" fill="none">
               <path d="M9.99999 12.7082C11.4958 12.7082 12.7083 11.4956 12.7083 9.99984C12.7083 8.50407 11.4958 7.2915 9.99999 7.2915C8.50422 7.2915 7.29166 8.50407 7.29166 9.99984C7.29166 11.4956 8.50422 12.7082 9.99999 12.7082Z" stroke="currentColor" stroke-width="1.25"/>

@@ -179,6 +179,7 @@ export interface AgentationToolbarProps {
   sendState: 'idle' | 'sending' | 'sent' | 'failed'
   showEntranceAnimation: boolean
   isToolbarHidden: boolean
+  isToolbarHiding?: boolean
   connectionStatus: 'disconnected' | 'connecting' | 'connected'
   endpoint?: string
   settingsPage?: 'main' | 'automations'
@@ -329,7 +330,7 @@ function handleButton(action: () => void) {
         styles.toolbarContainer,
         isActive ? styles.expanded : styles.collapsed,
         showEntranceAnimation ? styles.entrance : '',
-        isDragging ? styles.dragging : '',
+        isToolbarHiding ? styles.hiding : '',
         !settings.webhooksEnabled && (isValidUrl(settings.webhookUrl) || isValidUrl(endpoint || '')) ? styles.serverConnected : '',
       ]"
       @mousedown="(e: MouseEvent) => emit('drag-start', e)"
@@ -351,10 +352,9 @@ function handleButton(action: () => void) {
 
       <!-- Controls content: visible when expanded -->
       <div
-        v-show="isActive"
         :class="[
           styles.controlsContent,
-          styles.visible,
+          isActive ? styles.visible : styles.hidden,
           isNearTop ? styles.tooltipBelow : '',
           (tooltipsSuppressed || showSettings) ? styles.tooltipsHidden : '',
           tooltipVisible ? styles.tooltipsInSession : '',
@@ -363,11 +363,7 @@ function handleButton(action: () => void) {
         @mouseleave="onControlsLeave"
       >
         <!-- Pause/Resume animations -->
-        <div
-          :class="[styles.buttonWrapper, isNearLeftEdge ? styles.buttonWrapperAlignLeft : '']"
-          @mouseenter="onButtonEnter('freeze')"
-          @mouseleave="onButtonLeave('freeze')"
-        >
+        <div :class="[styles.buttonWrapper, isNearLeftEdge ? styles.buttonWrapperAlignLeft : '']">
           <button
             :class="styles.controlButton"
             :data-active="isFrozen"
@@ -375,18 +371,14 @@ function handleButton(action: () => void) {
           >
             <IconPausePlayAnimated :size="24" :is-paused="isFrozen" />
           </button>
-          <span v-if="tooltipVisible === 'freeze'" :class="styles.buttonTooltip">
+          <span :class="styles.buttonTooltip">
             {{ isFrozen ? 'Resume animations' : 'Pause animations' }}
             <span :class="styles.shortcut">P</span>
           </span>
         </div>
 
         <!-- Layout mode -->
-        <div
-          :class="styles.buttonWrapper"
-          @mouseenter="onButtonEnter('design')"
-          @mouseleave="onButtonLeave('design')"
-        >
+        <div :class="styles.buttonWrapper">
           <button
             :class="styles.controlButton"
             :data-active="isDesignMode"
@@ -394,18 +386,14 @@ function handleButton(action: () => void) {
           >
             <IconLayout :size="21" />
           </button>
-          <span v-if="tooltipVisible === 'design'" :class="styles.buttonTooltip">
+          <span :class="styles.buttonTooltip">
             {{ isDesignMode ? 'Exit layout mode' : 'Layout mode' }}
             <span :class="styles.shortcut">L</span>
           </span>
         </div>
 
         <!-- Show/Hide markers -->
-        <div
-          :class="styles.buttonWrapper"
-          @mouseenter="onButtonEnter('markers')"
-          @mouseleave="onButtonLeave('markers')"
-        >
+        <div :class="styles.buttonWrapper">
           <button
             :class="styles.controlButton"
             :disabled="!hasAnnotations || isDesignMode"
@@ -413,18 +401,14 @@ function handleButton(action: () => void) {
           >
             <IconEyeAnimated :size="24" :is-open="showMarkers" />
           </button>
-          <span v-if="tooltipVisible === 'markers'" :class="styles.buttonTooltip">
+          <span :class="styles.buttonTooltip">
             {{ showMarkers ? 'Hide markers' : 'Show markers' }}
             <span :class="styles.shortcut">H</span>
           </span>
         </div>
 
         <!-- Copy -->
-        <div
-          :class="styles.buttonWrapper"
-          @mouseenter="onButtonEnter('copy')"
-          @mouseleave="onButtonLeave('copy')"
-        >
+        <div :class="styles.buttonWrapper">
           <button
             :class="[styles.controlButton, copied ? styles.statusShowing : '']"
             :disabled="!hasAnnotations"
@@ -433,7 +417,7 @@ function handleButton(action: () => void) {
           >
             <IconCopyAnimated :size="24" :copied="copied" />
           </button>
-          <span v-if="tooltipVisible === 'copy'" :class="styles.buttonTooltip">
+          <span :class="styles.buttonTooltip">
             Copy feedback
             <span :class="styles.shortcut">C</span>
           </span>
@@ -446,13 +430,12 @@ function handleButton(action: () => void) {
             styles.sendButtonWrapper,
             isActive && !settings.webhooksEnabled && (isValidUrl(settings.webhookUrl) || isValidUrl(endpoint || '')) ? styles.sendButtonVisible : '',
           ]"
-          @mouseenter="onButtonEnter('send')"
-          @mouseleave="onButtonLeave('send')"
         >
           <button
             :class="[styles.controlButton, (sendState === 'sent' || sendState === 'failed') ? styles.statusShowing : '']"
             :disabled="!hasAnnotations || (!isValidUrl(settings.webhookUrl) && !isValidUrl(endpoint || '')) || sendState === 'sending'"
             :data-no-hover="sendState === 'sent' || sendState === 'failed'"
+            :tabindex="isValidUrl(settings.webhookUrl) || isValidUrl(endpoint || '') ? 0 : -1"
             @click.stop="handleButton(() => emit('send'))"
           >
             <IconSendArrow :size="24" :state="sendState" />
@@ -460,18 +443,14 @@ function handleButton(action: () => void) {
               {{ annotations.length }}
             </span>
           </button>
-          <span v-if="tooltipVisible === 'send'" :class="styles.buttonTooltip">
+          <span :class="styles.buttonTooltip">
             Send Annotations
             <span :class="styles.shortcut">S</span>
           </span>
         </div>
 
         <!-- Clear all -->
-        <div
-          :class="styles.buttonWrapper"
-          @mouseenter="onButtonEnter('clear')"
-          @mouseleave="onButtonLeave('clear')"
-        >
+        <div :class="styles.buttonWrapper">
           <button
             :class="styles.controlButton"
             :disabled="!hasAnnotations"
@@ -480,18 +459,14 @@ function handleButton(action: () => void) {
           >
             <IconTrashAlt :size="24" />
           </button>
-          <span v-if="tooltipVisible === 'clear'" :class="styles.buttonTooltip">
+          <span :class="styles.buttonTooltip">
             Clear all
             <span :class="styles.shortcut">X</span>
           </span>
         </div>
 
         <!-- Settings -->
-        <div
-          :class="styles.buttonWrapper"
-          @mouseenter="onButtonEnter('settings')"
-          @mouseleave="onButtonLeave('settings')"
-        >
+        <div :class="styles.buttonWrapper">
           <button
             :class="styles.controlButton"
             @click.stop="handleButton(() => emit('toggle-settings'))"
@@ -504,27 +479,21 @@ function handleButton(action: () => void) {
             :class="[styles.mcpIndicator, cx(connectionStatus), showSettings ? styles.hidden : '']"
             :title="connectionStatus === 'connected' ? 'MCP Connected' : 'MCP Connecting...'"
           />
-          <span v-if="tooltipVisible === 'settings'" :class="styles.buttonTooltip">
-            Settings
-          </span>
+          <span :class="styles.buttonTooltip">Settings</span>
         </div>
 
         <!-- Divider -->
         <div :class="styles.divider" />
 
         <!-- Close / Exit -->
-        <div
-          :class="[styles.buttonWrapper, isNearRightEdge ? styles.buttonWrapperAlignRight : '']"
-          @mouseenter="onButtonEnter('close')"
-          @mouseleave="onButtonLeave('close')"
-        >
+        <div :class="[styles.buttonWrapper, isNearRightEdge ? styles.buttonWrapperAlignRight : '']">
           <button
             :class="styles.controlButton"
             @click.stop="handleButton(() => emit('close'))"
           >
             <IconXmarkLarge :size="24" />
           </button>
-          <span v-if="tooltipVisible === 'close'" :class="styles.buttonTooltip">
+          <span :class="styles.buttonTooltip">
             Exit
             <span :class="styles.shortcut">Esc</span>
           </span>

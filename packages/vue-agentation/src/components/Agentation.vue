@@ -433,9 +433,10 @@ onMounted(() => {
   <Teleport to="body">
     <div
       ref="portalRef"
+      style="display: contents"
       data-agentation-root
+      :data-agentation-theme="isDarkMode ? 'dark' : 'light'"
       :data-agentation-accent="settings.annotationColorId"
-      :class="[isDarkMode ? 'dark' : 'light', props.class]"
     >
       <!-- Toolbar pill -->
       <AgentationToolbar
@@ -454,6 +455,7 @@ onMounted(() => {
         :send-state="actions.sendState.value"
         :show-entrance-animation="showEntranceAnimation"
         :is-toolbar-hidden="isToolbarHidden"
+        :is-toolbar-hiding="isToolbarHiding"
         :connection-status="serverSync.connectionStatus.value"
         :endpoint="props.endpoint"
         @toggle-active="toggleActive"
