@@ -7,7 +7,18 @@
 //
 
 import { ref, onMounted, onUnmounted } from 'vue'
-import { identifyElement, closestCrossingShadow } from '../utils/element-identification'
+import {
+  identifyElement,
+  closestCrossingShadow,
+  getNearbyText,
+  getNearbyElements,
+  getElementClasses,
+  getDetailedComputedStyles,
+  getForensicComputedStyles,
+  getAccessibilityInfo,
+  getFullElementPath,
+} from '../utils/element-identification'
+import { detectSourceFile } from '../utils/source-location'
 import { getVueComponentChain, type VueDetectionConfig } from '../utils/vue-detection'
 import type { PendingAnnotation } from './use-annotations'
 
@@ -29,9 +40,23 @@ export type DragState = {
   currentY: number
 }
 
+type DragHighlightRect = {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 type ElementPresentation = {
   name: string
   elementName: string
+  vueComponents?: string
+}
+
+type PendingMultiSelectItem = {
+  element: HTMLElement
+  name: string
+  path: string
   vueComponents?: string
 }
 
@@ -40,7 +65,26 @@ type ElementPresentation = {
 // ---------------------------------------------------------------------------
 
 const DRAG_THRESHOLD = 6 // px — distance before a mousedown is treated as drag
+const ELEMENT_UPDATE_THROTTLE = 50 // ms — throttles drag preview detection
 const SCROLL_COOL_DOWN = 150 // ms after scroll before hover resumes
+
+const TEXT_TAGS = new Set([
+  'P', 'SPAN', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'TD', 'TH', 'LABEL',
+  'BLOCKQUOTE', 'FIGCAPTION', 'CAPTION', 'LEGEND', 'DT', 'DD', 'PRE', 'CODE',
+  'EM', 'STRONG', 'B', 'I', 'U', 'S', 'A', 'TIME', 'ADDRESS', 'CITE', 'Q',
+  'ABBR', 'DFN', 'MARK', 'SMALL', 'SUB', 'SUP',
+])
+
+const DRAG_NEARBY_SELECTOR =
+  'button, a, input, img, p, h1, h2, h3, h4, h5, h6, li, label, td, th, div, span, section, article, aside, nav'
+
+const DRAG_FINAL_SELECTOR =
+  'button, a, input, img, p, h1, h2, h3, h4, h5, h6, li, label, td, th'
+
+const DRAG_PREVIEW_MEANINGFUL_TAGS = new Set([
+  'BUTTON', 'A', 'INPUT', 'IMG', 'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI',
+  'LABEL', 'TD', 'TH', 'SECTION', 'ARTICLE', 'ASIDE', 'NAV',
+])
 
 // ---------------------------------------------------------------------------
 // Composable
@@ -57,25 +101,24 @@ export function useOverlayInteraction(options: {
   onHover: (info: HoverInfo | null) => void
   /** Called with (clientX, clientY) position on hover move */
   onHoverPosition: (x: number, y: number) => void
-  /** Called when a single click (or cmd+shift+click) targets an element */
+  /** Called when a click or finalized drag selection creates a pending annotation */
   onClickElement: (pending: PendingAnnotation) => void
-  /** Called when drag-select finishes with the bounding box of selected area */
-  onDragSelect: (box: { x: number; y: number; width: number; height: number }, elements: HTMLElement[]) => void
 }) {
-  const { isInteractive, getScrollY, getVueMode, onHover, onHoverPosition, onClickElement, onDragSelect } = options
+  const { isInteractive, getScrollY, getVueMode, onHover, onHoverPosition, onClickElement } = options
 
   // Drag-selection state
   const isDragging = ref(false)
   const dragState = ref<DragState | null>(null)
   const dragRectRef = ref<HTMLDivElement | null>(null)
-  const dragCountRef = ref(0) // tracks elements inside drag rect
+  const dragHighlightRects = ref<DragHighlightRect[]>([])
 
   // Scroll suppression
   let scrollTimer: ReturnType<typeof setTimeout> | null = null
   const isScrolling = ref(false)
+  let lastElementUpdate = 0
 
   // Accumulated cmd+shift+click elements (cleared when pendingAnnotation is set)
-  const pendingMultiSelectElements = ref<Array<{ element: HTMLElement }>>([])
+  const pendingMultiSelectElements = ref<PendingMultiSelectItem[]>([])
 
   // ---------------------------------------------------------------------------
   // Helpers
@@ -110,6 +153,190 @@ export function useOverlayInteraction(options: {
       elementName: rawName,
       vueComponents,
     }
+  }
+
+  function isElementFixed(element: HTMLElement): boolean {
+    let current: HTMLElement | null = element
+    while (current && current !== document.body) {
+      const style = window.getComputedStyle(current)
+      const position = style.position
+      if (position === 'fixed' || position === 'sticky') return true
+      current = current.parentElement
+    }
+    return false
+  }
+
+  function buildElementMetadata(target: HTMLElement) {
+    return {
+      nearbyText: getNearbyText(target),
+      cssClasses: getElementClasses(target),
+      fullPath: getFullElementPath(target),
+      accessibility: getAccessibilityInfo(target),
+      computedStyles: getForensicComputedStyles(target),
+      computedStylesObj: getDetailedComputedStyles(target),
+      nearbyElements: getNearbyElements(target),
+      sourceFile: detectSourceFile(target),
+    }
+  }
+
+  function getDragBox(startX: number, startY: number, endX: number, endY: number) {
+    const left = Math.min(startX, endX)
+    const top = Math.min(startY, endY)
+    const right = Math.max(startX, endX)
+    const bottom = Math.max(startY, endY)
+    return {
+      left,
+      top,
+      right,
+      bottom,
+      width: right - left,
+      height: bottom - top,
+    }
+  }
+
+  function intersectsBox(
+    rect: DOMRect,
+    left: number,
+    top: number,
+    right: number,
+    bottom: number,
+  ): boolean {
+    return rect.left < right && rect.right > left && rect.top < bottom && rect.bottom > top
+  }
+
+  function isPreviewMeaningfulElement(el: HTMLElement): boolean {
+    const tagName = el.tagName
+    let shouldInclude = DRAG_PREVIEW_MEANINGFUL_TAGS.has(tagName)
+
+    if (!shouldInclude && (tagName === 'DIV' || tagName === 'SPAN')) {
+      const hasText = !!el.textContent && el.textContent.trim().length > 0
+      const isInteractive =
+        el.onclick !== null ||
+        el.getAttribute('role') === 'button' ||
+        el.getAttribute('role') === 'link' ||
+        el.classList.contains('clickable') ||
+        el.hasAttribute('data-clickable')
+
+      if (
+        (hasText || isInteractive) &&
+        !el.querySelector('p, h1, h2, h3, h4, h5, h6, button, a')
+      ) {
+        shouldInclude = true
+      }
+    }
+
+    return shouldInclude
+  }
+
+  function getFilteredDragPreviewRects(
+    left: number,
+    top: number,
+    right: number,
+    bottom: number,
+  ): DragHighlightRect[] {
+    const candidateElements = new Set<HTMLElement>()
+    const midX = (left + right) / 2
+    const midY = (top + bottom) / 2
+    const points = [
+      [left, top],
+      [right, top],
+      [left, bottom],
+      [right, bottom],
+      [midX, midY],
+      [midX, top],
+      [midX, bottom],
+      [left, midY],
+      [right, midY],
+    ] as const
+
+    for (const [x, y] of points) {
+      const elements = document.elementsFromPoint(x, y)
+      for (const el of elements) {
+        if (el instanceof HTMLElement) candidateElements.add(el)
+      }
+    }
+
+    document.querySelectorAll(DRAG_NEARBY_SELECTOR).forEach((el) => {
+      if (!(el instanceof HTMLElement)) return
+      const rect = el.getBoundingClientRect()
+      const centerX = rect.left + rect.width / 2
+      const centerY = rect.top + rect.height / 2
+      const centerInside =
+        centerX >= left && centerX <= right && centerY >= top && centerY <= bottom
+
+      const overlapX = Math.min(rect.right, right) - Math.max(rect.left, left)
+      const overlapY = Math.min(rect.bottom, bottom) - Math.max(rect.top, top)
+      const overlapArea = overlapX > 0 && overlapY > 0 ? overlapX * overlapY : 0
+      const elementArea = rect.width * rect.height
+      const overlapRatio = elementArea > 0 ? overlapArea / elementArea : 0
+
+      if (centerInside || overlapRatio > 0.5) {
+        candidateElements.add(el)
+      }
+    })
+
+    const filtered = Array.from(candidateElements).filter((el) => {
+      if (
+        closestCrossingShadow(el, '[data-feedback-toolbar]') ||
+        closestCrossingShadow(el, '[data-annotation-marker]')
+      ) {
+        return false
+      }
+
+      const rect = el.getBoundingClientRect()
+      if (rect.width > window.innerWidth * 0.8 && rect.height > window.innerHeight * 0.5) {
+        return false
+      }
+      if (rect.width < 10 || rect.height < 10) return false
+      if (!intersectsBox(rect, left, top, right, bottom)) return false
+      return isPreviewMeaningfulElement(el)
+    })
+
+    const leafElements = filtered.filter(
+      (el) => !filtered.some((other) => other !== el && el.contains(other)),
+    )
+
+    return leafElements.map((el) => {
+      const rect = el.getBoundingClientRect()
+      return {
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
+      }
+    })
+  }
+
+  function getFinalDragElements(
+    left: number,
+    top: number,
+    right: number,
+    bottom: number,
+  ): Array<{ element: HTMLElement; rect: DOMRect }> {
+    const allMatching: Array<{ element: HTMLElement; rect: DOMRect }> = []
+
+    document.querySelectorAll(DRAG_FINAL_SELECTOR).forEach((el) => {
+      if (!(el instanceof HTMLElement)) return
+      if (
+        closestCrossingShadow(el, '[data-feedback-toolbar]') ||
+        closestCrossingShadow(el, '[data-annotation-marker]')
+      ) {
+        return
+      }
+
+      const rect = el.getBoundingClientRect()
+      if (rect.width > window.innerWidth * 0.8 && rect.height > window.innerHeight * 0.5) {
+        return
+      }
+      if (rect.width < 10 || rect.height < 10) return
+      if (intersectsBox(rect, left, top, right, bottom)) {
+        allMatching.push({ element: el, rect })
+      }
+    })
+
+    return allMatching.filter(
+      ({ element }) => !allMatching.some(({ element: other }) => other !== element && element.contains(other)),
+    )
   }
 
   // ---------------------------------------------------------------------------
@@ -158,9 +385,11 @@ export function useOverlayInteraction(options: {
     // Only left button
     if (e.button !== 0) return
     // Don't initiate drag/click if clicking a marker or popup
-    const t = e.target as HTMLElement
+    const t = ((e.composedPath()[0] || e.target) as HTMLElement)
     if (t.closest('[data-annotation-marker]') || t.closest('[data-annotation-popup]')) return
+    if (TEXT_TAGS.has(t.tagName) || t.isContentEditable) return
 
+    e.preventDefault()
     mouseDownX = e.clientX
     mouseDownY = e.clientY
     mayStartDrag = true
@@ -172,9 +401,22 @@ export function useOverlayInteraction(options: {
     const dy = e.clientY - mouseDownY
     if (Math.hypot(dx, dy) > DRAG_THRESHOLD && !isDragging.value) {
       startDrag(mouseDownX, mouseDownY)
+      e.preventDefault()
     }
     if (isDragging.value) {
       updateDragRect(e.clientX, e.clientY)
+
+      const now = Date.now()
+      if (now - lastElementUpdate < ELEMENT_UPDATE_THROTTLE) return
+      lastElementUpdate = now
+
+      const box = getDragBox(mouseDownX, mouseDownY, e.clientX, e.clientY)
+      dragHighlightRects.value = getFilteredDragPreviewRects(
+        box.left,
+        box.top,
+        box.right,
+        box.bottom,
+      )
     }
   }
 
@@ -200,35 +442,39 @@ export function useOverlayInteraction(options: {
     const presentation = getElementPresentation(target, rawName)
     const rect = target.getBoundingClientRect()
     const scrollY = getScrollY()
+    const isFixed = isElementFixed(target)
 
     // cmd+shift+click → multi-select accumulation
     if ((e.metaKey || e.ctrlKey) && e.shiftKey) {
-      pendingMultiSelectElements.value = [
-        ...pendingMultiSelectElements.value,
-        { element: target },
-      ]
+      const existingIndex = pendingMultiSelectElements.value.findIndex(
+        (item) => item.element === target,
+      )
+
+      if (existingIndex >= 0) {
+        pendingMultiSelectElements.value = pendingMultiSelectElements.value.filter(
+          (_, index) => index !== existingIndex,
+        )
+      } else {
+        pendingMultiSelectElements.value = [
+          ...pendingMultiSelectElements.value,
+          {
+            element: target,
+            name: presentation.name,
+            path: elementPath,
+            vueComponents: presentation.vueComponents,
+          },
+        ]
+      }
       return
     }
 
-    const isMultiSelect = pendingMultiSelectElements.value.length > 0
-    const multiEls = isMultiSelect
-      ? pendingMultiSelectElements.value.map((m) => m.element)
-      : undefined
-
     const x = (e.clientX / window.innerWidth) * 100
-    const y = e.clientY + scrollY
-
-    // Compute bounding box spanning all selected elements for multi-select
-    const boundingBox = isMultiSelect
-      ? computeMultiBoundingBox([target, ...multiEls!], scrollY)
-      : { x: rect.left, y: rect.top + scrollY, width: rect.width, height: rect.height }
-
-    const elementBoundingBoxes = isMultiSelect
-      ? [target, ...multiEls!].map((el) => {
-          const r = el.getBoundingClientRect()
-          return { x: r.left, y: r.top + scrollY, width: r.width, height: r.height }
-        })
-      : undefined
+    const y = isFixed ? e.clientY : e.clientY + scrollY
+    const selection = window.getSelection()
+    let selectedText: string | undefined
+    if (selection && selection.toString().trim().length > 0) {
+      selectedText = selection.toString().trim().slice(0, 500)
+    }
 
     const pending: PendingAnnotation = {
       x,
@@ -236,31 +482,110 @@ export function useOverlayInteraction(options: {
       clientY: e.clientY,
       element: presentation.name,
       elementPath,
-      boundingBox,
-      isMultiSelect: isMultiSelect && ([target, ...multiEls!].length > 1),
-      elementBoundingBoxes,
-      multiSelectElements: isMultiSelect ? [target, ...multiEls!] : undefined,
-      targetElement: isMultiSelect ? undefined : target,
+      selectedText,
+      boundingBox: {
+        x: rect.left,
+        y: isFixed ? rect.top : rect.top + scrollY,
+        width: rect.width,
+        height: rect.height,
+      },
+      isFixed,
+      ...buildElementMetadata(target),
+      targetElement: target,
       vueComponents: presentation.vueComponents,
     }
 
-    pendingMultiSelectElements.value = []
     onClickElement(pending)
   }
 
-  function computeMultiBoundingBox(
-    elements: HTMLElement[],
-    scrollY: number,
-  ): { x: number; y: number; width: number; height: number } {
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-    for (const el of elements) {
-      const r = el.getBoundingClientRect()
-      minX = Math.min(minX, r.left)
-      minY = Math.min(minY, r.top)
-      maxX = Math.max(maxX, r.right)
-      maxY = Math.max(maxY, r.bottom)
+  function createMultiSelectPendingAnnotation(): void {
+    if (pendingMultiSelectElements.value.length === 0) return
+
+    const firstItem = pendingMultiSelectElements.value[0]
+    const firstEl = firstItem.element
+    const isMulti = pendingMultiSelectElements.value.length > 1
+    const freshRects = pendingMultiSelectElements.value.map((item) =>
+      item.element.getBoundingClientRect(),
+    )
+
+    if (!isMulti) {
+      const rect = freshRects[0]
+      const isFixed = isElementFixed(firstEl)
+
+      onClickElement({
+        x: (rect.left / window.innerWidth) * 100,
+        y: isFixed ? rect.top : rect.top + getScrollY(),
+        clientY: rect.top,
+        element: firstItem.name,
+        elementPath: firstItem.path,
+        boundingBox: {
+          x: rect.left,
+          y: isFixed ? rect.top : rect.top + getScrollY(),
+          width: rect.width,
+          height: rect.height,
+        },
+        isFixed,
+        ...buildElementMetadata(firstEl),
+        vueComponents: firstItem.vueComponents,
+      })
+    } else {
+      const bounds = {
+        left: Math.min(...freshRects.map((r) => r.left)),
+        top: Math.min(...freshRects.map((r) => r.top)),
+        right: Math.max(...freshRects.map((r) => r.right)),
+        bottom: Math.max(...freshRects.map((r) => r.bottom)),
+      }
+
+      const names = pendingMultiSelectElements.value
+        .slice(0, 5)
+        .map((item) => item.name)
+        .join(', ')
+      const suffix =
+        pendingMultiSelectElements.value.length > 5
+          ? ` +${pendingMultiSelectElements.value.length - 5} more`
+          : ''
+
+      const elementBoundingBoxes = freshRects.map((rect) => ({
+        x: rect.left,
+        y: rect.top + getScrollY(),
+        width: rect.width,
+        height: rect.height,
+      }))
+
+      const lastItem = pendingMultiSelectElements.value[pendingMultiSelectElements.value.length - 1]
+      const lastEl = lastItem.element
+      const lastRect = freshRects[freshRects.length - 1]
+      const lastCenterX = lastRect.left + lastRect.width / 2
+      const lastCenterY = lastRect.top + lastRect.height / 2
+      const lastIsFixed = isElementFixed(lastEl)
+
+      onClickElement({
+        x: (lastCenterX / window.innerWidth) * 100,
+        y: lastIsFixed ? lastCenterY : lastCenterY + getScrollY(),
+        clientY: lastCenterY,
+        element: `${pendingMultiSelectElements.value.length} elements: ${names}${suffix}`,
+        elementPath: 'multi-select',
+        boundingBox: {
+          x: bounds.left,
+          y: bounds.top + getScrollY(),
+          width: bounds.right - bounds.left,
+          height: bounds.bottom - bounds.top,
+        },
+        isMultiSelect: true,
+        isFixed: lastIsFixed,
+        elementBoundingBoxes,
+        multiSelectElements: pendingMultiSelectElements.value.map((item) => item.element),
+        targetElement: lastEl,
+        ...buildElementMetadata(firstEl),
+      })
     }
-    return { x: minX, y: minY + scrollY, width: maxX - minX, height: maxY - minY }
+
+    pendingMultiSelectElements.value = []
+    onHover(null)
+  }
+
+  function clearPendingMultiSelect(): void {
+    pendingMultiSelectElements.value = []
   }
 
   // ---------------------------------------------------------------------------
@@ -270,7 +595,8 @@ export function useOverlayInteraction(options: {
   function startDrag(x: number, y: number): void {
     isDragging.value = true
     dragState.value = { startX: x, startY: y, currentX: x, currentY: y }
-    dragCountRef.value = 0
+    dragHighlightRects.value = []
+    lastElementUpdate = 0
   }
 
   function updateDragRect(x: number, y: number): void {
@@ -295,33 +621,73 @@ export function useOverlayInteraction(options: {
 
     const box = dragRectStyle()
     const scrollY = getScrollY()
-
-    // Find all page elements inside the drag box
-    const elements: HTMLElement[] = []
-    const seen = new Set<HTMLElement>()
-
-    // Sample grid of points inside the box
-    const stepX = Math.max(20, box.width / 10)
-    const stepY = Math.max(20, box.height / 10)
-    for (let sx = box.x + stepX / 2; sx < box.x + box.width; sx += stepX) {
-      for (let sy = box.y + stepY / 2; sy < box.y + box.height; sy += stepY) {
-        const el = elementFromPoint(sx, sy)
-        if (el && !seen.has(el)) {
-          seen.add(el)
-          elements.push(el)
-        }
-      }
-    }
+    const bounds = getDragBox(dragState.value.startX, dragState.value.startY, endX, endY)
 
     isDragging.value = false
     dragState.value = null
+    dragHighlightRects.value = []
 
-    if (box.width > DRAG_THRESHOLD && box.height > DRAG_THRESHOLD) {
-      onDragSelect(
-        { x: box.x, y: box.y + scrollY, width: box.width, height: box.height },
-        elements,
+    const finalElements = getFinalDragElements(
+      bounds.left,
+      bounds.top,
+      bounds.right,
+      bounds.bottom,
+    )
+
+    const x = (endX / window.innerWidth) * 100
+    const y = endY + scrollY
+
+    if (finalElements.length > 0) {
+      const mergedBounds = finalElements.reduce(
+        (acc, { rect }) => ({
+          left: Math.min(acc.left, rect.left),
+          top: Math.min(acc.top, rect.top),
+          right: Math.max(acc.right, rect.right),
+          bottom: Math.max(acc.bottom, rect.bottom),
+        }),
+        { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity },
       )
+
+      const elementNames = finalElements
+        .slice(0, 5)
+        .map(({ element }) => identifyElement(element).name)
+        .join(', ')
+      const suffix = finalElements.length > 5 ? ` +${finalElements.length - 5} more` : ''
+
+      const firstElement = finalElements[0].element
+      onClickElement({
+        x,
+        y,
+        clientY: endY,
+        element: `${finalElements.length} elements: ${elementNames}${suffix}`,
+        elementPath: 'multi-select',
+        boundingBox: {
+          x: mergedBounds.left,
+          y: mergedBounds.top + scrollY,
+          width: mergedBounds.right - mergedBounds.left,
+          height: mergedBounds.bottom - mergedBounds.top,
+        },
+        isMultiSelect: true,
+        ...buildElementMetadata(firstElement),
+      })
+    } else if (bounds.width > 20 && bounds.height > 20) {
+      onClickElement({
+        x,
+        y,
+        clientY: endY,
+        element: 'Area selection',
+        elementPath: `region at (${Math.round(bounds.left)}, ${Math.round(bounds.top)})`,
+        boundingBox: {
+          x: bounds.left,
+          y: bounds.top + scrollY,
+          width: bounds.width,
+          height: bounds.height,
+        },
+        isMultiSelect: true,
+      })
     }
+
+    onHover(null)
   }
 
   /** Returns the normalized rect (always positive width/height) for the current drag */
@@ -369,8 +735,11 @@ export function useOverlayInteraction(options: {
     isDragging,
     dragState,
     dragRectRef,
+    dragHighlightRects,
     isScrolling,
     pendingMultiSelectElements,
+    createMultiSelectPendingAnnotation,
+    clearPendingMultiSelect,
     handleMouseMove,
     handleMouseDown,
     dragRectStyle,

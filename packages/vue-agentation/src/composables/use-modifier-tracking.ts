@@ -20,22 +20,28 @@ export function useModifierTracking(options: {
 }) {
   const { isActive, pendingMultiSelectCount, onModifiersReleased, clearPendingMultiSelect } = options
 
-  const modifiers = { cmd: false, shift: false }
+  const modifiers = { meta: false, ctrl: false, shift: false }
+
+  function isHoldingMultiSelectModifiers() {
+    return (modifiers.meta || modifiers.ctrl) && modifiers.shift
+  }
 
   function handleKeyDown(e: KeyboardEvent) {
     if (!isActive.value) return
-    if (e.key === 'Meta') modifiers.cmd = true
+    if (e.key === 'Meta') modifiers.meta = true
+    if (e.key === 'Control') modifiers.ctrl = true
     if (e.key === 'Shift') modifiers.shift = true
   }
 
   function handleKeyUp(e: KeyboardEvent) {
     if (!isActive.value) return
-    const wasHoldingBoth = modifiers.cmd && modifiers.shift
+    const wasHoldingBoth = isHoldingMultiSelectModifiers()
 
-    if (e.key === 'Meta') modifiers.cmd = false
+    if (e.key === 'Meta') modifiers.meta = false
+    if (e.key === 'Control') modifiers.ctrl = false
     if (e.key === 'Shift') modifiers.shift = false
 
-    const nowHoldingBoth = modifiers.cmd && modifiers.shift
+    const nowHoldingBoth = isHoldingMultiSelectModifiers()
 
     // Released modifier while holding elements → trigger popup
     if (wasHoldingBoth && !nowHoldingBoth && pendingMultiSelectCount.value > 0) {
@@ -44,7 +50,8 @@ export function useModifierTracking(options: {
   }
 
   function handleBlur() {
-    modifiers.cmd = false
+    modifiers.meta = false
+    modifiers.ctrl = false
     modifiers.shift = false
     clearPendingMultiSelect()
   }

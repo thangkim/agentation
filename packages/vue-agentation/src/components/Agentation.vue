@@ -209,6 +209,10 @@ const effectiveVueMode = computed<VueComponentMode>(() => {
 
 const showMarkers = ref(true)
 const showEntranceAnimation = ref(false)
+const overlayRef = ref<{
+  createMultiSelectPendingAnnotation: () => void
+  clearPendingMultiSelect: () => void
+} | null>(null)
 
 // Unified marker visibility (React lines 652-678)
 const shouldShowMarkers = computed(() => isActive.value && showMarkers.value && !design.isDesignMode.value)
@@ -284,6 +288,7 @@ watch(isActive, (active) => {
     actions.editingTargetElement.value = null
     actions.editingTargetElements.value = []
     actions.showSettings.value = false
+    pendingMultiSelectCount.value = 0
     if (isFrozen.value) setFrozen(false)
   }
 })
@@ -319,7 +324,10 @@ useKeyboardShortcuts({
   closeDesignMode: design.closeDesignMode,
   clearActiveDesignComponent: () => { design.activeDesignComponent.value = null },
   setShowSettings: (val: boolean) => { actions.showSettings.value = val },
-  clearPendingMultiSelect: () => { pendingMultiSelectCount.value = 0 },
+  clearPendingMultiSelect: () => {
+    overlayRef.value?.clearPendingMultiSelect()
+    pendingMultiSelectCount.value = 0
+  },
   undoLastDelete: annotationStore.undoLastDelete,
   toggleFreeze,
   toggleMarkers: () => { showMarkers.value = !showMarkers.value },
@@ -334,8 +342,14 @@ useKeyboardShortcuts({
 useModifierTracking({
   isActive,
   pendingMultiSelectCount,
-  onModifiersReleased: () => { pendingMultiSelectCount.value = 0 },
-  clearPendingMultiSelect: () => { pendingMultiSelectCount.value = 0 },
+  onModifiersReleased: () => {
+    overlayRef.value?.createMultiSelectPendingAnnotation()
+    pendingMultiSelectCount.value = 0
+  },
+  clearPendingMultiSelect: () => {
+    overlayRef.value?.clearPendingMultiSelect()
+    pendingMultiSelectCount.value = 0
+  },
 })
 
 // ─── Overlay event handlers ──────────────────────────────────────────────────
@@ -355,20 +369,8 @@ function handleOverlayClickElement(pending: PendingAnnotation) {
   annotationStore.setPendingAnnotation(pending)
 }
 
-function handleOverlayDragSelect(
-  box: { x: number; y: number; width: number; height: number },
-  _elements: HTMLElement[],
-) {
-  // Create a multi-select pending annotation from the drag box
-  annotationStore.setPendingAnnotation({
-    x: ((box.x + box.width / 2) / window.innerWidth) * 100,
-    y: box.y + box.height / 2,
-    clientY: box.y + box.height / 2 - window.scrollY,
-    element: 'Area selection',
-    elementPath: `region at (${Math.round(box.x)}, ${Math.round(box.y)})`,
-    boundingBox: box,
-    isMultiSelect: true,
-  })
+function handlePendingMultiSelectCountChange(count: number) {
+  pendingMultiSelectCount.value = count
 }
 
 function handleMarkerHoverFromOverlay(annotation: Annotation | null) {
@@ -574,6 +576,7 @@ onMounted(() => {
 
       <!-- Overlay (hover, click, drag, markers, popups) -->
       <AgentationOverlay
+        ref="overlayRef"
         :is-active="isActive"
         :annotations="annotations"
         :hover-info="hoverInfo"
@@ -596,19 +599,23 @@ onMounted(() => {
         :animated-markers="actions.animatedMarkers.value"
         :deleting-marker-id="actions.deletingMarkerId.value"
         :hovered-marker-id="actions.hoveredMarkerId.value"
+        :hovered-target-element="actions.hoveredTargetElement.value"
+        :hovered-target-elements="actions.hoveredTargetElements.value"
+        :editing-target-element="actions.editingTargetElement.value"
+        :editing-target-elements="actions.editingTargetElements.value"
         :renumber-from="actions.renumberFrom.value"
         :is-editing-any="!!actions.editingAnnotation.value"
         :is-clearing="actions.isClearing.value"
         @hover="handleOverlayHover"
         @hover-position="handleOverlayHoverPosition"
         @click-element="handleOverlayClickElement"
-        @drag-select="handleOverlayDragSelect"
         @cancel-annotation="actions.cancelAnnotation"
         @submit-annotation="actions.addAnnotation"
         @edit-annotation="actions.updateAnnotation"
         @delete-annotation="() => actions.editingAnnotation.value && actions.deleteAnnotation(actions.editingAnnotation.value.id)"
         @marker-hover="handleMarkerHoverFromOverlay"
         @marker-click="handleMarkerClick"
+        @pending-multi-select-count-change="handlePendingMultiSelectCountChange"
       />
 
       <!-- Layout mode overlay (React 4048-4114) -->

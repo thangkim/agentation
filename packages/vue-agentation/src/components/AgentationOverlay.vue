@@ -7,17 +7,18 @@
  *   - Hover highlight: tracks mouse, shows outline rect on hovered element
  *   - Hover tooltip: shows element name near cursor
  *   - Click-to-annotate: single click or cmd+shift+click multi-select
- *   - Drag selection: click+drag creates a selection box; captures elements inside
+ *   - Drag selection: click+drag previews detected elements and finalizes a pending annotation
  *   - Pending-annotation highlights and marker pin
  *   - Editing-annotation highlight
  *   - Annotation markers (AnnotationMarker) and popups (AnnotationPopup)
  *   - blockInteractions mode: captures all pointer events (prevents click-through)
  */
-import { computed, type CSSProperties } from 'vue'
+import { computed, watch, type CSSProperties } from 'vue'
 import type { Annotation } from '../types'
 import type { PendingAnnotation } from '../composables/use-annotations'
 import type { ToolbarSettings } from '../composables/use-toolbar-state'
 import { OUTPUT_TO_VUE_MODE, type VueComponentMode } from '../utils/generate-output'
+import { parseComputedStylesString } from '../utils/element-identification'
 import { useOverlayInteraction } from '../composables/use-overlay-interaction'
 import AnnotationMarker from './AnnotationMarker.vue'
 import AnnotationPopup from './AnnotationPopup.vue'
@@ -63,6 +64,10 @@ interface Props {
   isEditingAny?: boolean
   /** Whether bulk-clear animation is in progress */
   isClearing?: boolean
+  hoveredTargetElement?: HTMLElement | null
+  hoveredTargetElements?: HTMLElement[]
+  editingTargetElement?: HTMLElement | null
+  editingTargetElements?: HTMLElement[]
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -78,6 +83,10 @@ const props = withDefaults(defineProps<Props>(), {
   renumberFrom: null,
   isEditingAny: false,
   isClearing: false,
+  hoveredTargetElement: null,
+  hoveredTargetElements: () => [],
+  editingTargetElement: null,
+  editingTargetElements: () => [],
 })
 
 const emit = defineEmits<{
@@ -87,8 +96,6 @@ const emit = defineEmits<{
   'hover-position': [pos: { x: number; y: number }]
   /** User clicked (or cmd+shift+clicked) an element */
   'click-element': [pending: PendingAnnotation]
-  /** Drag-select completed */
-  'drag-select': [box: { x: number; y: number; width: number; height: number }, elements: HTMLElement[]]
   /** Pending popup cancel */
   'cancel-annotation': []
   /** Pending popup submit */
@@ -101,6 +108,8 @@ const emit = defineEmits<{
   'marker-hover': [annotation: Annotation | null]
   /** Marker clicked */
   'marker-click': [annotation: Annotation]
+  /** Active cmd+shift selection count */
+  'pending-multi-select-count-change': [count: number]
 }>()
 
 // =============================================================================
@@ -110,8 +119,11 @@ const emit = defineEmits<{
 const {
   isDragging,
   dragRectRef,
+  dragHighlightRects,
   isScrolling,
   pendingMultiSelectElements,
+  createMultiSelectPendingAnnotation,
+  clearPendingMultiSelect,
   handleMouseMove,
   handleMouseDown,
   dragRectStyle,
@@ -130,7 +142,17 @@ const {
   onHover: (info) => emit('hover', info),
   onHoverPosition: (x, y) => emit('hover-position', { x, y }),
   onClickElement: (pending) => emit('click-element', pending),
-  onDragSelect: (box, elements) => emit('drag-select', box, elements),
+})
+
+watch(
+  () => pendingMultiSelectElements.value.length,
+  (count) => emit('pending-multi-select-count-change', count),
+  { immediate: true },
+)
+
+defineExpose({
+  createMultiSelectPendingAnnotation,
+  clearPendingMultiSelect,
 })
 
 // =============================================================================
@@ -231,6 +253,18 @@ function bbViewportStyle(
   }
 }
 
+/** Multi-select element boxes are stored in document coordinates in React. */
+function multiBbViewportStyle(
+  bb: { x: number; y: number; width: number; height: number },
+): CSSProperties {
+  return {
+    left: `${bb.x}px`,
+    top: `${bb.y - props.scrollY}px`,
+    width: `${bb.width}px`,
+    height: `${bb.height}px`,
+  }
+}
+
 /** Returns true when the element is still mounted in the document */
 function isInDocument(el: HTMLElement | null | undefined): el is HTMLElement {
   return !!el && document.contains(el)
@@ -263,6 +297,27 @@ function multiSelectItemStyle(el: HTMLElement, totalCount: number): CSSPropertie
   }
   return base
 }
+
+function dragHighlightStyle(rect: { x: number; y: number; width: number; height: number }): CSSProperties {
+  return {
+    transform: `translate(${rect.x}px, ${rect.y}px)`,
+    width: `${rect.width}px`,
+    height: `${rect.height}px`,
+  }
+}
+
+function singleOutlineAccentStyle(): CSSProperties {
+  return {
+    borderColor: 'color-mix(in srgb, var(--agentation-color-accent) 60%, transparent)',
+    backgroundColor: 'color-mix(in srgb, var(--agentation-color-accent) 5%, transparent)',
+  }
+}
+
+const hoveredAnnotation = computed(() =>
+  props.hoveredMarkerId
+    ? props.annotations.find((annotation) => annotation.id === props.hoveredMarkerId) ?? null
+    : null,
+)
 
 // Drag rect CSS (via direct ref manipulation for 60fps, but also expose for initial render)
 const dragRectCssStyle = computed((): CSSProperties => {
@@ -324,6 +379,43 @@ const overlayStyle = computed((): CSSProperties => {
       />
     </template>
 
+    <!-- ── Hovered marker outline ──────────────────────────────────────────── -->
+    <template v-if="hoveredAnnotation && !pendingAnnotation">
+      <template v-if="hoveredAnnotation.elementBoundingBoxes?.length">
+        <template v-if="hoveredTargetElements.length > 0">
+          <div
+            v-for="(el, idx) in hoveredTargetElements.filter(isInDocument)"
+            :key="`hover-live-${idx}`"
+            :class="[styles.multiSelectOutline, styles.enter]"
+            :style="elementRectStyle(el)"
+          />
+        </template>
+        <template v-else>
+          <div
+            v-for="(bb, idx) in hoveredAnnotation.elementBoundingBoxes"
+            :key="`hover-stored-${idx}`"
+            :class="[styles.multiSelectOutline, styles.enter]"
+            :style="multiBbViewportStyle(bb)"
+          />
+        </template>
+      </template>
+
+      <template v-else-if="hoveredAnnotation.boundingBox">
+        <div
+          :class="[
+            hoveredAnnotation.isMultiSelect ? styles.multiSelectOutline : styles.singleSelectOutline,
+            styles.enter,
+          ]"
+          :style="{
+            ...(liveRect(hoveredTargetElement)
+              ? elementRectStyle(hoveredTargetElement!)
+              : bbViewportStyle(hoveredAnnotation.boundingBox, !!hoveredAnnotation.isFixed)),
+            ...(hoveredAnnotation.isMultiSelect ? {} : singleOutlineAccentStyle()),
+          }"
+        />
+      </template>
+    </template>
+
     <!-- ── Pending annotation ─────────────────────────────────────────────── -->
     <template v-if="pendingAnnotation">
       <!-- Outline: multi-select elements (live rects) -->
@@ -342,8 +434,7 @@ const overlayStyle = computed((): CSSProperties => {
           :class="[styles.singleSelectOutline, pendingExiting ? styles.exit : styles.enter]"
           :style="{
             ...elementRectStyle(pendingAnnotation.targetElement!),
-            borderColor: 'color-mix(in srgb, var(--agentation-color-accent) 60%, transparent)',
-            backgroundColor: 'color-mix(in srgb, var(--agentation-color-accent) 5%, transparent)',
+            ...singleOutlineAccentStyle(),
           }"
         />
       </template>
@@ -357,12 +448,7 @@ const overlayStyle = computed((): CSSProperties => {
           ]"
           :style="{
             ...bbViewportStyle(pendingAnnotation.boundingBox, !!pendingAnnotation.isFixed),
-            ...(pendingAnnotation.isMultiSelect
-              ? {}
-              : {
-                  borderColor: 'color-mix(in srgb, var(--agentation-color-accent) 60%, transparent)',
-                  backgroundColor: 'color-mix(in srgb, var(--agentation-color-accent) 5%, transparent)',
-                }),
+            ...(pendingAnnotation.isMultiSelect ? {} : singleOutlineAccentStyle()),
           }"
         />
       </template>
@@ -382,6 +468,7 @@ const overlayStyle = computed((): CSSProperties => {
       <AnnotationPopup
         :element="pendingAnnotation.element"
         :selected-text="pendingAnnotation.selectedText"
+        :computed-styles="pendingAnnotation.computedStylesObj"
         :placeholder="
           pendingAnnotation.element === 'Area selection'
             ? 'What should change in this area?'
@@ -402,12 +489,22 @@ const overlayStyle = computed((): CSSProperties => {
     <template v-if="editingAnnotation">
       <!-- Outline: multi-select (live rects) -->
       <template v-if="editingAnnotation.elementBoundingBoxes?.length">
-        <div
-          v-for="(bb, idx) in editingAnnotation.elementBoundingBoxes"
-          :key="`edit-multi-${idx}`"
-          :class="[styles.multiSelectOutline, styles.enter]"
-          :style="bbViewportStyle(bb, !!editingAnnotation.isFixed)"
-        />
+        <template v-if="editingTargetElements.length > 0">
+          <div
+            v-for="(el, idx) in editingTargetElements.filter(isInDocument)"
+            :key="`edit-live-${idx}`"
+            :class="[styles.multiSelectOutline, styles.enter]"
+            :style="elementRectStyle(el)"
+          />
+        </template>
+        <template v-else>
+          <div
+            v-for="(bb, idx) in editingAnnotation.elementBoundingBoxes"
+            :key="`edit-multi-${idx}`"
+            :class="[styles.multiSelectOutline, styles.enter]"
+            :style="multiBbViewportStyle(bb)"
+          />
+        </template>
       </template>
 
       <!-- Outline: single element -->
@@ -418,13 +515,10 @@ const overlayStyle = computed((): CSSProperties => {
             styles.enter,
           ]"
           :style="{
-            ...bbViewportStyle(editingAnnotation.boundingBox, !!editingAnnotation.isFixed),
-            ...(editingAnnotation.isMultiSelect
-              ? {}
-              : {
-                  borderColor: 'color-mix(in srgb, var(--agentation-color-accent) 60%, transparent)',
-                  backgroundColor: 'color-mix(in srgb, var(--agentation-color-accent) 5%, transparent)',
-                }),
+            ...(liveRect(editingTargetElement)
+              ? elementRectStyle(editingTargetElement!)
+              : bbViewportStyle(editingAnnotation.boundingBox, !!editingAnnotation.isFixed)),
+            ...(editingAnnotation.isMultiSelect ? {} : singleOutlineAccentStyle()),
           }"
         />
       </template>
@@ -433,6 +527,7 @@ const overlayStyle = computed((): CSSProperties => {
       <AnnotationPopup
         :element="editingAnnotation.element"
         :selected-text="editingAnnotation.selectedText"
+        :computed-styles="parseComputedStylesString(editingAnnotation.computedStyles)"
         :initial-value="editingAnnotation.comment"
         submit-label="Save"
         placeholder="Edit your feedback..."
@@ -453,6 +548,14 @@ const overlayStyle = computed((): CSSProperties => {
       :class="styles.dragSelection"
       :style="dragRectCssStyle"
     />
+    <div v-if="isDragging" :class="styles.highlightsContainer">
+      <div
+        v-for="(rect, idx) in dragHighlightRects"
+        :key="`drag-highlight-${idx}`"
+        :class="styles.selectedElementHighlight"
+        :style="dragHighlightStyle(rect)"
+      />
+    </div>
 
     <!-- ── Annotation markers (scrolling) ────────────────────────────────── -->
     <div :class="styles.markersLayer" data-feedback-toolbar>
