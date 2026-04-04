@@ -20,6 +20,7 @@
     "vue": "^3.5.0"
   },
   "devDependencies": {
+    "modern-screenshot": "^4.6.8",
     "sass": "^1.86.0",
     "vue-tsc": "^2.2.0"
   }

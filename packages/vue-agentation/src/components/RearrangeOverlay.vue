@@ -628,6 +628,25 @@ const connectorSections = computed(() => {
   }
   return result
 })
+
+// Connector geometry — quadratic bezier with perpendicular offset (React lines 958-977)
+function connectorGeometry(conn: { id: string; orig: SnapRect; target: SnapRect; isFixed?: boolean }) {
+  const ox = conn.orig.x + conn.orig.width / 2
+  const oy = (conn.isFixed ? conn.orig.y : conn.orig.y - scrollY.value) + conn.orig.height / 2
+  const cx = conn.target.x + conn.target.width / 2
+  const cy = (conn.isFixed ? conn.target.y : conn.target.y - scrollY.value) + conn.target.height / 2
+  const ddx = cx - ox, ddy = cy - oy
+  const dist = Math.sqrt(ddx * ddx + ddy * ddy)
+  if (dist < 2) return null
+  const proximityScale = Math.min(1, dist / 40)
+  const perpOffset = Math.min(dist * 0.3, 60)
+  const nx = dist > 0 ? -ddy / dist : 0
+  const ny = dist > 0 ? ddx / dist : 0
+  const cpx = (ox + cx) / 2 + nx * perpOffset
+  const cpy = (oy + cy) / 2 + ny * perpOffset
+  const isSelected = selectedIds.value.has(conn.id)
+  return { ox, oy, cx, cy, cpx, cpy, proximityScale, baseOpacity: isSelected ? 1 : 0.4, dotBaseOpacity: isSelected ? 1 : 0.5 }
+}
 </script>
 
 <template>
@@ -700,19 +719,22 @@ const connectorSections = computed(() => {
     </div>
   </div>
 
-  <!-- Connector lines SVG -->
+  <!-- Connector lines SVG (React rearrange.tsx lines 931-1002) -->
   <svg v-if="connectorSections.length > 0" :class="[styles.connectorSvg, (exitingAll || exiting) ? styles.connectorExiting : '']">
-    <g v-for="conn in connectorSections" :key="`conn-${conn.id}`">
-      <template v-if="(() => {
-        const ox = conn.orig.x + conn.orig.width / 2
-        const oy = (conn.isFixed ? conn.orig.y : conn.orig.y - scrollY) + conn.orig.height / 2
-        const cx = conn.target.x + conn.target.width / 2
-        const cy = (conn.isFixed ? conn.target.y : conn.target.y - scrollY) + conn.target.height / 2
-        return Math.sqrt((cx - ox) ** 2 + (cy - oy) ** 2) >= 2
-      })()">
-        <!-- Computed in inline for brevity; uses quadratic bezier with perpendicular offset -->
-      </template>
-    </g>
+    <template v-for="conn in connectorSections" :key="`conn-${conn.id}`">
+      <g v-if="connectorGeometry(conn)" :class="exitingIds.has(conn.id) ? styles.connectorExiting : ''">
+        <path
+          :class="styles.connectorLine"
+          :d="`M ${connectorGeometry(conn)!.ox} ${connectorGeometry(conn)!.oy} Q ${connectorGeometry(conn)!.cpx} ${connectorGeometry(conn)!.cpy} ${connectorGeometry(conn)!.cx} ${connectorGeometry(conn)!.cy}`"
+          fill="none"
+          stroke="rgba(59, 130, 246, 0.45)"
+          stroke-width="1.5"
+          :opacity="connectorGeometry(conn)!.baseOpacity * connectorGeometry(conn)!.proximityScale"
+        />
+        <circle :class="styles.connectorDot" :cx="connectorGeometry(conn)!.ox" :cy="connectorGeometry(conn)!.oy" :r="4 * connectorGeometry(conn)!.proximityScale" fill="rgba(59, 130, 246, 0.8)" stroke="#fff" stroke-width="1.5" :opacity="connectorGeometry(conn)!.dotBaseOpacity * connectorGeometry(conn)!.proximityScale" filter="url(#connDotShadow)" />
+        <circle :class="styles.connectorDot" :cx="connectorGeometry(conn)!.cx" :cy="connectorGeometry(conn)!.cy" :r="4 * connectorGeometry(conn)!.proximityScale" fill="rgba(59, 130, 246, 0.8)" stroke="#fff" stroke-width="1.5" :opacity="connectorGeometry(conn)!.dotBaseOpacity * connectorGeometry(conn)!.proximityScale" filter="url(#connDotShadow)" />
+      </g>
+    </template>
     <defs>
       <filter id="connDotShadow" x="-50%" y="-50%" width="200%" height="200%">
         <feDropShadow dx="0" dy="0.5" stdDeviation="1" flood-opacity="0.15" />
