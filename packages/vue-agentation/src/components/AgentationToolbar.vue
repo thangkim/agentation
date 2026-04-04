@@ -389,7 +389,7 @@ function handleButton(action: () => void) {
           styles.controlsContent,
           isActive ? styles.visible : styles.hidden,
           isNearTop ? styles.tooltipBelow : '',
-          (tooltipsSuppressed || showSettings) ? styles.tooltipsHidden : '',
+          tooltipsSuppressed ? styles.tooltipsHidden : '',
           tooltipVisible ? styles.tooltipsInSession : '',
         ]"
         @mouseenter="onControlsEnter"
