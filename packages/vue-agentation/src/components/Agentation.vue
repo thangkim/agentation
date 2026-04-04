@@ -823,6 +823,9 @@ onMounted(() => {
         :settings-page="actions.settingsPage.value"
         @hide-toolbar="actions.hideToolbarTemporarily"
         @settings-page-change="(page: 'main' | 'automations') => { actions.settingsPage.value = page }"
+        :design-placement-count="design.designPlacements.value.length"
+        :rearrange-section-count="design.rearrangeState.value?.sections?.length ?? 0"
+        :blank-canvas="design.blankCanvas.value"
       >
         <!-- Layout Mode Palette (React 3852-3984) — must be inside toolbar for CSS positioning -->
         <DesignPalette

@@ -184,6 +184,9 @@ export interface AgentationToolbarProps {
   connectionStatus: 'disconnected' | 'connecting' | 'connected'
   endpoint?: string
   settingsPage?: 'main' | 'automations'
+  designPlacementCount?: number
+  rearrangeSectionCount?: number
+  blankCanvas?: boolean
 }
 
 const props = defineProps<AgentationToolbarProps>()
@@ -420,14 +423,16 @@ function handleButton(action: () => void) {
         <div :class="styles.buttonWrapper">
           <button
             :class="[styles.controlButton, copied ? styles.statusShowing : '']"
-            :disabled="!hasAnnotations"
+            :disabled="isDesignMode && blankCanvas
+              ? (designPlacementCount ?? 0) === 0 && (rearrangeSectionCount ?? 0) === 0
+              : !hasAnnotations && (designPlacementCount ?? 0) === 0 && (rearrangeSectionCount ?? 0) === 0"
             :data-active="copied"
             @click.stop="handleButton(() => emit('copy'))"
           >
-            <IconCopyAnimated :size="24" :copied="copied" />
+            <IconCopyAnimated :size="24" :copied="copied" :tint="isDesignMode && blankCanvas && ((designPlacementCount ?? 0) > 0 || (rearrangeSectionCount ?? 0) > 0) ? '#f97316' : undefined" />
           </button>
           <span :class="styles.buttonTooltip">
-            Copy feedback
+            {{ isDesignMode && blankCanvas ? 'Copy layout' : 'Copy feedback' }}
             <span :class="styles.shortcut">C</span>
           </span>
         </div>
@@ -462,7 +467,7 @@ function handleButton(action: () => void) {
         <div :class="styles.buttonWrapper">
           <button
             :class="styles.controlButton"
-            :disabled="!hasAnnotations"
+            :disabled="!hasAnnotations && (designPlacementCount ?? 0) === 0 && (rearrangeSectionCount ?? 0) === 0"
             data-danger
             @click.stop="handleButton(() => emit('clear'))"
           >
