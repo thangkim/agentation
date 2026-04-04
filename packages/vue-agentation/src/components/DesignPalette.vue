@@ -7,6 +7,7 @@ import { ref, watch, onMounted, onBeforeUnmount, nextTick, computed } from "vue"
 import { COMPONENT_REGISTRY, type ComponentType } from "../utils/design-mode-types";
 import { originalSetTimeout } from "../utils/freeze-animations";
 import DesignPaletteIcon from "./DesignPaletteIcon.vue";
+import { IconSearch } from "./icons";
 import styles from "../styles/design-mode.module.scss";
 
 // ---------------------------------------------------------------------------
@@ -70,6 +71,21 @@ const footerVisible = ref(false);
 const footerCollapsed = ref(true);
 const lastFooterCount = ref(0);
 const lastFooterSuffix = ref("");
+
+// Search filter
+const searchQuery = ref("");
+const filteredRegistry = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase();
+  if (!q) return COMPONENT_REGISTRY;
+  return COMPONENT_REGISTRY
+    .map(section => ({
+      ...section,
+      items: section.items.filter(item =>
+        item.label.toLowerCase().includes(q) || item.type.toLowerCase().includes(q),
+      ),
+    }))
+    .filter(section => section.items.length > 0);
+});
 
 // Scroll fade
 const placeScrollRef = ref<HTMLDivElement | null>(null);
@@ -346,13 +362,29 @@ const rollingSuffixChanged = computed(
       </div>
     </div>
 
+    <!-- Search filter -->
+    <div :class="styles.wireframePurposeWrap">
+      <div :class="styles.wireframePurposeInner">
+        <div :class="styles.paletteSearchWrap">
+          <IconSearch :size="14" :class="styles.paletteSearchIcon" />
+          <input
+            :class="styles.paletteSearchInput"
+            type="text"
+            placeholder="Search components..."
+            :value="searchQuery"
+            @input="searchQuery = ($event.target as HTMLInputElement).value"
+          />
+        </div>
+      </div>
+    </div>
+
     <!-- Component grid -->
     <div
       ref="placeScrollRef"
       :class="[styles.placeScroll, placeFade]"
     >
       <div
-        v-for="section in COMPONENT_REGISTRY"
+        v-for="section in filteredRegistry"
         :key="section.section"
         :class="styles.paletteSection"
       >

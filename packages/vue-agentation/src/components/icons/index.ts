@@ -10,6 +10,7 @@
 export { default as IconEdit } from "./IconEdit.vue";
 export { default as IconHelp } from "./IconHelp.vue";
 export { default as IconPlus } from "./IconPlus.vue";
+export { default as IconSearch } from "./IconSearch.vue";
 export { default as IconXmark } from "./IconXmark.vue";
 
 // =============================================================================
