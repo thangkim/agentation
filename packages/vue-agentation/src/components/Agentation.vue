@@ -408,9 +408,12 @@ const editingPopupRef = ref<InstanceType<typeof AnnotationPopup> | null>(null)
 const hoverInfo = ref<HoverInfo | null>(null)
 const hoverPosition = ref({ x: 0, y: 0 })
 
-// Inspect element is wired via onClickElement callback in overlay interaction.
-// When inspect is open and user clicks an element, we set it as inspected
-// AND still allow the annotation popup to open normally.
+// When annotation is cancelled/submitted, clear inspected element back to empty state
+watch(pendingAnnotation, (val, oldVal) => {
+  if (!val && oldVal && showInspect.value) {
+    inspectedElement.value = null
+  }
+})
 
 const {
   isDragging: overlayDragging,
@@ -452,7 +455,13 @@ const {
 
 watch(
   () => pendingMultiSelectElements.value.length,
-  (count) => { pendingMultiSelectCount.value = count },
+  (count) => {
+    pendingMultiSelectCount.value = count
+    // Close inspect during multi-select (no sense inspecting multiple elements)
+    if (count > 0 && showInspect.value) {
+      showInspect.value = false
+    }
+  },
   { immediate: true },
 )
 
