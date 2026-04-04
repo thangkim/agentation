@@ -6,24 +6,11 @@
 import { computed } from 'vue'
 import { OUTPUT_DETAIL_OPTIONS } from '../../utils/generate-output'
 import type { ToolbarSettings } from '../SettingsPanel.vue'
+import { COLOR_OPTIONS } from '../../composables/use-toolbar-state'
 import styles from '../../styles/settings-panel.module.scss'
 import CheckboxField from './CheckboxField.vue'
 import HelpTooltip from './HelpTooltip.vue'
 import SwitchControl from './SwitchControl.vue'
-
-// ---------------------------------------------------------------------------
-// Color options constant (matches React COLOR_OPTIONS)
-// ---------------------------------------------------------------------------
-
-export const COLOR_OPTIONS = [
-  { id: 'indigo',  label: 'Indigo',  srgb: '#6155F5', p3: 'color(display-p3 0.38 0.33 0.96)' },
-  { id: 'blue',    label: 'Blue',    srgb: '#0088FF', p3: 'color(display-p3 0.00 0.53 1.00)' },
-  { id: 'cyan',    label: 'Cyan',    srgb: '#00C3D0', p3: 'color(display-p3 0.00 0.76 0.82)' },
-  { id: 'green',   label: 'Green',   srgb: '#34C759', p3: 'color(display-p3 0.20 0.78 0.35)' },
-  { id: 'yellow',  label: 'Yellow',  srgb: '#FFCC00', p3: 'color(display-p3 1.00 0.80 0.00)' },
-  { id: 'orange',  label: 'Orange',  srgb: '#FF8D28', p3: 'color(display-p3 1.00 0.55 0.16)' },
-  { id: 'red',     label: 'Red',     srgb: '#FF383C', p3: 'color(display-p3 1.00 0.22 0.24)' },
-] as const
 
 type ConnectionStatus = 'disconnected' | 'connecting' | 'connected'
 

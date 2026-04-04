@@ -2,40 +2,52 @@
 /**
  * Agentation — Main orchestrator component
  *
- * Renders the toolbar, overlay, markers, and popups via Teleport.
- * Provides shared state to child components via provide/inject.
- * Supports extension via inspectors prop and #control-panel slot.
+ * Wires all composables, passes state to child components, connects event
+ * handlers. Renders toolbar, overlay, design-mode, rearrange, and draw canvas
+ * via Teleport to document.body.
  *
- * [C1 fix] Uses composables for all state — no duplicate definitions.
- * [C2 fix] Renders child components inside template so provide/inject works.
+ * Ported line-by-line from React source: page-toolbar-css/index.tsx (4,709 lines).
  */
-import { provide, onMounted, onUnmounted, ref, computed, type InjectionKey } from 'vue'
+import {
+  provide, onMounted, onUnmounted, ref, computed, watch,
+} from 'vue'
 import type { Ref } from 'vue'
 import type { Annotation } from '../types'
-import type { AgentationInspector, AgentationMode } from '../extension-api'
-import type { OutputDetailLevel, VueComponentMode } from '../utils/generate-output'
+import type { AgentationInspector } from '../extension-api'
+import { AGENTATION_KEY } from '../extension-api'
+import type { VueComponentMode } from '../utils/generate-output'
 import { OUTPUT_TO_VUE_MODE } from '../utils/generate-output'
+import { unfreeze as unfreezeAll } from '../utils/freeze-animations'
+import { originalSetTimeout } from '../utils/freeze-animations'
+
+// Composables
 import { useToolbarState, type ToolbarSettings, COLOR_OPTIONS } from '../composables/use-toolbar-state'
 import { useAnnotations } from '../composables/use-annotations'
 import { useAnimationPause } from '../composables/use-animation-pause'
 import { useMarkerAnimations } from '../composables/use-marker-animations'
+import { useToolbarDrag } from '../composables/use-toolbar-drag'
+import { useServerSync } from '../composables/use-server-sync'
+import { useKeyboardShortcuts } from '../composables/use-keyboard-shortcuts'
+import { useDesignMode } from '../composables/use-design-mode'
+import { useDrawMode } from '../composables/use-draw-mode'
+import { useScrollTracking } from '../composables/use-scroll-tracking'
+import { useCursorOverride } from '../composables/use-cursor-override'
+import { useOrchestratorActions, isValidUrl } from '../composables/use-orchestrator-actions'
+import type { PendingAnnotation } from '../composables/use-annotations'
+import type { HoverInfo } from '../composables/use-overlay-interaction'
+
+// Child components
 import AgentationToolbar from './AgentationToolbar.vue'
 import AgentationOverlay from './AgentationOverlay.vue'
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 
 export interface AgentationProps {
-  /** Whether to copy to clipboard on copy button click */
   copyToClipboard?: boolean
-  /** Server endpoint for sync */
   endpoint?: string
-  /** Pre-existing session ID to join */
   sessionId?: string
-  /** Webhook URL for annotation events */
   webhookUrl?: string
-  /** Custom class applied to toolbar container */
   class?: string
-  /** Inspector plugins for control panel extension */
   inspectors?: AgentationInspector[]
 }
 
@@ -53,7 +65,11 @@ const emit = defineEmits<{
   'session-created': [sessionId: string]
 }>()
 
-// ─── Composables (single source of truth) ─────────────────────────────────────
+// ─── Module-level flag (prevents re-animating on SPA navigation) ─────────────
+
+let hasPlayedEntranceAnimation = false
+
+// ─── Core composables ────────────────────────────────────────────────────────
 
 const toolbar = useToolbarState()
 const {
@@ -63,38 +79,242 @@ const {
 } = toolbar
 
 const pathname = typeof window !== 'undefined' ? window.location.pathname : '/'
+
 const annotationStore = useAnnotations({
   pathname,
   endpoint: props.endpoint,
   sessionId: props.sessionId,
+  onAnnotationAdd: (a) => emit('annotation-add', a),
+  onAnnotationDelete: (a) => emit('annotation-delete', a),
+  onAnnotationUpdate: (a) => emit('annotation-update', a),
+  onAnnotationsClear: (list) => emit('annotations-clear', list),
 })
 const { annotations, pendingAnnotation } = annotationStore
 
-const { isFrozen, toggleFreeze } = useAnimationPause()
+const { isFrozen, toggleFreeze, setFrozen } = useAnimationPause()
 const markers = useMarkerAnimations()
+const { scrollY, isScrolling } = useScrollTracking()
 
-// Derived
+// Toolbar dragging
+const drag = useToolbarDrag({ isActive })
+
+// Design mode
+const design = useDesignMode({ pathname, isActive })
+
+// Draw mode
+const draw = useDrawMode()
+
+// Mounted flag for server sync
+const mounted = ref(false)
+onMounted(() => { mounted.value = true })
+
+// Server sync
+const serverSync = useServerSync({
+  endpoint: props.endpoint,
+  initialSessionId: props.sessionId,
+  pathname,
+  mounted,
+  onAnnotationsReplace: (list) => { annotationStore.replaceAnnotations(list) },
+  onAnnotationRemove: (id) => { annotationStore.deleteAnnotation(id) },
+  onSessionCreated: (id) => {
+    annotationStore.setSessionId(id)
+    emit('session-created', id)
+  },
+})
+
+// Custom cursor
+useCursorOverride(isActive)
+
+// ─── Orchestrator actions ────────────────────────────────────────────────────
+
+const actions = useOrchestratorActions({
+  annotations,
+  pendingAnnotation,
+  settings,
+  isActive,
+  isToolbarHiding,
+  isToolbarHidden,
+  isDesignMode: design.isDesignMode,
+  blankCanvas: design.blankCanvas,
+  designPlacements: design.designPlacements,
+  rearrangeState: ref(null), // TODO: wire rearrange state from design composable
+  wireframePurpose: ref(''),
+  drawStrokes: draw.drawStrokes,
+  drawCanvasRef: draw.drawCanvasRef,
+  currentSessionId: serverSync.currentSessionId,
+  endpoint: props.endpoint,
+  webhookUrl: props.webhookUrl,
+  copyToClipboard: props.copyToClipboard,
+  pathname,
+  onAnnotationAdd: (a) => emit('annotation-add', a),
+  onAnnotationDelete: (a) => emit('annotation-delete', a),
+  onAnnotationUpdate: (a) => emit('annotation-update', a),
+  onAnnotationsClear: (list) => emit('annotations-clear', list),
+  onCopy: (md) => emit('copy', md),
+  onSubmit: (output, list) => emit('submit', output, list),
+  closeDesignMode: design.closeDesignMode,
+  clearStrokes: draw.clearStrokes,
+  designClearSignal: design.designClearSignal,
+  rearrangeClearSignal: design.rearrangeClearSignal,
+})
+
+// ─── Derived state ───────────────────────────────────────────────────────────
+
 const effectiveVueMode = computed<VueComponentMode>(() => {
   return settings.value.vueEnabled
     ? OUTPUT_TO_VUE_MODE[settings.value.outputDetail]
     : 'off'
 })
 
-// ─── Provide state to children (C2 fix — children are in the template tree) ──
+const showMarkers = ref(true)
+const showEntranceAnimation = ref(false)
 
-export type AgentationContext = {
-  mode: Ref<AgentationMode>
-  isActive: Ref<boolean>
-  annotations: Ref<Annotation[]>
-  settings: Ref<ToolbarSettings>
-  isDarkMode: Ref<boolean>
-  isFrozen: Ref<boolean>
-  effectiveVueMode: Ref<VueComponentMode>
-  colorOptions: typeof COLOR_OPTIONS
-  inspectors: AgentationInspector[] | undefined
+// Unified marker visibility (React lines 652-678)
+const shouldShowMarkers = computed(() => isActive.value && showMarkers.value && !design.isDesignMode.value)
+
+watch(shouldShowMarkers, (show) => {
+  if (show) {
+    markers.showMarkers(annotations.value.map(a => a.id))
+  } else {
+    markers.hideMarkers()
+  }
+})
+
+// Settings exit animation (React 637-648)
+watch(() => actions.showSettings.value, (visible) => {
+  if (visible) {
+    actions.showSettingsVisible.value = true
+  } else {
+    actions.settingsPage.value = 'main'
+    originalSetTimeout(() => { actions.showSettingsVisible.value = false }, 0)
+  }
+})
+
+// Entrance animation (React 687-693)
+onMounted(() => {
+  if (!hasPlayedEntranceAnimation) {
+    showEntranceAnimation.value = true
+    hasPlayedEntranceAnimation = true
+    originalSetTimeout(() => { showEntranceAnimation.value = false }, 750)
+  }
+})
+
+// Reset state when deactivating (React 1770-1784)
+watch(isActive, (active) => {
+  if (!active) {
+    pendingAnnotation.value = null
+    actions.editingAnnotation.value = null
+    actions.editingTargetElement.value = null
+    actions.editingTargetElements.value = []
+    actions.showSettings.value = false
+    if (isFrozen.value) setFrozen(false)
+  }
+})
+
+// Unmount safety — unfreeze the page
+onUnmounted(() => { unfreezeAll() })
+
+// ─── Keyboard shortcuts ──────────────────────────────────────────────────────
+
+const hasValidWebhookComputed = computed(() =>
+  isValidUrl(settings.value.webhookUrl) || isValidUrl(props.webhookUrl || ''),
+)
+
+useKeyboardShortcuts({
+  isActive,
+  isDrawMode: draw.isDrawMode,
+  isDesignMode: design.isDesignMode,
+  showSettings: actions.showSettings,
+  pendingAnnotation,
+  pendingMultiSelectCount: ref(0), // TODO: wire from overlay
+  activeDesignComponent: design.activeDesignComponent,
+  lastDeletedAnnotation: annotationStore.lastDeletedAnnotation,
+  annotationCount: computed(() => annotations.value.length),
+  designPlacementCount: computed(() => design.designPlacements.value.length),
+  hasRearrangeState: computed(() => false), // TODO: wire rearrange
+  sendState: actions.sendState,
+  hasValidWebhook: hasValidWebhookComputed,
+  deactivate: actions.deactivate,
+  setIsActive: (val: boolean) => { isActive.value = val },
+  setIsDrawMode: (val: boolean) => { draw.isDrawMode.value = val },
+  toggleDesignMode: design.toggleDesignMode,
+  closeDesignMode: design.closeDesignMode,
+  clearActiveDesignComponent: () => { design.activeDesignComponent.value = null },
+  setShowSettings: (val: boolean) => { actions.showSettings.value = val },
+  clearPendingMultiSelect: () => { /* TODO */ },
+  undoLastDelete: annotationStore.undoLastDelete,
+  toggleFreeze,
+  toggleMarkers: () => { showMarkers.value = !showMarkers.value },
+  copyOutput: actions.copyOutput,
+  clearAll: actions.clearAll,
+  sendToWebhook: actions.sendToWebhook,
+  cancelAnnotation: actions.cancelAnnotation,
+})
+
+// ─── Overlay event handlers ──────────────────────────────────────────────────
+
+const hoverInfo = ref<HoverInfo | null>(null)
+const hoverPosition = ref({ x: 0, y: 0 })
+
+function handleOverlayHover(info: HoverInfo | null) {
+  hoverInfo.value = info
 }
 
-export const AGENTATION_KEY = Symbol('agentation') as InjectionKey<AgentationContext>
+function handleOverlayHoverPosition(pos: { x: number; y: number }) {
+  hoverPosition.value = pos
+}
+
+function handleOverlayClickElement(pending: PendingAnnotation) {
+  annotationStore.setPendingAnnotation(pending)
+}
+
+function handleOverlayDragSelect(
+  box: { x: number; y: number; width: number; height: number },
+  _elements: HTMLElement[],
+) {
+  // Create a multi-select pending annotation from the drag box
+  annotationStore.setPendingAnnotation({
+    x: ((box.x + box.width / 2) / window.innerWidth) * 100,
+    y: box.y + box.height / 2,
+    clientY: box.y + box.height / 2 - window.scrollY,
+    element: 'Area selection',
+    elementPath: `region at (${Math.round(box.x)}, ${Math.round(box.y)})`,
+    boundingBox: box,
+    isMultiSelect: true,
+  })
+}
+
+function handleMarkerHoverFromOverlay(annotation: Annotation | null) {
+  if (annotation && !actions.isRecentlyAdded(annotation.id)) {
+    actions.handleMarkerHover(annotation)
+  } else {
+    actions.handleMarkerHover(null)
+  }
+}
+
+function handleMarkerClick(annotation: Annotation) {
+  if (settings.value.markerClickBehavior === 'delete') {
+    actions.deleteAnnotation(annotation.id)
+  } else {
+    actions.startEditAnnotation(annotation)
+  }
+}
+
+// ─── Toolbar event handlers ──────────────────────────────────────────────────
+
+function handleToolbarToggleDesignMode() {
+  if (draw.isDrawMode.value) draw.isDrawMode.value = false
+  if (actions.showSettings.value) actions.showSettings.value = false
+  if (pendingAnnotation.value) actions.cancelAnnotation()
+  design.toggleDesignMode()
+}
+
+function handleToolbarToggleDrawMode() {
+  if (design.isDesignMode.value) design.closeDesignMode()
+  draw.isDrawMode.value = !draw.isDrawMode.value
+}
+
+// ─── Provide state to children ───────────────────────────────────────────────
 
 provide(AGENTATION_KEY, {
   mode,
@@ -108,7 +328,7 @@ provide(AGENTATION_KEY, {
   inspectors: props.inspectors,
 })
 
-// ─── Event delegation — block propagation from toolbar portal ─────────────────
+// ─── Portal event blocking (React 355-367) ──────────────────────────────────
 
 const portalRef = ref<HTMLDivElement | null>(null)
 
@@ -124,17 +344,6 @@ onMounted(() => {
     events.forEach(evt => document.body.removeEventListener(evt, stop))
   })
 })
-
-// ─── Additional UI state ──────────────────────────────────────────────────────
-
-const showMarkers = ref(true)
-const showSettings = ref(false)
-const showEntranceAnimation = ref(false)
-const copied = ref(false)
-const sendState = ref<'idle' | 'sending' | 'sent' | 'failed'>('idle')
-const connectionStatus = ref<'disconnected' | 'connecting' | 'connected'>(
-  props.endpoint ? 'connecting' : 'disconnected',
-)
 </script>
 
 <template>
@@ -151,41 +360,72 @@ const connectionStatus = ref<'disconnected' | 'connecting' | 'connected'>(
         :annotations="annotations"
         :is-frozen="isFrozen"
         :show-markers="showMarkers"
-        :is-design-mode="mode === 'design'"
-        :is-draw-mode="mode === 'draw'"
-        :show-settings="showSettings"
+        :is-design-mode="design.isDesignMode.value"
+        :is-draw-mode="draw.isDrawMode.value"
+        :show-settings="actions.showSettings.value"
         :is-dark-mode="isDarkMode"
-        :toolbar-position="null"
-        :is-dragging="false"
+        :toolbar-position="drag.toolbarPosition.value"
+        :is-dragging="drag.isDragging.value"
         :settings="settings"
-        :copied="copied"
-        :send-state="sendState"
+        :copied="actions.copied.value"
+        :send-state="actions.sendState.value"
         :show-entrance-animation="showEntranceAnimation"
         :is-toolbar-hidden="isToolbarHidden"
-        :connection-status="connectionStatus"
-        :endpoint="endpoint"
+        :connection-status="serverSync.connectionStatus.value"
+        :endpoint="props.endpoint"
         @toggle-active="toggleActive"
         @toggle-freeze="toggleFreeze"
         @toggle-markers="showMarkers = !showMarkers"
-        @toggle-settings="showSettings = !showSettings"
+        @toggle-design-mode="handleToolbarToggleDesignMode"
+        @toggle-draw-mode="handleToolbarToggleDrawMode"
+        @toggle-settings="actions.showSettings.value = !actions.showSettings.value"
+        @copy="actions.copyOutput"
+        @send="actions.sendToWebhook"
+        @clear="actions.clearAll"
+        @close="actions.deactivate"
+        @drag-start="(e: MouseEvent | TouchEvent) => drag.handleToolbarMouseDown(e as MouseEvent)"
         @settings-change="updateSettings"
         @toggle-theme="isDarkMode = !isDarkMode"
+        @hide-toolbar="actions.hideToolbarTemporarily"
       />
 
       <!-- Overlay (hover, click, drag, markers, popups) -->
       <AgentationOverlay
         :is-active="isActive"
         :annotations="annotations"
+        :hover-info="hoverInfo"
+        :hover-position="hoverPosition"
+        :pending-annotation="pendingAnnotation"
+        :pending-exiting="actions.pendingExiting.value"
+        :editing-annotation="actions.editingAnnotation.value"
+        :edit-exiting="actions.editExiting.value"
         :markers-visible="markers.markersVisible.value"
         :markers-exiting="markers.markersExiting.value"
         :is-dark-mode="isDarkMode"
         :show-markers="showMarkers"
-        :scroll-y="0"
+        :scroll-y="scrollY"
         :settings="settings"
         :is-frozen="isFrozen"
-        :is-design-mode="mode === 'design'"
-        :is-draw-mode="mode === 'draw'"
+        :is-design-mode="design.isDesignMode.value"
+        :is-draw-mode="draw.isDrawMode.value"
         :block-interactions="settings.blockInteractions"
+        :exiting-marker-ids="actions.exitingMarkers.value"
+        :animated-markers="actions.animatedMarkers.value"
+        :deleting-marker-id="actions.deletingMarkerId.value"
+        :hovered-marker-id="actions.hoveredMarkerId.value"
+        :renumber-from="actions.renumberFrom.value"
+        :is-editing-any="!!actions.editingAnnotation.value"
+        :is-clearing="actions.isClearing.value"
+        @hover="handleOverlayHover"
+        @hover-position="handleOverlayHoverPosition"
+        @click-element="handleOverlayClickElement"
+        @drag-select="handleOverlayDragSelect"
+        @cancel-annotation="actions.cancelAnnotation"
+        @submit-annotation="actions.addAnnotation"
+        @edit-annotation="actions.updateAnnotation"
+        @delete-annotation="() => actions.editingAnnotation.value && actions.deleteAnnotation(actions.editingAnnotation.value.id)"
+        @marker-hover="handleMarkerHoverFromOverlay"
+        @marker-click="handleMarkerClick"
       />
 
       <!-- Extension point: control panel slot -->

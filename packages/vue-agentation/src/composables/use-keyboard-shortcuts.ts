@@ -24,6 +24,11 @@ export type KeyboardShortcutHandlers = {
   pendingMultiSelectCount: Ref<number>
   activeDesignComponent: Ref<unknown>
   lastDeletedAnnotation: Ref<unknown>
+  annotationCount: Ref<number>
+  designPlacementCount: Ref<number>
+  hasRearrangeState: Ref<boolean>
+  sendState: Ref<string>
+  hasValidWebhook: Ref<boolean>
 
   deactivate: () => void
   setIsActive: (val: boolean) => void
@@ -34,6 +39,12 @@ export type KeyboardShortcutHandlers = {
   setShowSettings: (val: boolean) => void
   clearPendingMultiSelect: () => void
   undoLastDelete: () => void
+  toggleFreeze: () => void
+  toggleMarkers: () => void
+  copyOutput: () => void
+  clearAll: () => void
+  sendToWebhook: () => void
+  cancelAnnotation: () => void
 }
 
 // ---------------------------------------------------------------------------
@@ -50,6 +61,11 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     pendingMultiSelectCount,
     activeDesignComponent,
     lastDeletedAnnotation,
+    annotationCount,
+    designPlacementCount,
+    hasRearrangeState,
+    sendState,
+    hasValidWebhook,
     deactivate,
     setIsActive,
     setIsDrawMode,
@@ -59,6 +75,12 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     setShowSettings,
     clearPendingMultiSelect,
     undoLastDelete,
+    toggleFreeze,
+    toggleMarkers,
+    copyOutput,
+    clearAll,
+    sendToWebhook,
+    cancelAnnotation,
   } = handlers
 
   function handleKeyDown(e: KeyboardEvent) {
@@ -151,7 +173,51 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
       e.preventDefault()
       if (isDrawMode.value) setIsDrawMode(false)
       if (showSettings.value) setShowSettings(false)
+      if (pendingAnnotation.value) cancelAnnotation()
       toggleDesignMode()
+      return
+    }
+
+    // "P" — toggle pause/freeze (React 3418-3422)
+    if (e.key === 'p' || e.key === 'P') {
+      e.preventDefault()
+      toggleFreeze()
+      return
+    }
+
+    // "H" — toggle marker visibility (React 3440-3446)
+    if (e.key === 'h' || e.key === 'H') {
+      if (annotationCount.value > 0) {
+        e.preventDefault()
+        toggleMarkers()
+      }
+      return
+    }
+
+    // "C" — copy output (React 3448-3455)
+    if (e.key === 'c' || e.key === 'C') {
+      if (annotationCount.value > 0 || designPlacementCount.value > 0 || hasRearrangeState.value) {
+        e.preventDefault()
+        copyOutput()
+      }
+      return
+    }
+
+    // "X" — clear all (React 3457-3465)
+    if (e.key === 'x' || e.key === 'X') {
+      if (annotationCount.value > 0 || designPlacementCount.value > 0 || hasRearrangeState.value) {
+        e.preventDefault()
+        clearAll()
+      }
+      return
+    }
+
+    // "S" — send annotations (React 3468-3480)
+    if (e.key === 's' || e.key === 'S') {
+      if (annotationCount.value > 0 && hasValidWebhook.value && sendState.value === 'idle') {
+        e.preventDefault()
+        sendToWebhook()
+      }
       return
     }
   }

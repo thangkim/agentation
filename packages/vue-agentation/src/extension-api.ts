@@ -1,9 +1,13 @@
 // =============================================================================
-// Extension API — Inspector plugins + Mode state machine
+// Extension API — Inspector plugins + Mode state machine + Provide/Inject key
 // =============================================================================
 
-import type { Component } from 'vue'
+import type { Component, InjectionKey, Ref } from 'vue'
 import type { VueComponentInfo } from './utils/vue-detection'
+import type { Annotation } from './types'
+import type { ToolbarSettings } from './composables/use-toolbar-state'
+import type { VueComponentMode } from './utils/generate-output'
+import { COLOR_OPTIONS } from './composables/use-toolbar-state'
 
 // [RT-9] Mode state machine — single enum replaces independent boolean flags
 export type AgentationMode = 'idle' | 'annotate' | 'design' | 'draw' | 'rearrange' | 'settings'
@@ -42,3 +46,21 @@ export interface InspectorProperty {
   options?: { label: string; value: unknown }[]
   onChange?: (newValue: unknown) => void
 }
+
+// =============================================================================
+// Provide/Inject context for child components
+// =============================================================================
+
+export type AgentationContext = {
+  mode: Ref<AgentationMode>
+  isActive: Ref<boolean>
+  annotations: Ref<Annotation[]>
+  settings: Ref<ToolbarSettings>
+  isDarkMode: Ref<boolean>
+  isFrozen: Ref<boolean>
+  effectiveVueMode: Ref<VueComponentMode>
+  colorOptions: typeof COLOR_OPTIONS
+  inspectors: AgentationInspector[] | undefined
+}
+
+export const AGENTATION_KEY = Symbol('agentation') as InjectionKey<AgentationContext>
