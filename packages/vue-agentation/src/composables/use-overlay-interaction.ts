@@ -185,7 +185,17 @@ export function useOverlayInteraction(options: {
     const target = elementFromPoint(e.clientX, e.clientY)
     if (!target) return
 
-    const { name: element, path: elementPath } = identifyElement(target)
+    const { name: rawName, path: elementPath } = identifyElement(target)
+    const vueMode = getVueMode?.() ?? 'off'
+    let element = rawName
+    let vueComponents: string | undefined
+    if (vueMode !== 'off') {
+      const vueInfo = getVueComponentChain(target, { mode: vueMode })
+      if (vueInfo.components.length > 0) {
+        vueComponents = vueInfo.components.map(c => `<${c}>`).join(' ')
+        element = `${vueComponents} ${rawName}`
+      }
+    }
     const rect = target.getBoundingClientRect()
     const scrollY = getScrollY()
 
@@ -229,6 +239,7 @@ export function useOverlayInteraction(options: {
       elementBoundingBoxes,
       multiSelectElements: isMultiSelect ? [target, ...multiEls!] : undefined,
       targetElement: isMultiSelect ? undefined : target,
+      vueComponents,
     }
 
     pendingMultiSelectElements.value = []

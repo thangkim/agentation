@@ -397,6 +397,98 @@ function handleToolbarToggleDrawMode() {
   draw.isDrawMode.value = !draw.isDrawMode.value
 }
 
+// ─── Cross-overlay drag coordination (React 4062-4171) ───────────────────────
+
+const designSelectedIds = ref<Set<string>>(new Set())
+const rearrangeSelectedIds = ref<Set<string>>(new Set())
+let crossDragStart: Map<string, { x: number; y: number }> | null = null
+
+function handleDesignSelectionChange(ids: Set<string>, isShift: boolean) {
+  designSelectedIds.value = ids
+  if (!isShift) {
+    rearrangeSelectedIds.value = new Set()
+    design.rearrangeDeselectSignal.value += 1
+  }
+}
+
+function handleDesignDragMove(dx: number, dy: number) {
+  const selIds = rearrangeSelectedIds.value
+  if (!selIds.size || !design.rearrangeState.value) return
+  if (!crossDragStart) {
+    crossDragStart = new Map()
+    for (const s of design.rearrangeState.value.sections) {
+      if (selIds.has(s.id)) crossDragStart.set(s.id, { x: s.currentRect.x, y: s.currentRect.y })
+    }
+  }
+  for (const s of design.rearrangeState.value.sections) {
+    if (!selIds.has(s.id)) continue
+    const outlineEl = document.querySelector(`[data-rearrange-section="${s.id}"]`) as HTMLElement | null
+    if (outlineEl) outlineEl.style.transform = `translate(${dx}px, ${dy}px)`
+  }
+}
+
+function handleDesignDragEnd(dx: number, dy: number, committed: boolean) {
+  const selIds = rearrangeSelectedIds.value
+  const starts = crossDragStart
+  crossDragStart = null
+  if (!selIds.size || !design.rearrangeState.value || !starts) return
+  for (const id of selIds) {
+    const el = document.querySelector(`[data-rearrange-section="${id}"]`) as HTMLElement | null
+    if (el) el.style.transform = ''
+  }
+  if (committed) {
+    design.rearrangeState.value = {
+      ...design.rearrangeState.value,
+      sections: design.rearrangeState.value.sections.map(s => {
+        const start = starts.get(s.id)
+        if (!start) return s
+        return { ...s, currentRect: { ...s.currentRect, x: Math.max(0, start.x + dx), y: Math.max(0, start.y + dy) } }
+      }),
+    }
+  }
+}
+
+function handleRearrangeSelectionChange(ids: Set<string>, isShift: boolean) {
+  rearrangeSelectedIds.value = ids
+  if (!isShift) {
+    designSelectedIds.value = new Set()
+    design.designDeselectSignal.value += 1
+  }
+}
+
+function handleRearrangeDragMove(dx: number, dy: number) {
+  const selIds = designSelectedIds.value
+  if (!selIds.size) return
+  if (!crossDragStart) {
+    crossDragStart = new Map()
+    for (const p of design.designPlacements.value) {
+      if (selIds.has(p.id)) crossDragStart.set(p.id, { x: p.x, y: p.y })
+    }
+  }
+  for (const id of selIds) {
+    const el = document.querySelector(`[data-design-placement="${id}"]`) as HTMLElement | null
+    if (el) el.style.transform = `translate(${dx}px, ${dy}px)`
+  }
+}
+
+function handleRearrangeDragEnd(dx: number, dy: number, committed: boolean) {
+  const selIds = designSelectedIds.value
+  const starts = crossDragStart
+  crossDragStart = null
+  if (!selIds.size || !starts) return
+  for (const id of selIds) {
+    const el = document.querySelector(`[data-design-placement="${id}"]`) as HTMLElement | null
+    if (el) el.style.transform = ''
+  }
+  if (committed) {
+    design.designPlacements.value = design.designPlacements.value.map(p => {
+      const start = starts.get(p.id)
+      if (!start) return p
+      return { ...p, x: Math.max(0, start.x + dx), y: Math.max(0, start.y + dy) }
+    })
+  }
+}
+
 // ─── Provide state to children ───────────────────────────────────────────────
 
 provide(AGENTATION_KEY, {
@@ -523,15 +615,16 @@ onMounted(() => {
         :is-dark-mode="isDarkMode"
         :exiting="design.designOverlayExiting.value"
         :passthrough="!design.activeDesignComponent.value"
+        :extra-snap-rects="design.rearrangeState.value?.sections.map(s => s.currentRect)"
         :deselect-signal="design.designDeselectSignal.value"
         :clear-signal="design.designClearSignal.value"
         :wireframe="design.blankCanvas.value"
         @update:placements="(p) => { design.designPlacements.value = p }"
         @update:active-component="(t) => { design.activeDesignComponent.value = t }"
         @interaction-change="() => {}"
-        @selection-change="() => {}"
-        @drag-move="() => {}"
-        @drag-end="() => {}"
+        @selection-change="handleDesignSelectionChange"
+        @drag-move="handleDesignDragMove"
+        @drag-end="handleDesignDragEnd"
       />
 
       <!-- Rearrange overlay (React 4118-4173) — alongside design overlay -->
@@ -541,12 +634,13 @@ onMounted(() => {
         :is-dark-mode="isDarkMode"
         :exiting="design.designOverlayExiting.value"
         :blank-canvas="design.blankCanvas.value"
+        :extra-snap-rects="design.designPlacements.value.map(p => ({ x: p.x, y: p.y, width: p.width, height: p.height }))"
         :deselect-signal="design.rearrangeDeselectSignal.value"
         :clear-signal="design.rearrangeClearSignal.value"
         @change="(state) => { design.rearrangeState.value = state }"
-        @selection-change="() => {}"
-        @drag-move="() => {}"
-        @drag-end="() => {}"
+        @selection-change="handleRearrangeSelectionChange"
+        @drag-move="handleRearrangeDragMove"
+        @drag-end="handleRearrangeDragEnd"
       />
 
       <!-- Draw canvas (React 4176-4181) -->
