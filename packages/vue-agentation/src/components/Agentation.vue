@@ -39,6 +39,9 @@ import type { HoverInfo } from '../composables/use-overlay-interaction'
 // Child components
 import AgentationToolbar from './AgentationToolbar.vue'
 import AgentationOverlay from './AgentationOverlay.vue'
+import DesignMode from './DesignMode.vue'
+import RearrangeOverlay from './RearrangeOverlay.vue'
+import DrawCanvas from './DrawCanvas.vue'
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 
@@ -428,6 +431,40 @@ onMounted(() => {
         @delete-annotation="() => actions.editingAnnotation.value && actions.deleteAnnotation(actions.editingAnnotation.value.id)"
         @marker-hover="handleMarkerHoverFromOverlay"
         @marker-click="handleMarkerClick"
+      />
+
+      <!-- Layout mode overlay (React 4048-4114) -->
+      <DesignMode
+        v-if="design.isDesignMode.value || design.designOverlayExiting.value"
+        :placements="design.designPlacements.value"
+        :active-component="design.designOverlayExiting.value ? null : design.activeDesignComponent.value"
+        :is-dark-mode="isDarkMode"
+        :exiting="design.designOverlayExiting.value"
+        :passthrough="!design.activeDesignComponent.value"
+        :deselect-signal="design.designDeselectSignal.value"
+        :clear-signal="design.designClearSignal.value"
+        :wireframe="design.blankCanvas.value"
+        @update:placements="(p) => { design.designPlacements.value = p }"
+        @update:active-component="(t) => { design.activeDesignComponent.value = t }"
+        @interaction-change="() => {}"
+        @selection-change="() => {}"
+        @drag-move="() => {}"
+        @drag-end="() => {}"
+      />
+
+      <!-- Rearrange overlay (React 4118-4173) — alongside design overlay -->
+      <!-- TODO: wire rearrange state fully when rearrange composable is complete -->
+
+      <!-- Draw canvas (React 4176-4181) -->
+      <DrawCanvas
+        v-if="isActive"
+        :is-draw-mode="draw.isDrawMode.value"
+        :stroke-color="accentColor.srgb"
+        :canvas-ref="draw.drawCanvasRef"
+        :on-stroke-start="draw.startStroke"
+        :on-stroke-continue="draw.continueStroke"
+        :on-stroke-end="draw.endStroke"
+        :on-redraw="draw.redrawCanvas"
       />
 
       <!-- Extension point: control panel slot -->

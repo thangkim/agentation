@@ -9,37 +9,15 @@
 
 import { ref, watch, onMounted } from 'vue'
 import type { Ref } from 'vue'
+import type { ComponentType, DesignPlacement } from '../utils/design-mode-types'
 import {
   loadDesignPlacements,
   saveDesignPlacements,
   clearDesignPlacements,
 } from '../utils/storage'
 
-// ---------------------------------------------------------------------------
-// Types (mirrors design-mode/types from React package)
-// ---------------------------------------------------------------------------
-
-export type ComponentType =
-  | 'button'
-  | 'card'
-  | 'input'
-  | 'badge'
-  | 'alert'
-  | 'image'
-  | 'text'
-  | 'divider'
-
-export type DesignPlacement = {
-  id: string
-  type: ComponentType
-  x: number
-  y: number
-  width: number
-  height: number
-  scrollY: number
-  timestamp: number
-  text?: string
-}
+// Re-export for consumers that imported from here
+export type { ComponentType, DesignPlacement }
 
 // ---------------------------------------------------------------------------
 // Composable
