@@ -46,6 +46,7 @@ const props = defineProps<{
   placementCount: number;
   blankCanvas: boolean;
   wireframePurpose: string;
+  toolbarNearBottom?: boolean;
   onDetectSections?: () => void;
   onExited?: () => void;
 }>();
@@ -311,6 +312,7 @@ const rollingSuffixChanged = computed(
   <div
     v-if="mounted"
     :class="[styles.palette, styles[animClass], !isDarkMode ? styles.light : '']"
+    :style="toolbarNearBottom ? { bottom: 'auto', top: 'calc(100% + 0.5rem)' } : undefined"
     data-feedback-toolbar
     data-agentation-palette
     @click.stop

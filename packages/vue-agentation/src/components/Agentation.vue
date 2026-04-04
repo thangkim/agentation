@@ -240,6 +240,12 @@ const effectiveVueMode = computed<VueComponentMode>(() => {
 const showMarkers = ref(true)
 const showEntranceAnimation = ref(false)
 
+// Toolbar near-bottom detection — panels flip below when toolbar is dragged low
+const isToolbarNearBottom = computed(() => {
+  if (!drag.toolbarPosition.value) return false
+  return drag.toolbarPosition.value.y < 230
+})
+
 // Unified marker visibility (React lines 652-678)
 const shouldShowMarkers = computed(() => isActive.value && showMarkers.value && !design.isDesignMode.value)
 
@@ -938,6 +944,7 @@ onMounted(() => {
           :visible="design.isDesignMode.value && isActive"
           :active-type="design.activeDesignComponent.value"
           :is-dark-mode="isDarkMode"
+          :toolbar-near-bottom="isToolbarNearBottom"
           :section-count="design.rearrangeState.value?.sections.length ?? 0"
           :placement-count="design.designPlacements.value.length"
           :blank-canvas="design.blankCanvas.value"
@@ -955,7 +962,7 @@ onMounted(() => {
 
         <!-- Inspect panel slot — forwarded from Agentation's own #inspect-panel slot -->
         <template #inspect-panel>
-          <slot name="inspect-panel" :is-open="showInspect" :element="inspectedElement" :close="() => { showInspect = false }" :is-multi-select="pendingMultiSelectElements.length > 0 || !!pendingAnnotation?.isMultiSelect" />
+          <slot name="inspect-panel" :is-open="showInspect" :element="inspectedElement" :close="() => { showInspect = false }" :is-multi-select="pendingMultiSelectElements.length > 0 || !!pendingAnnotation?.isMultiSelect" :toolbar-near-bottom="isToolbarNearBottom" />
         </template>
       </AgentationToolbar>
 

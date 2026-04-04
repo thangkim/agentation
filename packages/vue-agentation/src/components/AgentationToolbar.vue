@@ -573,7 +573,7 @@ function handleButton(action: () => void) {
       />
 
       <!-- Inspect / CSS property editor popover (filled from Agentation.vue via named slot) -->
-      <slot name="inspect-panel" />
+      <slot name="inspect-panel" :toolbar-near-bottom="isNearBottom" />
     </div>
 
     <!-- Drag handle (only visible when expanded) -->
