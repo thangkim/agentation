@@ -577,7 +577,7 @@
     opacity: 1;
     visibility: visible;
     transform: translateX(-50%) scale(1);
-    transition-delay: 0.85s;
+    transition-delay: 0.2s;
   }
 
   &:has(.controlButton:disabled):hover .buttonTooltip {

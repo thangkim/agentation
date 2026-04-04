@@ -381,6 +381,7 @@ useKeyboardShortcuts({
   clearAll: actions.clearAll,
   sendToWebhook: actions.sendToWebhook,
   cancelAnnotation: actions.cancelAnnotation,
+  toggleInspect: handleToolbarToggleInspect,
 })
 
 // ─── Modifiers tracking for cmd+shift multi-select (React 2080-2123) ─────────
@@ -903,7 +904,7 @@ onMounted(() => {
 
         <!-- Inspect panel slot — forwarded from Agentation's own #inspect-panel slot -->
         <template #inspect-panel>
-          <slot name="inspect-panel" :is-open="showInspect" :element="inspectedElement" />
+          <slot name="inspect-panel" :is-open="showInspect" :element="inspectedElement" :close="() => { showInspect = false }" />
         </template>
       </AgentationToolbar>
 

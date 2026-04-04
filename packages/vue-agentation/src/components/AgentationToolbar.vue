@@ -232,7 +232,7 @@ const emit = defineEmits<{
 
 // ─── Tooltip state ────────────────────────────────────────────────────────────
 
-const TOOLTIP_DELAY_MS = 850
+const TOOLTIP_DELAY_MS = 200
 
 // Track per-button hover timers; key = button name
 const tooltipVisible = ref<string | null>(null)
@@ -395,8 +395,24 @@ function handleButton(action: () => void) {
         @mouseenter="onControlsEnter"
         @mouseleave="onControlsLeave"
       >
-        <!-- Pause/Resume animations -->
+        <!-- Inspect (CSS property editor) -->
         <div :class="[styles.buttonWrapper, isNearLeftEdge ? styles.buttonWrapperAlignLeft : '']">
+          <button
+            :class="styles.controlButton"
+            :data-active="showInspect"
+            :disabled="!isActive"
+            @click.stop="handleButton(() => emit('toggle-inspect'))"
+          >
+            <IconSliders :size="20" />
+          </button>
+          <span :class="styles.buttonTooltip">
+            Inspect
+            <span :class="styles.shortcut">I</span>
+          </span>
+        </div>
+
+        <!-- Pause/Resume animations -->
+        <div :class="styles.buttonWrapper">
           <button
             :class="styles.controlButton"
             :data-active="isFrozen"
@@ -497,22 +513,6 @@ function handleButton(action: () => void) {
           <span :class="styles.buttonTooltip">
             Clear all
             <span :class="styles.shortcut">X</span>
-          </span>
-        </div>
-
-        <!-- Inspect (CSS property editor) — only enabled when element selected -->
-        <div :class="styles.buttonWrapper">
-          <button
-            :class="styles.controlButton"
-            :data-active="showInspect"
-            :disabled="!isActive"
-            @click.stop="handleButton(() => emit('toggle-inspect'))"
-          >
-            <IconSliders :size="20" />
-          </button>
-          <span :class="styles.buttonTooltip">
-            Inspect
-            <span :class="styles.shortcut">I</span>
           </span>
         </div>
 

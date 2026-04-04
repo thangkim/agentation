@@ -46,7 +46,7 @@ export const COLOR_OPTIONS = [
 const SETTINGS_KEY = 'feedback-toolbar-settings'
 
 const DEFAULT_SETTINGS: ToolbarSettings = {
-  outputDetail: 'standard',
+  outputDetail: 'detailed',
   autoClearAfterCopy: false,
   annotationColorId: 'blue',
   blockInteractions: true,

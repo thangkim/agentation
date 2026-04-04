@@ -67,15 +67,15 @@
 
 .settingsPanel {
   position: absolute;
-  right: 5px;
+  right: 0;
+  left: 0;
   bottom: calc(100% + 0.5rem);
   z-index: 1;
   overflow: hidden;
   background: #1c1c1c;
   border-radius: 16px;
   padding: 12px 0;
-  width: 100%;
-  max-width: 253px;
+  width: 100%; // Match toolbar width
   min-width: 205px;
   cursor: default;
   opacity: 1;

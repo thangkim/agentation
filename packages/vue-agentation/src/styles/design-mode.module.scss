@@ -910,9 +910,10 @@ $red: #ef4444;
 
 .palette {
   position: absolute;
-  right: 5px;
+  right: 0;
+  left: 0;
   bottom: calc(100% + 0.5rem);
-  width: 256px;
+  width: 100%; // Match toolbar width
   overflow: hidden;
   background: #1c1c1c;
   border: none;

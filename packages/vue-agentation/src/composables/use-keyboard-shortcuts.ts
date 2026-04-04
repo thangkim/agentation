@@ -45,6 +45,7 @@ export type KeyboardShortcutHandlers = {
   clearAll: () => void
   sendToWebhook: () => void
   cancelAnnotation: () => void
+  toggleInspect: () => void
 }
 
 // ---------------------------------------------------------------------------
@@ -81,6 +82,7 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     clearAll,
     sendToWebhook,
     cancelAnnotation,
+    toggleInspect,
   } = handlers
 
   function handleKeyDown(e: KeyboardEvent) {
@@ -175,6 +177,13 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
       if (showSettings.value) setShowSettings(false)
       if (pendingAnnotation.value) cancelAnnotation()
       toggleDesignMode()
+      return
+    }
+
+    // "I" — toggle inspect panel
+    if (e.key === 'i' || e.key === 'I') {
+      e.preventDefault()
+      toggleInspect()
       return
     }
 
