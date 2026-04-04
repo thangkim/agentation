@@ -174,7 +174,7 @@ export function useOrchestratorActions(deps: OrchestratorDeps) {
 
   // ─── addAnnotation with animation (React 2590-2687) ───────────────────────
 
-  function addAnnotation(comment: string) {
+  function addAnnotation(comment: string, cssChanges?: Array<{ property: string; value: string }>) {
     if (!pendingAnnotation.value) return
 
     const pa = pendingAnnotation.value
@@ -199,6 +199,7 @@ export function useOrchestratorActions(deps: OrchestratorDeps) {
       vueComponents: pa.vueComponents,
       sourceFile: pa.sourceFile,
       elementBoundingBoxes: pa.elementBoundingBoxes,
+      cssChanges,
       ...(endpoint && currentSessionId.value
         ? {
             sessionId: currentSessionId.value,

@@ -64,6 +64,9 @@ export function generateOutput(
       if (a.selectedText) {
         output += ` (re: "${a.selectedText.slice(0, 30)}${a.selectedText.length > 30 ? '...' : ''}")`
       }
+      if (a.cssChanges?.length) {
+        output += ` [CSS: ${a.cssChanges.map(c => `${c.property}:${c.value}`).join(', ')}]`
+      }
       output += '\n'
     } else if (detailLevel === 'forensic') {
       output += `### ${i + 1}. ${a.element}\n`
@@ -101,7 +104,11 @@ export function generateOutput(
       if (a.vueComponents) {
         output += `**Vue:** ${a.vueComponents}\n`
       }
-      output += `**Feedback:** ${a.comment}\n\n`
+      output += `**Feedback:** ${a.comment}\n`
+      if (a.cssChanges?.length) {
+        output += `**CSS Changes:** ${a.cssChanges.map(c => `${c.property}: ${c.value}`).join('; ')}\n`
+      }
+      output += '\n'
     } else {
       // standard and detailed
       output += `### ${i + 1}. ${a.element}\n`
@@ -126,7 +133,11 @@ export function generateOutput(
       if (detailLevel === 'detailed' && a.nearbyText && !a.selectedText) {
         output += `**Context:** ${a.nearbyText.slice(0, 100)}\n`
       }
-      output += `**Feedback:** ${a.comment}\n\n`
+      output += `**Feedback:** ${a.comment}\n`
+      if (a.cssChanges?.length) {
+        output += `**CSS Changes:** ${a.cssChanges.map(c => `${c.property}: ${c.value}`).join('; ')}\n`
+      }
+      output += '\n'
     }
   })
 

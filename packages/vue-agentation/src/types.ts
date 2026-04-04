@@ -30,6 +30,9 @@ export type Annotation = {
     height: number;
   }>; // Individual bounding boxes for multi-select hover highlighting
 
+  // CSS changes from control panel inspect
+  cssChanges?: Array<{ property: string; value: string }>;
+
   // Annotation kind (defaults to "feedback" when undefined — backward compat)
   kind?: "feedback" | "placement" | "rearrange";
 
