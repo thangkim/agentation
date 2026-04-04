@@ -17,6 +17,7 @@ import { computed, type CSSProperties } from 'vue'
 import type { Annotation } from '../types'
 import type { PendingAnnotation } from '../composables/use-annotations'
 import type { ToolbarSettings } from '../composables/use-toolbar-state'
+import { OUTPUT_TO_VUE_MODE, type VueComponentMode } from '../utils/generate-output'
 import { useOverlayInteraction } from '../composables/use-overlay-interaction'
 import AnnotationMarker from './AnnotationMarker.vue'
 import AnnotationPopup from './AnnotationPopup.vue'
@@ -122,6 +123,10 @@ const {
     !props.pendingAnnotation &&
     !props.editingAnnotation,
   getScrollY: () => props.scrollY,
+  getVueMode: () => {
+    if (!props.settings.vueEnabled) return 'off'
+    return OUTPUT_TO_VUE_MODE[props.settings.outputDetail] as 'off' | 'filtered' | 'smart' | 'all'
+  },
   onHover: (info) => emit('hover', info),
   onHoverPosition: (x, y) => emit('hover-position', { x, y }),
   onClickElement: (pending) => emit('click-element', pending),

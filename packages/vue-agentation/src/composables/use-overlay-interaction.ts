@@ -8,6 +8,7 @@
 
 import { ref, onMounted, onUnmounted } from 'vue'
 import { identifyElement, closestCrossingShadow } from '../utils/element-identification'
+import { getVueComponentChain, type VueDetectionConfig } from '../utils/vue-detection'
 import type { PendingAnnotation } from './use-annotations'
 
 // ---------------------------------------------------------------------------
@@ -44,6 +45,8 @@ export function useOverlayInteraction(options: {
   isInteractive: () => boolean
   /** Returns the current scrollY value */
   getScrollY: () => number
+  /** Returns the current Vue detection mode ('off' | 'filtered' | 'smart' | 'all') */
+  getVueMode?: () => VueDetectionConfig['mode']
   /** Called when user hovers an element */
   onHover: (info: HoverInfo | null) => void
   /** Called with (clientX, clientY) position on hover move */
@@ -53,7 +56,7 @@ export function useOverlayInteraction(options: {
   /** Called when drag-select finishes with the bounding box of selected area */
   onDragSelect: (box: { x: number; y: number; width: number; height: number }, elements: HTMLElement[]) => void
 }) {
-  const { isInteractive, getScrollY, onHover, onHoverPosition, onClickElement, onDragSelect } = options
+  const { isInteractive, getScrollY, getVueMode, onHover, onHoverPosition, onClickElement, onDragSelect } = options
 
   // Drag-selection state
   const isDragging = ref(false)
@@ -110,9 +113,24 @@ export function useOverlayInteraction(options: {
       return
     }
 
+    const { name: elementName } = identifyElement(target)
+    const vueMode = getVueMode?.() ?? 'off'
+
+    let vueComponents: string | undefined
+    let displayName = elementName
+
+    if (vueMode !== 'off') {
+      const vueInfo = getVueComponentChain(target, { mode: vueMode })
+      if (vueInfo.components.length > 0) {
+        vueComponents = vueInfo.components.map(c => `<${c}>`).join(' ')
+        displayName = `${vueComponents} ${elementName}`
+      }
+    }
+
     onHover({
       rect: target.getBoundingClientRect(),
-      elementName: identifyElement(target).name,
+      elementName: displayName,
+      vueComponents,
     })
   }
 
