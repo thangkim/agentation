@@ -114,6 +114,18 @@ const {
 
 const pathname = typeof window !== 'undefined' ? window.location.pathname : '/'
 
+/** Revert inline CSS changes applied by inspect panel for given annotations */
+function revertCssChanges(list: Annotation[]) {
+  for (const a of list) {
+    if (!a.cssChanges?.length || !a.cssSelector) continue
+    try {
+      const el = document.querySelector(a.cssSelector) as HTMLElement | null
+      if (!el) continue
+      for (const change of a.cssChanges) el.style.removeProperty(change.property)
+    } catch { /* invalid selector */ }
+  }
+}
+
 const annotationStore = useAnnotations({
   pathname,
   endpoint: props.endpoint,
@@ -121,7 +133,7 @@ const annotationStore = useAnnotations({
   onAnnotationAdd: (a) => emit('annotation-add', a),
   onAnnotationDelete: (a) => emit('annotation-delete', a),
   onAnnotationUpdate: (a) => emit('annotation-update', a),
-  onAnnotationsClear: (list) => emit('annotations-clear', list),
+  onAnnotationsClear: (list) => { revertCssChanges(list); emit('annotations-clear', list) },
 })
 const { annotations, pendingAnnotation } = annotationStore
 
@@ -217,9 +229,9 @@ const actions = useOrchestratorActions({
   copyToClipboard: props.copyToClipboard,
   pathname,
   onAnnotationAdd: (a) => emit('annotation-add', a),
-  onAnnotationDelete: (a) => emit('annotation-delete', a),
+  onAnnotationDelete: (a) => { revertCssChanges([a]); emit('annotation-delete', a) },
   onAnnotationUpdate: (a) => emit('annotation-update', a),
-  onAnnotationsClear: (list) => emit('annotations-clear', list),
+  onAnnotationsClear: (list) => { revertCssChanges(list); emit('annotations-clear', list) },
   onCopy: (md) => emit('copy', md),
   onSubmit: (output, list) => emit('submit', output, list),
   closeDesignMode: design.closeDesignMode,
