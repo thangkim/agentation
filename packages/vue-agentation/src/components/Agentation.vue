@@ -280,6 +280,16 @@ function handleToolbarToggleInspect() {
   showInspect.value = !showInspect.value
 }
 
+// Wire editing annotation's target element to inspect panel
+watch(
+  () => actions.editingTargetElement.value,
+  (el) => {
+    if (el && actions.editingAnnotation.value) {
+      inspectedElement.value = el
+    }
+  },
+)
+
 // Entrance animation (React 687-693)
 onMounted(() => {
   if (!hasPlayedEntranceAnimation) {
