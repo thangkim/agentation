@@ -533,7 +533,19 @@ onMounted(() => {
       />
 
       <!-- Rearrange overlay (React 4118-4173) — alongside design overlay -->
-      <!-- TODO: wire rearrange state fully when rearrange composable is complete -->
+      <RearrangeOverlay
+        v-if="(design.isDesignMode.value || design.designOverlayExiting.value) && design.rearrangeState.value"
+        :rearrange-state="design.rearrangeState.value"
+        :is-dark-mode="isDarkMode"
+        :exiting="design.designOverlayExiting.value"
+        :blank-canvas="design.blankCanvas.value"
+        :deselect-signal="design.rearrangeDeselectSignal.value"
+        :clear-signal="design.rearrangeClearSignal.value"
+        @change="(state) => { design.rearrangeState.value = state }"
+        @selection-change="() => {}"
+        @drag-move="() => {}"
+        @drag-end="() => {}"
+      />
 
       <!-- Draw canvas (React 4176-4181) -->
       <DrawCanvas
