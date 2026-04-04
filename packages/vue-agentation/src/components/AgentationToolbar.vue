@@ -262,6 +262,7 @@ onUnmounted(() => {
 // ─── Computed helpers ─────────────────────────────────────────────────────────
 
 const hasAnnotations = computed(() => props.annotations.length > 0)
+const isDevMode = import.meta.dev ?? (typeof process !== 'undefined' && process.env?.NODE_ENV === 'development')
 
 const isNearBottom = computed(() => {
   if (!props.toolbarPosition) return false
@@ -505,7 +506,7 @@ function handleButton(action: () => void) {
         v-if="isActive"
         :settings="settings"
         :is-dark-mode="isDarkMode"
-        :is-dev-mode="false"
+        :is-dev-mode="isDevMode"
         :connection-status="connectionStatus"
         :endpoint="endpoint"
         :is-visible="showSettings"
