@@ -21,12 +21,20 @@ export const OUTPUT_DETAIL_OPTIONS: {
   { value: 'forensic', label: 'Forensic' },
 ]
 
+export type CssChangeSummary = {
+  selector: string
+  property: string
+  oldValue: string
+  newValue: string
+}
+
 export function generateOutput(
   annotations: Annotation[],
   pathname: string,
   detailLevel: OutputDetailLevel = 'standard',
+  cssChanges?: CssChangeSummary[],
 ): string {
-  if (annotations.length === 0) return ''
+  if (annotations.length === 0 && (!cssChanges || cssChanges.length === 0)) return ''
 
   const viewport =
     typeof window !== 'undefined'
@@ -121,6 +129,14 @@ export function generateOutput(
       output += `**Feedback:** ${a.comment}\n\n`
     }
   })
+
+  // Append CSS changes section if any were made via the Inspect panel
+  if (cssChanges && cssChanges.length > 0) {
+    output += '\n\n## CSS Changes\n'
+    for (const change of cssChanges) {
+      output += `- \`${change.selector}\`: ${change.property} \`${change.oldValue}\` → \`${change.newValue}\`\n`
+    }
+  }
 
   return output.trim()
 }

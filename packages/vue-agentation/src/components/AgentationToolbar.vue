@@ -162,6 +162,20 @@ const IconLayout = defineComponent({
   },
 })
 
+const IconSliders = defineComponent({
+  props: { size: { type: Number, default: 24 } },
+  setup(props) {
+    return () => h('svg', { width: props.size, height: props.size, viewBox: '0 0 24 24', fill: 'none' }, [
+      h('path', { d: 'M4 6h16', stroke: 'currentColor', ...sw15NoJoin }),
+      h('path', { d: 'M4 12h16', stroke: 'currentColor', ...sw15NoJoin }),
+      h('path', { d: 'M4 18h16', stroke: 'currentColor', ...sw15NoJoin }),
+      h('circle', { cx: 8, cy: 6, r: 2, fill: 'var(--agentation-bg)', stroke: 'currentColor', 'stroke-width': '1.5' }),
+      h('circle', { cx: 16, cy: 12, r: 2, fill: 'var(--agentation-bg)', stroke: 'currentColor', 'stroke-width': '1.5' }),
+      h('circle', { cx: 9, cy: 18, r: 2, fill: 'var(--agentation-bg)', stroke: 'currentColor', 'stroke-width': '1.5' }),
+    ])
+  },
+})
+
 // ─── Props ────────────────────────────────────────────────────────────────────
 
 export interface AgentationToolbarProps {
@@ -172,6 +186,8 @@ export interface AgentationToolbarProps {
   isDesignMode: boolean
   isDrawMode: boolean
   showSettings: boolean
+  showInspect?: boolean
+  inspectedElement?: HTMLElement | null
   isDarkMode: boolean
   toolbarPosition: { x: number; y: number } | null
   isDragging: boolean
@@ -202,6 +218,7 @@ const emit = defineEmits<{
   'toggle-design-mode': []
   'toggle-draw-mode': []
   'toggle-settings': []
+  'toggle-inspect': []
   'copy': []
   'send': []
   'clear': []
@@ -483,6 +500,22 @@ function handleButton(action: () => void) {
           </span>
         </div>
 
+        <!-- Inspect (CSS property editor) — only enabled when element selected -->
+        <div :class="styles.buttonWrapper">
+          <button
+            :class="styles.controlButton"
+            :data-active="showInspect"
+            :disabled="!isActive"
+            @click.stop="handleButton(() => emit('toggle-inspect'))"
+          >
+            <IconSliders :size="20" />
+          </button>
+          <span :class="styles.buttonTooltip">
+            Inspect
+            <span :class="styles.shortcut">I</span>
+          </span>
+        </div>
+
         <!-- Settings -->
         <div :class="styles.buttonWrapper">
           <button
@@ -538,6 +571,9 @@ function handleButton(action: () => void) {
         @hide-toolbar="emit('hide-toolbar')"
         @settings-page-change="(page) => emit('settings-page-change', page)"
       />
+
+      <!-- Inspect / CSS property editor popover (filled from Agentation.vue via named slot) -->
+      <slot name="inspect-panel" />
     </div>
 
     <!-- Drag handle (only visible when expanded) -->

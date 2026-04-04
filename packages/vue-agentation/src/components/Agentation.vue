@@ -259,6 +259,25 @@ watch(() => actions.showSettings.value, (visible) => {
   }
 })
 
+// ─── Inspect panel state ────────────────────────────────────────────────────
+
+const showInspect = ref(false)
+const inspectedElement = ref<HTMLElement | null>(null)
+
+function handleToolbarToggleSettings() {
+  showInspect.value = false
+  if (design.isDesignMode.value) design.closeDesignMode()
+  if (draw.isDrawMode.value) draw.isDrawMode.value = false
+  actions.showSettings.value = !actions.showSettings.value
+}
+
+function handleToolbarToggleInspect() {
+  actions.showSettings.value = false
+  if (design.isDesignMode.value) design.closeDesignMode()
+  if (draw.isDrawMode.value) draw.isDrawMode.value = false
+  showInspect.value = !showInspect.value
+}
+
 // Entrance animation (React 687-693)
 onMounted(() => {
   if (!hasPlayedEntranceAnimation) {
@@ -312,6 +331,7 @@ watch(isActive, (active) => {
     actions.editingTargetElement.value = null
     actions.editingTargetElements.value = []
     actions.showSettings.value = false
+    showInspect.value = false
     pendingMultiSelectCount.value = 0
     if (isFrozen.value) setFrozen(false)
   }
@@ -380,6 +400,28 @@ useModifierTracking({
 
 const hoverInfo = ref<HoverInfo | null>(null)
 const hoverPosition = ref({ x: 0, y: 0 })
+
+// Wire clicked element to inspect panel — click to lock, not hover
+function handleInspectClick(e: MouseEvent) {
+  if (!showInspect.value) return
+  const el = e.target as HTMLElement
+  if (el.closest('[data-feedback-toolbar]') || el.closest('[data-agentation-root]') || el.closest('[data-control-panel]')) return
+  e.preventDefault()
+  e.stopPropagation()
+  inspectedElement.value = el
+}
+
+watch(showInspect, (active) => {
+  if (active) {
+    document.addEventListener('click', handleInspectClick, true)
+  } else {
+    document.removeEventListener('click', handleInspectClick, true)
+  }
+})
+
+onUnmounted(() => {
+  document.removeEventListener('click', handleInspectClick, true)
+})
 
 const {
   isDragging: overlayDragging,
@@ -543,12 +585,15 @@ function handleMarkerClick(annotation: Annotation) {
 function handleToolbarToggleDesignMode() {
   if (draw.isDrawMode.value) draw.isDrawMode.value = false
   if (actions.showSettings.value) actions.showSettings.value = false
+  showInspect.value = false
   if (pendingAnnotation.value) actions.cancelAnnotation()
   design.toggleDesignMode()
 }
 
 function handleToolbarToggleDrawMode() {
   if (design.isDesignMode.value) design.closeDesignMode()
+  if (actions.showSettings.value) actions.showSettings.value = false
+  showInspect.value = false
   draw.isDrawMode.value = !draw.isDrawMode.value
 }
 
@@ -798,7 +843,7 @@ onMounted(() => {
       style="display: contents"
       data-agentation-root
       :data-agentation-theme="isDarkMode ? 'dark' : 'light'"
-      :data-agentation-accent="settings.annotationColorId"
+      :data-agentation-accent="settings?.annotationColorId"
     >
       <!-- Toolbar pill -->
       <AgentationToolbar
@@ -825,7 +870,10 @@ onMounted(() => {
         @toggle-markers="showMarkers = !showMarkers"
         @toggle-design-mode="handleToolbarToggleDesignMode"
         @toggle-draw-mode="handleToolbarToggleDrawMode"
-        @toggle-settings="actions.showSettings.value = !actions.showSettings.value"
+        @toggle-settings="handleToolbarToggleSettings"
+        :show-inspect="showInspect"
+        :inspected-element="inspectedElement"
+        @toggle-inspect="handleToolbarToggleInspect"
         @copy="actions.copyOutput"
         @send="actions.sendToWebhook"
         @clear="actions.clearAll"
@@ -861,6 +909,11 @@ onMounted(() => {
           @update:wireframe-purpose="(p) => { design.wireframePurpose.value = p }"
           @drag-start="handlePaletteDragStart"
         />
+
+        <!-- Inspect panel slot — forwarded from Agentation's own #inspect-panel slot -->
+        <template #inspect-panel>
+          <slot name="inspect-panel" :is-open="showInspect" :element="inspectedElement" />
+        </template>
       </AgentationToolbar>
 
       <!-- Markers layer (React 4183-4223) — rendered BEFORE overlay, flat sibling -->

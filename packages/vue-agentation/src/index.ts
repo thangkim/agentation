@@ -113,3 +113,8 @@ export { useToolbarState } from './composables/use-toolbar-state'
 export { useAnnotations } from './composables/use-annotations'
 export { useAnimationPause } from './composables/use-animation-pause'
 export { useMarkerAnimations } from './composables/use-marker-animations'
+export { useInspectPanel } from './composables/use-inspect-panel'
+export type { CustomCssProperty, CustomPropertyType, RegisteredEntry } from './composables/use-inspect-panel'
+
+// Types
+export type { CssChangeSummary } from './utils/generate-output'
