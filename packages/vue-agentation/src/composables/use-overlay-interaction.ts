@@ -396,6 +396,18 @@ export function useOverlayInteraction(options: {
       return
     }
 
+    // Suppress hover when mouse is over toolbar, panels, or markers
+    const rawTarget = e.target as HTMLElement | null
+    if (rawTarget && (
+      rawTarget.closest('[data-feedback-toolbar]') ||
+      rawTarget.closest('[data-agentation-root]') ||
+      rawTarget.closest('[data-control-panel]') ||
+      rawTarget.closest('[data-annotation-popup]')
+    )) {
+      onHover(null)
+      return
+    }
+
     const target = elementFromPoint(e.clientX, e.clientY)
     if (!target) {
       onHover(null)
