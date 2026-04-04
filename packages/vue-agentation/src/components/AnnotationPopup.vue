@@ -52,6 +52,8 @@ const props = withDefaults(
     computedStyles?: Record<string, string>;
     /** Whether to show the delete button (React checks if onDelete prop was passed) */
     showDelete?: boolean;
+    /** CSS changes made via control panel for the selected element */
+    cssChanges?: Array<{ property: string; value: string }>;
   }>(),
   {
     placeholder: "What should change?",
@@ -64,8 +66,8 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-  /** Called when annotation is submitted with text */
-  submit: [text: string];
+  /** Called when annotation is submitted with text and optional CSS changes */
+  submit: [text: string, cssChanges?: Array<{ property: string; value: string }>];
   /** Called when popup is cancelled/dismissed */
   cancel: [];
   /** Called when delete button is clicked (only shown if provided) */
@@ -175,8 +177,8 @@ const MAX_COMMENT_LENGTH = 5000
 
 function handleSubmit() {
   const trimmed = text.value.trim()
-  if (!trimmed) return
-  emit("submit", trimmed.slice(0, MAX_COMMENT_LENGTH))
+  if (!trimmed && !(props.cssChanges?.length)) return
+  emit("submit", trimmed.slice(0, MAX_COMMENT_LENGTH), props.cssChanges?.length ? props.cssChanges : undefined)
 }
 
 function handleKeyDown(e: KeyboardEvent) {
@@ -281,6 +283,16 @@ defineExpose({ shake });
       @keydown="handleKeyDown"
     />
 
+    <!-- CSS Changes (from control panel) -->
+    <div v-if="cssChanges && cssChanges.length > 0" :class="styles.cssChangesSection">
+      <div :class="styles.cssChangesHeader">CSS Changes</div>
+      <div :class="styles.cssChangesList">
+        <div v-for="change in cssChanges" :key="change.property" :class="styles.cssChangeLine">
+          <span :class="styles.styleProperty">{{ change.property }}</span>: <span :class="styles.styleValue">{{ change.value }}</span>
+        </div>
+      </div>
+    </div>
+
     <!-- Actions -->
     <div :class="styles.actions">
       <div v-if="showDelete" :class="styles.deleteWrapper">
@@ -309,8 +321,8 @@ defineExpose({ shake });
       <button
         :class="styles.submit"
         type="button"
-        :style="{ backgroundColor: accentColor, opacity: text.trim() ? 1 : 0.4 }"
-        :disabled="!text.trim()"
+        :style="{ backgroundColor: accentColor, opacity: (text.trim() || cssChanges?.length) ? 1 : 0.4 }"
+        :disabled="!text.trim() && !cssChanges?.length"
         @click="handleSubmit"
       >
         {{ submitLabel }}

@@ -79,6 +79,8 @@ export interface AgentationProps {
   demoDelay?: number
   /** Enable demo mode */
   enableDemoMode?: boolean
+  /** CSS changes from control panel for the inspected element */
+  cssChanges?: Array<{ property: string; value: string }>
 }
 
 const props = withDefaults(defineProps<AgentationProps>(), {
@@ -1013,7 +1015,7 @@ onMounted(() => {
             <div :class="[pendingAnnotation.isMultiSelect ? toolbarStyles.multiSelectOutline : toolbarStyles.singleSelectOutline, actions.pendingExiting.value ? toolbarStyles.exit : toolbarStyles.enter]" :style="{ ...bbViewportStyle(pendingAnnotation.boundingBox, !!pendingAnnotation.isFixed), ...(pendingAnnotation.isMultiSelect ? {} : singleOutlineAccentStyle()) }" />
           </template>
           <AnnotationMarker variant="pending" :pending-x="pendingAnnotation.x" :pending-y="pendingAnnotation.isFixed ? pendingAnnotation.y : pendingAnnotation.y - scrollY" :is-multi="pendingAnnotation.isMultiSelect" :is-exiting="actions.pendingExiting.value" />
-          <AnnotationPopup ref="pendingPopupRef" :element="pendingAnnotation.element" :selected-text="pendingAnnotation.selectedText" :computed-styles="pendingAnnotation.computedStylesObj" :placeholder="pendingAnnotation.element === 'Area selection' ? 'What should change in this area?' : pendingAnnotation.isMultiSelect ? 'Feedback for this group of elements...' : 'What should change?'" :is-exiting="actions.pendingExiting.value" :light-mode="!isDarkMode" :accent-color="popupAccentColor(pendingAnnotation.isMultiSelect)" :style="popupStyle(pendingAnnotation.x, pendingAnnotation.y, !!pendingAnnotation.isFixed)" @submit="actions.addAnnotation" @cancel="actions.cancelAnnotation" />
+          <AnnotationPopup ref="pendingPopupRef" :element="pendingAnnotation.element" :selected-text="pendingAnnotation.selectedText" :computed-styles="pendingAnnotation.computedStylesObj" :css-changes="props.cssChanges" :placeholder="pendingAnnotation.element === 'Area selection' ? 'What should change in this area?' : pendingAnnotation.isMultiSelect ? 'Feedback for this group of elements...' : 'What should change?'" :is-exiting="actions.pendingExiting.value" :light-mode="!isDarkMode" :accent-color="popupAccentColor(pendingAnnotation.isMultiSelect)" :style="popupStyle(pendingAnnotation.x, pendingAnnotation.y, !!pendingAnnotation.isFixed)" @submit="actions.addAnnotation" @cancel="actions.cancelAnnotation" />
         </template>
         <template v-if="actions.editingAnnotation.value">
           <template v-if="actions.editingAnnotation.value.elementBoundingBoxes?.length">
