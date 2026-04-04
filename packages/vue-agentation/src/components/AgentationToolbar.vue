@@ -276,8 +276,10 @@ onMounted(() => {
 })
 
 const isNearBottom = computed(() => {
+  // Matches React: toolbarNearBottom={!!toolbarPosition && toolbarPosition.y < 230}
+  // When null (default bottom-right position), returns false → panel shows above toolbar
   if (!props.toolbarPosition) return false
-  return typeof window !== 'undefined' && props.toolbarPosition.y > window.innerHeight - 200
+  return props.toolbarPosition.y < 230
 })
 
 const isNearTop = computed(() => {
