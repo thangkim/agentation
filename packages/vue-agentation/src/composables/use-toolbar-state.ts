@@ -99,6 +99,8 @@ function loadSettings(): ToolbarSettings {
       annotationColorId: COLOR_OPTIONS.find((c) => c.id === saved.annotationColorId)
         ? saved.annotationColorId
         : DEFAULT_SETTINGS.annotationColorId,
+      // Respect persisted value; user can toggle via settings panel
+      vueEnabled: saved.vueEnabled ?? DEFAULT_SETTINGS.vueEnabled,
     }
   } catch {
     return DEFAULT_SETTINGS

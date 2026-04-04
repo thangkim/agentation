@@ -19,6 +19,7 @@ import type { VueComponentMode } from '../utils/generate-output'
 import { OUTPUT_TO_VUE_MODE } from '../utils/generate-output'
 import { unfreeze as unfreezeAll, originalSetTimeout } from '../utils/freeze-animations'
 import { identifyElement, getNearbyText, getElementClasses } from '../utils/element-identification'
+import { installDiagnostic } from '../utils/vue-detection'
 
 // Composables
 import { useToolbarState, type ToolbarSettings, COLOR_OPTIONS } from '../composables/use-toolbar-state'
@@ -126,7 +127,10 @@ const draw = useDrawMode()
 
 // Mounted flag for server sync
 const mounted = ref(false)
-onMounted(() => { mounted.value = true })
+onMounted(() => {
+  mounted.value = true
+  installDiagnostic()
+})
 
 // Server sync
 const serverSync = useServerSync({

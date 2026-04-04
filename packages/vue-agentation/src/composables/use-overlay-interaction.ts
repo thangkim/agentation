@@ -29,6 +29,12 @@ export type DragState = {
   currentY: number
 }
 
+type ElementPresentation = {
+  name: string
+  elementName: string
+  vueComponents?: string
+}
+
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
@@ -90,6 +96,22 @@ export function useOverlayInteraction(options: {
     ) as HTMLElement) ?? null
   }
 
+  function getElementPresentation(target: HTMLElement, rawName: string): ElementPresentation {
+    const vueMode = getVueMode?.() ?? 'off'
+    if (vueMode === 'off') {
+      return { name: rawName, elementName: rawName }
+    }
+
+    const vueInfo = getVueComponentChain(target, { mode: vueMode })
+    const vueComponents = vueInfo.path ?? undefined
+
+    return {
+      name: vueInfo.path ? `${vueInfo.path} ${rawName}` : rawName,
+      elementName: rawName,
+      vueComponents,
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Mouse move — hover tracking
   // ---------------------------------------------------------------------------
@@ -114,23 +136,12 @@ export function useOverlayInteraction(options: {
     }
 
     const { name: elementName } = identifyElement(target)
-    const vueMode = getVueMode?.() ?? 'off'
-
-    let vueComponents: string | undefined
-    let displayName = elementName
-
-    if (vueMode !== 'off') {
-      const vueInfo = getVueComponentChain(target, { mode: vueMode })
-      if (vueInfo.components.length > 0) {
-        vueComponents = vueInfo.components.map(c => `<${c}>`).join(' ')
-        displayName = `${vueComponents} ${elementName}`
-      }
-    }
+    const presentation = getElementPresentation(target, elementName)
 
     onHover({
       rect: target.getBoundingClientRect(),
-      elementName: displayName,
-      vueComponents,
+      elementName: presentation.elementName,
+      vueComponents: presentation.vueComponents,
     })
   }
 
@@ -186,16 +197,7 @@ export function useOverlayInteraction(options: {
     if (!target) return
 
     const { name: rawName, path: elementPath } = identifyElement(target)
-    const vueMode = getVueMode?.() ?? 'off'
-    let element = rawName
-    let vueComponents: string | undefined
-    if (vueMode !== 'off') {
-      const vueInfo = getVueComponentChain(target, { mode: vueMode })
-      if (vueInfo.components.length > 0) {
-        vueComponents = vueInfo.components.map(c => `<${c}>`).join(' ')
-        element = `${vueComponents} ${rawName}`
-      }
-    }
+    const presentation = getElementPresentation(target, rawName)
     const rect = target.getBoundingClientRect()
     const scrollY = getScrollY()
 
@@ -232,14 +234,14 @@ export function useOverlayInteraction(options: {
       x,
       y,
       clientY: e.clientY,
-      element,
+      element: presentation.name,
       elementPath,
       boundingBox,
       isMultiSelect: isMultiSelect && ([target, ...multiEls!].length > 1),
       elementBoundingBoxes,
       multiSelectElements: isMultiSelect ? [target, ...multiEls!] : undefined,
       targetElement: isMultiSelect ? undefined : target,
-      vueComponents,
+      vueComponents: presentation.vueComponents,
     }
 
     pendingMultiSelectElements.value = []

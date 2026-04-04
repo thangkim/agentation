@@ -56,7 +56,9 @@ export {
 export {
   getVueComponentChain,
   detectAvailableMethod,
+  resetDetectionCache,
   isPropEditingAvailable,
+  installDiagnostic,
 } from './utils/vue-detection'
 
 export {

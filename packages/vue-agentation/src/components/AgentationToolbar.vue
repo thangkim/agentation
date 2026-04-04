@@ -5,10 +5,11 @@
 // Renders the main toolbar pill with collapse/expand toggle, control buttons,
 // tooltips (850ms hover delay), drag handle, and settings slide-out.
 
-import { ref, computed, onUnmounted, h, defineComponent } from 'vue'
+import { ref, computed, onMounted, onUnmounted, h, defineComponent } from 'vue'
 import type { Annotation } from '../types'
 import type { ToolbarSettings } from './SettingsPanel.vue'
 import { isValidUrl } from '../composables/use-orchestrator-actions'
+import { detectAvailableMethod, resetDetectionCache } from '../utils/vue-detection'
 import styles from '../styles/toolbar.module.scss'
 import SettingsPanel from './SettingsPanel.vue'
 
@@ -262,7 +263,14 @@ onUnmounted(() => {
 // ─── Computed helpers ─────────────────────────────────────────────────────────
 
 const hasAnnotations = computed(() => props.annotations.length > 0)
-const isDevMode = import.meta.dev ?? (typeof process !== 'undefined' && process.env?.NODE_ENV === 'development')
+// Enable Vue component inspection only when Vue's dev-only instance bridge is present.
+const isDevMode = ref(false)
+onMounted(() => {
+  requestAnimationFrame(() => {
+    resetDetectionCache()
+    isDevMode.value = detectAvailableMethod() === 'vueParentComponent'
+  })
+})
 
 const isNearBottom = computed(() => {
   if (!props.toolbarPosition) return false

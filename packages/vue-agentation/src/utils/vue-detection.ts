@@ -1,54 +1,119 @@
 // =============================================================================
-// Vue Component Detection (replaces React fiber walking)
+// Vue Component Detection — mirrors Vue DevTools approach
 // =============================================================================
 //
-// [RT-3] Version-gated adapter with multiple detection strategies:
-// 1. __vueParentComponent (Vue 3.3-3.5) — full instance access
-// 2. __VUE_DEVTOOLS_GLOBAL_HOOK__ — more stable across versions
-// 3. data-hui-comp attribute — component name only, no instance
+// Uses the exact same mechanism as Vue DevTools (vuejs/devtools):
+//   1. Read `el.__vueParentComponent` from DOM element (set by Vue 3 renderer
+//      in both mount and hydration paths when __DEV__ is true)
+//   2. Get component name via getInstanceName() — same fallback chain as DevTools
+//   3. Walk up via instance.parent
 //
-// Startup diagnostic logs which detection method is available.
+// References:
+//   - vuejs/core renderer.ts: def(el, '__vueParentComponent', parentComponent, true)
+//   - vuejs/core hydration.ts: same def() call during SSR hydration
+//   - vuejs/devtools component-highlighter: e.target.__vueParentComponent
+//   - vuejs/devtools component/utils: getInstanceName(), getComponentTypeName()
 // =============================================================================
 
-// Vue/Nuxt internal component names to skip when building hierarchy
-const INTERNAL_COMPONENTS = new Set([
-  'RouterView',
-  'RouterLink',
+const DEFAULT_SKIP_EXACT = new Set([
+  'Fragment',
   'Suspense',
   'Transition',
   'TransitionGroup',
   'KeepAlive',
   'Teleport',
+  'Router',
+  'RouterView',
+  'RouterLink',
   'NuxtPage',
   'NuxtLayout',
   'NuxtLoadingIndicator',
   'NuxtRouteAnnouncer',
   'ClientOnly',
-  'Fragment',
   'BaseTransition',
   'NuxtRoot',
   'App',
+  'Root',
 ])
 
+const DEFAULT_SKIP_PATTERNS: RegExp[] = [
+  /Boundary$/,
+  /BoundaryHandler$/,
+  /Provider$/,
+  /Consumer$/,
+  /^(Inner|Outer)/,
+  /Router$/,
+  /^Client(Page|Segment|Root)/,
+  /^Segment(ViewNode|Node)$/,
+  /^LayoutSegment/,
+  /^Server(Root|Component|Render)/,
+  /^RSC/,
+  /Context$/,
+  /^Hot(Reload)?$/,
+  /^(Dev|Vue)(Overlay|Tools|Root)/,
+  /Overlay$/,
+  /Handler$/,
+  /^With[A-Z]/,
+  /Wrapper$/,
+  /^Root$/,
+]
+
+const DEFAULT_USER_PATTERNS: RegExp[] = [
+  /Page$/,
+  /View$/,
+  /Screen$/,
+  /Section$/,
+  /Card$/,
+  /List$/,
+  /Item$/,
+  /Form$/,
+  /Modal$/,
+  /Dialog$/,
+  /Button$/,
+  /Nav$/,
+  /Header$/,
+  /Footer$/,
+  /Layout$/,
+  /Panel$/,
+  /Tab$/,
+  /Menu$/,
+]
+
 export interface VueComponentInfo {
+  path: string | null
   components: string[]
-  nearestComponent?: string
-  isHdsComponent?: boolean // Detected H-prefix or data-hui-comp
 }
 
 export interface VueDetectionConfig {
-  mode: 'smart' | 'filtered' | 'all' | 'off'
+  maxComponents?: number
   maxDepth?: number
+  mode?: VueDetectionMode | 'off'
+  skipExact?: Set<string> | string[]
+  skipPatterns?: RegExp[]
+  userPatterns?: RegExp[]
+  filter?: (name: string, depth: number) => boolean
 }
 
-type DetectionMethod = 'vueParentComponent' | 'devtoolsHook' | 'dataAttribute' | 'none'
+export type VueDetectionMode = 'all' | 'filtered' | 'smart'
+
+interface ResolvedConfig {
+  maxComponents: number
+  maxDepth: number
+  mode: VueDetectionMode
+  skipExact: Set<string>
+  skipPatterns: RegExp[]
+  userPatterns: RegExp[]
+  filter?: (name: string, depth: number) => boolean
+}
+
+type DetectionMethod = 'vueParentComponent' | 'devtoolsHook' | 'none'
 
 let _detectionMethod: DetectionMethod | null = null
 
-/**
- * Detect which Vue component detection method is available.
- * Logs result as startup diagnostic.
- */
+// -----------------------------------------------------------------------------
+// Detection method probe — matches Vue DevTools' approach
+// -----------------------------------------------------------------------------
+
 export function detectAvailableMethod(): DetectionMethod {
   if (_detectionMethod !== null) return _detectionMethod
 
@@ -57,30 +122,36 @@ export function detectAvailableMethod(): DetectionMethod {
     return _detectionMethod
   }
 
-  // Strategy 1: __vueParentComponent (Vue 3.3-3.5)
-  // Test on a known element — check if any element in DOM has this property
-  const testEl = document.querySelector('[data-v-app]') || document.querySelector('#__nuxt')
-  if (testEl) {
-    const keys = Object.keys(testEl)
-    if (keys.some(k => k === '__vueParentComponent' || k.startsWith('__vue'))) {
-      _detectionMethod = 'vueParentComponent'
-      console.debug('[agentation] Vue detection: using __vueParentComponent')
-      return _detectionMethod
-    }
-  }
-
-  // Strategy 2: DevTools hook
-  const hook = (window as any).__VUE_DEVTOOLS_GLOBAL_HOOK__
-  if (hook && hook.appRecords?.length > 0) {
-    _detectionMethod = 'devtoolsHook'
-    console.debug('[agentation] Vue detection: using DevTools hook')
+  // Probe: check if __vueParentComponent exists on any DOM element.
+  // Vue 3 sets this via Object.defineProperty (non-enumerable) on every
+  // DOM element it renders, both in mount and hydration paths.
+  // Direct property access works — no need for getOwnPropertyNames.
+  const testEl = document.querySelector('#__nuxt') || document.querySelector('#app') || document.body.firstElementChild
+  if (testEl && (testEl as any).__vueParentComponent) {
+    _detectionMethod = 'vueParentComponent'
+    console.debug('[agentation] Vue detection: __vueParentComponent available')
     return _detectionMethod
   }
 
-  // Strategy 3: data-hui-comp (HDS components only)
-  if (document.querySelector('[data-hui-comp]')) {
-    _detectionMethod = 'dataAttribute'
-    console.debug('[agentation] Vue detection: using data-hui-comp attributes only')
+  // Broader scan — some elements may not be component roots
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT)
+  let scanned = 0
+  let current = walker.currentNode as HTMLElement | null
+  while (current && scanned < 400) {
+    if ((current as any).__vueParentComponent) {
+      _detectionMethod = 'vueParentComponent'
+      console.debug('[agentation] Vue detection: __vueParentComponent available (found by DOM scan)')
+      return _detectionMethod
+    }
+    current = walker.nextNode() as HTMLElement | null
+    scanned++
+  }
+
+  // Fallback: check for DevTools global hook with registered apps
+  const hook = (window as any).__VUE_DEVTOOLS_GLOBAL_HOOK__
+  if (hook?.appRecords?.length > 0) {
+    _detectionMethod = 'devtoolsHook'
+    console.debug('[agentation] Vue detection: using DevTools hook')
     return _detectionMethod
   }
 
@@ -89,79 +160,258 @@ export function detectAvailableMethod(): DetectionMethod {
   return _detectionMethod
 }
 
+/** Reset cached detection method (useful after app mounts) */
+export function resetDetectionCache(): void {
+  _detectionMethod = null
+}
+
+function resolveConfig(config?: VueDetectionConfig): ResolvedConfig {
+  const mode = config?.mode === 'all' || config?.mode === 'smart' ? config.mode : 'filtered'
+
+  let skipExact = DEFAULT_SKIP_EXACT
+  if (config?.skipExact) {
+    const additional =
+      config.skipExact instanceof Set
+        ? config.skipExact
+        : new Set(config.skipExact)
+    skipExact = new Set([...DEFAULT_SKIP_EXACT, ...additional])
+  }
+
+  return {
+    maxComponents: config?.maxComponents ?? 6,
+    maxDepth: config?.maxDepth ?? 30,
+    mode,
+    skipExact,
+    skipPatterns: config?.skipPatterns
+      ? [...DEFAULT_SKIP_PATTERNS, ...config.skipPatterns]
+      : DEFAULT_SKIP_PATTERNS,
+    userPatterns: config?.userPatterns ?? DEFAULT_USER_PATTERNS,
+    filter: config?.filter,
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Instance access — exactly how Vue DevTools does it
+// -----------------------------------------------------------------------------
+
 /**
- * Get Vue component instance from a DOM element.
- * Returns null if not available.
+ * Get Vue ComponentInternalInstance from a DOM element.
+ * Vue DevTools reads e.target.__vueParentComponent directly.
+ * We also walk up the DOM since child text/inline elements may not
+ * be the component's root element.
  */
 function getVueInstance(element: HTMLElement): any | null {
-  // Try __vueParentComponent (most common in Vue 3)
-  const vueComp = (element as any).__vueParentComponent
-  if (vueComp) return vueComp
+  // Direct read — same as Vue DevTools component-highlighter/index.ts:
+  //   const instance = target.__vueParentComponent
+  let instance = (element as any).__vueParentComponent
+  if (instance) return instance
 
-  // Try other Vue internal keys
-  const keys = Object.keys(element)
-  for (const key of keys) {
-    if (key.startsWith('__vue') && key !== '__vue__') {
-      const val = (element as any)[key]
-      if (val && typeof val === 'object' && (val.type || val.parent)) {
-        return val
+  // Walk up DOM to find nearest element with __vueParentComponent.
+  // This handles clicking on elements inside a component template
+  // where the property may only be on the component's root element.
+  let current: HTMLElement | null = element.parentElement
+  while (current && current !== document.body) {
+    instance = (current as any).__vueParentComponent
+    if (instance) return instance
+    current = current.parentElement
+  }
+
+  return null
+}
+
+// -----------------------------------------------------------------------------
+// Name extraction — mirrors Vue DevTools' getInstanceName() chain
+// -----------------------------------------------------------------------------
+
+/**
+ * Extract component name from a Vue internal instance.
+ * Mirrors vuejs/devtools getInstanceName() + getComponentTypeName():
+ *
+ *   1. type.displayName (functional components)
+ *   2. type.name (explicit name option)
+ *   3. type.__name (set by Vue SFC compiler for <script setup>)
+ *   4. type.__VUE_DEVTOOLS_COMPONENT_GUSSED_NAME__ (guessed by DevTools)
+ *   5. Parent's components registry lookup
+ *   6. appContext components registry lookup
+ *   7. Filename from type.__file
+ *   8. 'Anonymous Component'
+ */
+function getInstanceName(instance: any): string | null {
+  if (!instance) return null
+
+  const type = instance.type
+  if (!type || typeof type === 'string') return null
+
+  // Step 1-4: getComponentTypeName()
+  let name: string | undefined
+  if (typeof type === 'function') {
+    name = type.displayName || type.name || type.__VUE_DEVTOOLS_COMPONENT_GUSSED_NAME__
+  } else {
+    name = type.name || type._componentTag || type.__VUE_DEVTOOLS_COMPONENT_GUSSED_NAME__ || type.__name
+  }
+
+  // Skip 'index' from index.vue files (same as DevTools)
+  if (name === 'index' && type.__file?.endsWith('index.vue')) {
+    name = undefined
+  }
+
+  if (name) return name
+
+  // Step 5: Check if this instance is root
+  if (instance.root === instance) return 'Root'
+
+  // Step 6: Lookup in parent's components registry
+  if (instance.parent?.type?.components) {
+    for (const key in instance.parent.type.components) {
+      if (instance.parent.type.components[key] === type) {
+        return key
       }
+    }
+  }
+
+  // Step 7: Lookup in appContext's global components
+  if (instance.appContext?.components) {
+    for (const key in instance.appContext.components) {
+      if (instance.appContext.components[key] === type) {
+        return key
+      }
+    }
+  }
+
+  // Step 8: Derive from __file (same as DevTools' getComponentFileName)
+  if (type.__file) {
+    const match = type.__file.match(/([^/\\]+)\.vue$/)
+    if (match) {
+      // Classify: kebab-case → PascalCase (same as DevTools' classify)
+      return classify(match[1])
     }
   }
 
   return null
 }
 
-/**
- * Extract component name from a Vue component instance.
- */
-function getComponentName(instance: any): string | null {
-  if (!instance) return null
-
-  // Try instance.type.name or instance.type.__name
-  const type = instance.type
-  if (!type) return null
-
-  if (typeof type === 'string') return null // native element
-  if (type.name) return type.name
-  if (type.__name) return type.__name
-  if (type.displayName) return type.displayName
-
-  // Try to infer from __file
-  if (type.__file) {
-    const match = type.__file.match(/([^/\\]+)\.vue$/)
-    if (match) return match[1]
-  }
-
-  return null
+/** Convert kebab-case or filename to PascalCase (mirrors DevTools' classify) */
+function classify(str: string): string {
+  return str
+    .replace(/(?:^|[-_/])(\w)/g, (_, c) => (c ? c.toUpperCase() : ''))
+    .replace(/\.\w+$/, '') // strip extension
 }
 
-/**
- * Walk up the Vue component instance tree collecting component names.
- */
+function normalizeComponentName(name: string): string {
+  return name
+    .replace(/([a-z])([A-Z])/g, '$1-$2')
+    .replace(/([A-Z])([A-Z][a-z])/g, '$1-$2')
+    .toLowerCase()
+}
+
+function getAncestorClasses(element: HTMLElement, maxDepth = 10): Set<string> {
+  const classes = new Set<string>()
+  let current: HTMLElement | null = element
+  let depth = 0
+
+  while (current && depth < maxDepth) {
+    if (current.className && typeof current.className === 'string') {
+      current.className.split(/\s+/).forEach((cls) => {
+        if (cls.length > 1) {
+          const normalized = cls
+            .replace(/[_][a-zA-Z0-9]{5,}.*$/, '')
+            .toLowerCase()
+          if (normalized.length > 1) {
+            classes.add(normalized)
+          }
+        }
+      })
+    }
+    current = current.parentElement
+    depth++
+  }
+
+  return classes
+}
+
+function componentCorrelatesWithDOM(
+  componentName: string,
+  domClasses: Set<string>,
+): boolean {
+  const normalized = normalizeComponentName(componentName)
+
+  for (const cls of domClasses) {
+    if (cls === normalized) return true
+
+    const componentWords = normalized.split('-').filter((word) => word.length > 2)
+    const classWords = cls.split('-').filter((word) => word.length > 2)
+
+    for (const componentWord of componentWords) {
+      for (const classWord of classWords) {
+        if (
+          componentWord === classWord ||
+          componentWord.includes(classWord) ||
+          classWord.includes(componentWord)
+        ) {
+          return true
+        }
+      }
+    }
+  }
+
+  return false
+}
+
+function shouldIncludeComponent(
+  name: string,
+  depth: number,
+  config: ResolvedConfig,
+  domClasses?: Set<string>,
+): boolean {
+  if (config.filter) {
+    return config.filter(name, depth)
+  }
+
+  switch (config.mode) {
+    case 'all':
+      return true
+
+    case 'filtered':
+      if (config.skipExact.has(name)) return false
+      if (config.skipPatterns.some((pattern) => pattern.test(name))) return false
+      return true
+
+    case 'smart':
+      if (config.skipExact.has(name)) return false
+      if (config.skipPatterns.some((pattern) => pattern.test(name))) return false
+      if (domClasses && componentCorrelatesWithDOM(name, domClasses)) return true
+      if (config.userPatterns.some((pattern) => pattern.test(name))) return true
+      return false
+  }
+}
+
+function isMinifiedName(name: string): boolean {
+  if (name.length <= 2) return true
+  if (name.length <= 3 && name === name.toLowerCase()) return true
+  return false
+}
+
 function walkInstanceChain(
   instance: any,
-  config: VueDetectionConfig,
+  config: ResolvedConfig,
+  domClasses?: Set<string>,
 ): string[] {
   const names: string[] = []
   let current = instance
   let depth = 0
-  const maxDepth = config.maxDepth ?? 20
 
-  while (current && depth < maxDepth) {
-    const name = getComponentName(current)
-    if (name) {
-      const isInternal = INTERNAL_COMPONENTS.has(name)
-      if (config.mode === 'all') {
-        names.push(name)
-      } else if (config.mode === 'filtered' && !isInternal) {
-        names.push(name)
-      } else if (config.mode === 'smart') {
-        // Smart: skip internals but include framework components that the user authored
-        if (!isInternal) {
-          names.push(name)
-        }
-      }
+  while (
+    current &&
+    depth < config.maxDepth &&
+    names.length < config.maxComponents
+  ) {
+    const name = getInstanceName(current)
+    if (
+      name &&
+      !isMinifiedName(name) &&
+      shouldIncludeComponent(name, depth, config, domClasses)
+    ) {
+      names.push(name)
     }
     current = current.parent
     depth++
@@ -170,70 +420,108 @@ function walkInstanceChain(
   return names
 }
 
+// -----------------------------------------------------------------------------
+// Public API
+// -----------------------------------------------------------------------------
+
 /**
  * Get Vue component chain for a DOM element.
- * Main entry point for component detection.
+ * Main entry point — mirrors Vue DevTools' inspector flow.
  */
 export function getVueComponentChain(
   element: HTMLElement,
   config?: VueDetectionConfig,
 ): VueComponentInfo {
-  const effectiveConfig: VueDetectionConfig = config ?? { mode: 'smart' }
-
-  if (effectiveConfig.mode === 'off') {
-    return { components: [] }
+  if (config?.mode === 'off') {
+    return { path: null, components: [] }
   }
 
-  // Check for HDS component via data attribute
-  const huiComp = element.closest('[data-hui-comp]')
-  const isHdsComponent = !!huiComp
-  const hdsName = huiComp?.getAttribute('data-hui-comp') ?? undefined
+  const resolved = resolveConfig(config)
+  const domClasses =
+    resolved.mode === 'smart' ? getAncestorClasses(element) : undefined
 
-  // Try instance-based detection
   const instance = getVueInstance(element)
-  if (instance) {
-    const components = walkInstanceChain(instance, effectiveConfig)
-    return {
-      components,
-      nearestComponent: components[0] ?? hdsName,
-      isHdsComponent,
-    }
+  if (!instance) {
+    return { path: null, components: [] }
   }
 
-  // Fallback: walk up DOM looking for Vue instances
-  let current: HTMLElement | null = element.parentElement
-  let depth = 0
-  while (current && depth < 10) {
-    const parentInstance = getVueInstance(current)
-    if (parentInstance) {
-      const components = walkInstanceChain(parentInstance, effectiveConfig)
-      return {
-        components,
-        nearestComponent: components[0] ?? hdsName,
-        isHdsComponent,
-      }
-    }
-    current = current.parentElement
-    depth++
-  }
+  const components = walkInstanceChain(instance, resolved, domClasses)
+  const path = components.length > 0
+    ? components.slice().reverse().map((component) => `<${component}>`).join(' ')
+    : null
 
-  // Last resort: data-hui-comp only
-  if (hdsName) {
-    return {
-      components: [hdsName],
-      nearestComponent: hdsName,
-      isHdsComponent: true,
-    }
-  }
-
-  return { components: [] }
+  return { path, components }
 }
 
 /**
  * Check if prop editing is available for the current detection method.
- * [RT-3] Prop editing requires instance access — attribute fallback won't work.
+ * Requires instance access — attribute fallback won't work.
  */
 export function isPropEditingAvailable(): boolean {
   const method = detectAvailableMethod()
   return method === 'vueParentComponent' || method === 'devtoolsHook'
+}
+
+// -----------------------------------------------------------------------------
+// Browser console diagnostic — call window.__agentationDiag() to debug
+// -----------------------------------------------------------------------------
+
+/**
+ * Diagnostic: probe a DOM element and log what the detection sees.
+ * Usage from browser console:
+ *   __agentationDiag()           — probes #__nuxt's first child
+ *   __agentationDiag(someElement) — probes that element
+ */
+export function installDiagnostic(): void {
+  if (typeof window === 'undefined') return
+  ;(window as any).__agentationDiag = (el?: HTMLElement) => {
+    const target = el || document.querySelector('#__nuxt')?.firstElementChild as HTMLElement
+    if (!target) {
+      console.warn('[agentation-diag] No target element')
+      return
+    }
+    console.group('[agentation-diag] Probing:', target.tagName, target.className?.slice?.(0, 60))
+
+    // Check __vueParentComponent directly
+    const vpc = (target as any).__vueParentComponent
+    console.log('  __vueParentComponent:', vpc ?? '❌ NOT FOUND')
+
+    if (vpc) {
+      console.log('  instance.type:', vpc.type)
+      console.log('  type.name:', vpc.type?.name)
+      console.log('  type.__name:', vpc.type?.__name)
+      console.log('  type.__file:', vpc.type?.__file)
+      console.log('  parent:', vpc.parent ? getInstanceName(vpc.parent) : '(none)')
+    }
+
+    // Walk up DOM to find any element with the property
+    let found = false
+    let cur: HTMLElement | null = target
+    let depth = 0
+    while (cur && cur !== document.body && depth < 20) {
+      if ((cur as any).__vueParentComponent) {
+        console.log(`  ✅ Found __vueParentComponent at depth ${depth}:`, cur.tagName, cur.className?.slice?.(0, 40))
+        const inst = (cur as any).__vueParentComponent
+        console.log('     name:', getInstanceName(inst))
+        found = true
+        break
+      }
+      cur = cur.parentElement
+      depth++
+    }
+    if (!found) {
+      console.warn('  ❌ No __vueParentComponent found in any ancestor up to <body>')
+    }
+
+    // Full chain result
+    const result = getVueComponentChain(target, { mode: 'all' })
+    console.log('  getVueComponentChain result:', result)
+
+    // Check detection method
+    resetDetectionCache()
+    console.log('  Detection method:', detectAvailableMethod())
+
+    console.groupEnd()
+  }
+  console.debug('[agentation] Diagnostic available: call __agentationDiag() in console')
 }
