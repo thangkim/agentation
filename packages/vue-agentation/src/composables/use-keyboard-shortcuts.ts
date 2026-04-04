@@ -122,10 +122,11 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     }
 
     // -------------------------------------------------------------------------
-    // Cmd+Z — undo last annotation deletion (fires even while typing)
+    // Cmd+Z — undo last annotation deletion
+    // [H3 fix] Only intercept when active and NOT typing in an input field
     // -------------------------------------------------------------------------
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
-      if (lastDeletedAnnotation.value) {
+      if (!isTyping && isActive.value && lastDeletedAnnotation.value) {
         e.preventDefault()
         undoLastDelete()
       }

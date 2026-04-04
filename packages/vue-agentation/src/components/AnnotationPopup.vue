@@ -169,9 +169,12 @@ function handleCancel() {
   }, 150); // Match exit animation duration
 }
 
+const MAX_COMMENT_LENGTH = 5000
+
 function handleSubmit() {
-  if (!text.value.trim()) return;
-  emit("submit", text.value.trim());
+  const trimmed = text.value.trim()
+  if (!trimmed) return
+  emit("submit", trimmed.slice(0, MAX_COMMENT_LENGTH))
 }
 
 function handleKeyDown(e: KeyboardEvent) {

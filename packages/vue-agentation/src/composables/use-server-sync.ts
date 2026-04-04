@@ -21,6 +21,7 @@ import {
   saveAnnotationsWithSyncMarker,
 } from '../utils/storage'
 import { createSession, getSession, syncAnnotation } from '../utils/sync'
+import { originalSetInterval, originalSetTimeout } from '../utils/freeze-animations'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -71,7 +72,7 @@ export function useServerSync(options: {
 
   let sessionInitialized = false
   let prevConnectionStatus: ConnectionStatus | null = null
-  let healthCheckInterval: ReturnType<typeof setInterval> | null = null
+  let healthCheckInterval: ReturnType<typeof originalSetInterval> | null = null
   let eventSource: EventSource | null = null
 
   // ---------------------------------------------------------------------------
@@ -224,7 +225,7 @@ export function useServerSync(options: {
     }
 
     checkHealth()
-    healthCheckInterval = setInterval(checkHealth, HEALTH_CHECK_INTERVAL)
+    healthCheckInterval = originalSetInterval(checkHealth, HEALTH_CHECK_INTERVAL)
   }
 
   function stopHealthCheck() {
@@ -262,6 +263,19 @@ export function useServerSync(options: {
     }
 
     eventSource.addEventListener('annotation.updated', handler)
+
+    // [H4 fix] Reconnect on SSE error with backoff
+    eventSource.onerror = () => {
+      connectionStatus.value = 'connecting'
+      stopEventSource()
+      // Retry once after 5s — if health check is running, it will also
+      // detect reconnection and restart SSE via the session watch
+      originalSetTimeout(() => {
+        if (!eventSource && currentSessionId.value) {
+          startEventSource()
+        }
+      }, 5000)
+    }
   }
 
   function stopEventSource() {

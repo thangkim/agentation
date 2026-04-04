@@ -30,14 +30,14 @@ interface Props {
   isActive: boolean
   annotations: Annotation[]
   /** Currently hovered element info (null when nothing hovered) */
-  hoverInfo: { rect: DOMRect; elementName: string; vueComponents?: string } | null
-  hoverPosition: { x: number; y: number }
-  pendingAnnotation: PendingAnnotation | null
+  hoverInfo?: { rect: DOMRect; elementName: string; vueComponents?: string } | null
+  hoverPosition?: { x: number; y: number }
+  pendingAnnotation?: PendingAnnotation | null
   /** Whether the pending popup is in its exit animation */
-  pendingExiting: boolean
-  editingAnnotation: Annotation | null
+  pendingExiting?: boolean
+  editingAnnotation?: Annotation | null
   /** Whether the edit popup is in its exit animation */
-  editExiting: boolean
+  editExiting?: boolean
   markersVisible: boolean
   markersExiting: boolean
   isDarkMode: boolean
@@ -49,19 +49,19 @@ interface Props {
   isDrawMode: boolean
   blockInteractions: boolean
   /** Markers currently playing their delete-exit animation */
-  exitingMarkerIds: Set<string>
+  exitingMarkerIds?: Set<string>
   /** Markers whose numbers have been animated in */
-  animatedMarkers: Set<string>
+  animatedMarkers?: Set<string>
   /** Markers currently deleting */
-  deletingMarkerId: string | null
+  deletingMarkerId?: string | null
   /** The marker the user is hovering */
-  hoveredMarkerId: string | null
+  hoveredMarkerId?: string | null
   /** Index to start renumber animation from */
-  renumberFrom: number | null
+  renumberFrom?: number | null
   /** Whether any annotation is being edited right now */
-  isEditingAny: boolean
+  isEditingAny?: boolean
   /** Whether bulk-clear animation is in progress */
-  isClearing: boolean
+  isClearing?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -164,7 +164,7 @@ const hoverHighlightStyle = computed((): CSSProperties => {
 
 /** Hover tooltip style — clamped to viewport */
 const hoverTooltipStyle = computed((): CSSProperties => {
-  if (!props.hoverInfo) return {}
+  if (!props.hoverInfo || !props.hoverPosition) return {}
   const offsetY = props.hoverInfo.vueComponents ? 48 : 32
   return {
     left: `${Math.max(8, Math.min(props.hoverPosition.x, window.innerWidth - 100))}px`,

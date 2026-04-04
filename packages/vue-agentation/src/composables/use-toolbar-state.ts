@@ -89,7 +89,9 @@ function injectColorTokens(): void {
 
 function loadSettings(): ToolbarSettings {
   try {
-    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '')
+    const raw = localStorage.getItem(SETTINGS_KEY)
+    if (!raw) return DEFAULT_SETTINGS
+    const saved = JSON.parse(raw)
     return {
       ...DEFAULT_SETTINGS,
       ...saved,
