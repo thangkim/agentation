@@ -171,7 +171,8 @@ export function useOverlayInteraction(options: {
         !closestCrossingShadow(el, '[data-feedback-toolbar]') &&
         !closestCrossingShadow(el, '[data-agentation-root]') &&
         !closestCrossingShadow(el, '[data-annotation-marker]') &&
-        !closestCrossingShadow(el, '[data-annotation-popup]'),
+        !closestCrossingShadow(el, '[data-annotation-popup]') &&
+        !closestCrossingShadow(el, '[data-control-panel]'),
     ) as HTMLElement) ?? null
   }
 
@@ -314,7 +315,8 @@ export function useOverlayInteraction(options: {
     const filtered = Array.from(candidateElements).filter((el) => {
       if (
         closestCrossingShadow(el, '[data-feedback-toolbar]') ||
-        closestCrossingShadow(el, '[data-annotation-marker]')
+        closestCrossingShadow(el, '[data-annotation-marker]') ||
+        closestCrossingShadow(el, '[data-control-panel]')
       ) {
         return false
       }
@@ -355,7 +357,8 @@ export function useOverlayInteraction(options: {
       if (!(el instanceof HTMLElement)) return
       if (
         closestCrossingShadow(el, '[data-feedback-toolbar]') ||
-        closestCrossingShadow(el, '[data-annotation-marker]')
+        closestCrossingShadow(el, '[data-annotation-marker]') ||
+        closestCrossingShadow(el, '[data-control-panel]')
       ) {
         return
       }
@@ -420,7 +423,7 @@ export function useOverlayInteraction(options: {
     // Block interactions on native interactive elements (React lines 1983-2011)
     if (isBlockingInteractions?.() && !hasPopup?.()) {
       const t = ((e.composedPath()[0] || e.target) as HTMLElement)
-      if (isNativeInteractive(t) && !t.closest('[data-feedback-toolbar]') && !t.closest('[data-agentation-root]')) {
+      if (isNativeInteractive(t) && !t.closest('[data-feedback-toolbar]') && !t.closest('[data-agentation-root]') && !t.closest('[data-control-panel]')) {
         e.preventDefault()
         e.stopPropagation()
       }
@@ -441,7 +444,7 @@ export function useOverlayInteraction(options: {
     // Don't initiate drag/click if clicking a marker, popup, or toolbar element
     const t = ((e.composedPath()[0] || e.target) as HTMLElement)
     if (t.closest('[data-annotation-marker]') || t.closest('[data-annotation-popup]')) return
-    if (t.closest('[data-feedback-toolbar]') || t.closest('[data-agentation-root]')) return
+    if (t.closest('[data-feedback-toolbar]') || t.closest('[data-agentation-root]') || t.closest('[data-control-panel]')) return
     if (TEXT_TAGS.has(t.tagName) || t.isContentEditable) return
 
     e.preventDefault()
