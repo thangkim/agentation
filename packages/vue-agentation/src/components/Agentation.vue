@@ -438,6 +438,11 @@ const hoverInfo = ref<HoverInfo | null>(null)
 const hoverPosition = ref({ x: 0, y: 0 })
 
 // When annotation is cancelled/submitted, clear inspected element back to empty state
+watch(() => actions.editingAnnotation.value, (val, oldVal) => {
+  if (!val && oldVal && showInspect.value) {
+    inspectedElement.value = null
+  }
+})
 watch(pendingAnnotation, (val, oldVal) => {
   if (!val && oldVal && showInspect.value) {
     inspectedElement.value = null
