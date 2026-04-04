@@ -581,11 +581,13 @@ function handleMarkerClick(annotation: Annotation) {
   if (settings.value.markerClickBehavior === 'delete') {
     actions.deleteAnnotation(annotation.id)
   } else {
-    // Wire annotation's element to inspect panel
+    actions.startEditAnnotation(annotation)
+    // Wire element to inspect — use stored ref or resolve from bounding box
     if (annotation.targetElement) {
       inspectedElement.value = annotation.targetElement
+    } else if (actions.editingTargetElement.value) {
+      inspectedElement.value = actions.editingTargetElement.value
     }
-    actions.startEditAnnotation(annotation)
   }
 }
 
