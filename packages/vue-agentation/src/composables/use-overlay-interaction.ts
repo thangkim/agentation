@@ -17,6 +17,7 @@ import {
   getForensicComputedStyles,
   getAccessibilityInfo,
   getFullElementPath,
+  getCssSelector,
 } from '../utils/element-identification'
 import { detectSourceFile } from '../utils/source-location'
 import { getVueComponentChain, type VueDetectionConfig } from '../utils/vue-detection'
@@ -569,6 +570,7 @@ export function useOverlayInteraction(options: {
       isFixed,
       ...buildElementMetadata(target),
       targetElement: target,
+      cssSelector: getCssSelector(target),
       vueComponents: presentation.vueComponents,
     }
 
@@ -603,6 +605,7 @@ export function useOverlayInteraction(options: {
         },
         isFixed,
         ...buildElementMetadata(firstEl),
+        cssSelector: getCssSelector(firstEl),
         vueComponents: firstItem.vueComponents,
       })
     } else {

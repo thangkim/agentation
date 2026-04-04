@@ -46,6 +46,7 @@ export type PendingAnnotation = {
   elementBoundingBoxes?: Array<{ x: number; y: number; width: number; height: number }>
   multiSelectElements?: HTMLElement[]
   targetElement?: HTMLElement
+  cssSelector?: string
 }
 
 // Only render annotations that are not resolved or dismissed

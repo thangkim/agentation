@@ -200,6 +200,7 @@ export function useOrchestratorActions(deps: OrchestratorDeps) {
       sourceFile: pa.sourceFile,
       elementBoundingBoxes: pa.elementBoundingBoxes,
       cssChanges,
+      cssSelector: pa.cssSelector,
       targetElement: pa.targetElement,
       ...(endpoint && currentSessionId.value
         ? {
@@ -313,10 +314,14 @@ export function useOrchestratorActions(deps: OrchestratorDeps) {
 
   // ─── updateAnnotation — edit mode submit (React 2816-2854) ────────────────
 
-  function updateAnnotation(newComment: string) {
+  function updateAnnotation(newComment: string, cssChanges?: Array<{ property: string; value: string }>) {
     if (!editingAnnotation.value) return
 
-    const updated = { ...editingAnnotation.value, comment: newComment }
+    const updated = {
+      ...editingAnnotation.value,
+      comment: newComment,
+      ...(cssChanges ? { cssChanges } : {}),
+    }
     annotations.value = annotations.value.map((a) =>
       a.id === editingAnnotation.value!.id ? updated : a,
     )
@@ -438,6 +443,16 @@ export function useOrchestratorActions(deps: OrchestratorDeps) {
     } else {
       editingTargetElement.value = null
       editingTargetElements.value = []
+    }
+
+    // Fallback: resolve element via stored CSS selector when bounding box fails
+    if (!editingTargetElement.value && !editingTargetElements.value.length && annotation.cssSelector) {
+      try {
+        const el = document.querySelector(annotation.cssSelector) as HTMLElement | null
+        if (el && document.contains(el)) {
+          editingTargetElement.value = el
+        }
+      } catch { /* invalid selector — ignore */ }
     }
   }
 

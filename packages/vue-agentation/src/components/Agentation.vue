@@ -340,6 +340,23 @@ watch(isActive, (active) => {
   }
 })
 
+// Re-apply stored CSS changes from annotations on mount (survives page refresh)
+onMounted(() => {
+  // Delay to ensure page content is fully rendered
+  originalSetTimeout(() => {
+    for (const annotation of annotations.value) {
+      if (!annotation.cssChanges?.length || !annotation.cssSelector) continue
+      try {
+        const el = document.querySelector(annotation.cssSelector) as HTMLElement | null
+        if (!el) continue
+        for (const change of annotation.cssChanges) {
+          el.style.setProperty(change.property, change.value)
+        }
+      } catch { /* invalid selector */ }
+    }
+  }, 100)
+})
+
 // Unmount safety — unfreeze the page
 onUnmounted(() => { unfreezeAll() })
 
@@ -399,6 +416,16 @@ useModifierTracking({
     clearPendingMultiSelect()
     pendingMultiSelectCount.value = 0
   },
+})
+
+// ─── CSS changes for editing popup — prefer live changes from control panel, fall back to stored ───
+const editingCssChanges = computed(() => {
+  // If live changes are available from the control panel, use those
+  if (props.cssChanges && props.cssChanges.length > 0) {
+    return props.cssChanges
+  }
+  // Otherwise fall back to stored changes on the annotation
+  return actions.editingAnnotation.value?.cssChanges
 })
 
 // ─── Overlay interaction (inlined from AgentationOverlay — matches React's flat structure) ───
@@ -1049,7 +1076,7 @@ onMounted(() => {
           <template v-else-if="actions.editingAnnotation.value.boundingBox">
             <div :class="[actions.editingAnnotation.value.isMultiSelect ? toolbarStyles.multiSelectOutline : toolbarStyles.singleSelectOutline, toolbarStyles.enter]" :style="{ ...(liveRect(actions.editingTargetElement.value) ? elementRectStyle(actions.editingTargetElement.value!) : bbViewportStyle(actions.editingAnnotation.value.boundingBox, !!actions.editingAnnotation.value.isFixed)), ...(actions.editingAnnotation.value.isMultiSelect ? {} : singleOutlineAccentStyle()) }" />
           </template>
-          <AnnotationPopup ref="editingPopupRef" :element="actions.editingAnnotation.value.element" :selected-text="actions.editingAnnotation.value.selectedText" :computed-styles="parseComputedStylesString(actions.editingAnnotation.value.computedStyles)" :css-changes="actions.editingAnnotation.value.cssChanges" :initial-value="actions.editingAnnotation.value.comment" submit-label="Save" placeholder="Edit your feedback..." :show-delete="true" :is-exiting="actions.editExiting.value" :light-mode="!isDarkMode" :accent-color="popupAccentColor(actions.editingAnnotation.value.isMultiSelect)" :style="popupStyle(actions.editingAnnotation.value.x, actions.editingAnnotation.value.y, !!actions.editingAnnotation.value.isFixed)" @submit="actions.updateAnnotation" @cancel="actions.cancelEditAnnotation" @delete="() => actions.editingAnnotation.value && actions.deleteAnnotation(actions.editingAnnotation.value.id)" />
+          <AnnotationPopup ref="editingPopupRef" :element="actions.editingAnnotation.value.element" :selected-text="actions.editingAnnotation.value.selectedText" :computed-styles="parseComputedStylesString(actions.editingAnnotation.value.computedStyles)" :css-changes="editingCssChanges" :initial-value="actions.editingAnnotation.value.comment" submit-label="Save" placeholder="Edit your feedback..." :show-delete="true" :is-exiting="actions.editExiting.value" :light-mode="!isDarkMode" :accent-color="popupAccentColor(actions.editingAnnotation.value.isMultiSelect)" :style="popupStyle(actions.editingAnnotation.value.x, actions.editingAnnotation.value.y, !!actions.editingAnnotation.value.isFixed)" @submit="actions.updateAnnotation" @cancel="actions.cancelEditAnnotation" @delete="() => actions.editingAnnotation.value && actions.deleteAnnotation(actions.editingAnnotation.value.id)" />
         </template>
         <div v-if="overlayDragging" ref="dragRectRef" :class="toolbarStyles.dragSelection" :style="dragRectCssStyle" />
         <div v-if="overlayDragging" :class="toolbarStyles.highlightsContainer">

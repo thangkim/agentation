@@ -580,6 +580,46 @@ export function getAccessibilityInfo(target: HTMLElement): string {
 }
 
 /**
+ * Generate a valid CSS selector that can be used with document.querySelector()
+ * to re-find an element after page refresh. Uses ID, classes, and nth-child
+ * for uniqueness.
+ */
+export function getCssSelector(element: HTMLElement): string {
+  const path: string[] = [];
+  let current: HTMLElement | null = element;
+
+  while (current && current !== document.body && current.tagName.toLowerCase() !== "html") {
+    let selector = current.tagName.toLowerCase();
+
+    if (current.id) {
+      selector += `#${CSS.escape(current.id)}`;
+      path.unshift(selector);
+      break; // ID is unique enough
+    }
+
+    if (current.className && typeof current.className === "string") {
+      const classes = current.className.trim().split(/\s+/).slice(0, 2);
+      if (classes.length > 0) {
+        selector += classes.map(c => `.${CSS.escape(c)}`).join("");
+      }
+    }
+
+    const parent = current.parentElement;
+    if (parent) {
+      const siblings = Array.from(parent.children);
+      if (siblings.filter(s => s.tagName === current!.tagName).length > 1) {
+        selector += `:nth-child(${siblings.indexOf(current) + 1})`;
+      }
+    }
+
+    path.unshift(selector);
+    current = current.parentElement;
+  }
+
+  return path.join(" > ");
+}
+
+/**
  * Gets full DOM ancestry path (for forensic mode).
  * Supports elements inside shadow DOM by marking shadow boundary crossings.
  */

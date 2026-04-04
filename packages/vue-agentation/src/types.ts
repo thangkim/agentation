@@ -33,6 +33,9 @@ export type Annotation = {
   // CSS changes from control panel inspect
   cssChanges?: Array<{ property: string; value: string }>;
 
+  // Valid CSS selector for re-finding element after page refresh
+  cssSelector?: string;
+
   // Live DOM reference (in-memory only, not serialized)
   targetElement?: HTMLElement;
 
