@@ -437,7 +437,7 @@ export function useOverlayInteraction(options: {
     // Block interactions on native interactive elements (React lines 1983-2011)
     if (isBlockingInteractions?.() && !hasPopup?.()) {
       const t = ((e.composedPath()[0] || e.target) as HTMLElement)
-      if (isNativeInteractive(t) && !t.closest('[data-feedback-toolbar]') && !t.closest('[data-agentation-root]') && !t.closest('[data-control-panel]')) {
+      if (isNativeInteractive(t) && !t.closest('[data-feedback-toolbar]') && !t.closest('[data-agentation-root]') && !t.closest('[data-control-panel]') && !t.closest('[data-control-panel-dropdown]')) {
         e.preventDefault()
         e.stopPropagation()
       }
@@ -446,7 +446,7 @@ export function useOverlayInteraction(options: {
     // Popup shake on second click while popup is open (React lines 1995-2002)
     if (hasPopup?.()) {
       const t = ((e.composedPath()[0] || e.target) as HTMLElement)
-      if (!t.closest('[data-annotation-popup]') && !t.closest('[data-feedback-toolbar]')) {
+      if (!t.closest('[data-annotation-popup]') && !t.closest('[data-feedback-toolbar]') && !t.closest('[data-control-panel]') && !t.closest('[data-control-panel-dropdown]')) {
         onShakePopup?.()
       }
       return
