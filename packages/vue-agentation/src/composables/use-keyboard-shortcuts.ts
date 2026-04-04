@@ -46,6 +46,7 @@ export type KeyboardShortcutHandlers = {
   sendToWebhook: () => void
   cancelAnnotation: () => void
   toggleInspect: () => void
+  showInspect: Ref<boolean>
 }
 
 // ---------------------------------------------------------------------------
@@ -83,6 +84,7 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     sendToWebhook,
     cancelAnnotation,
     toggleInspect,
+    showInspect,
   } = handlers
 
   function handleKeyDown(e: KeyboardEvent) {
@@ -109,6 +111,11 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
       // 3. Close settings panel (after design mode — matches React priority)
       if (showSettings.value) {
         setShowSettings(false)
+        return
+      }
+      // 3b. Close inspect panel
+      if (showInspect?.value) {
+        toggleInspect()
         return
       }
       // 4. Exit draw mode

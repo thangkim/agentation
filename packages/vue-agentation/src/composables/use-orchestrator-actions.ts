@@ -200,6 +200,7 @@ export function useOrchestratorActions(deps: OrchestratorDeps) {
       sourceFile: pa.sourceFile,
       elementBoundingBoxes: pa.elementBoundingBoxes,
       cssChanges,
+      targetElement: pa.targetElement,
       ...(endpoint && currentSessionId.value
         ? {
             sessionId: currentSessionId.value,

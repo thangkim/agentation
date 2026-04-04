@@ -280,6 +280,7 @@ function handleToolbarToggleInspect() {
   showInspect.value = !showInspect.value
 }
 
+
 // Entrance animation (React 687-693)
 onMounted(() => {
   if (!hasPlayedEntranceAnimation) {
@@ -382,6 +383,7 @@ useKeyboardShortcuts({
   sendToWebhook: actions.sendToWebhook,
   cancelAnnotation: actions.cancelAnnotation,
   toggleInspect: handleToolbarToggleInspect,
+  showInspect,
 })
 
 // ─── Modifiers tracking for cmd+shift multi-select (React 2080-2123) ─────────
@@ -579,6 +581,10 @@ function handleMarkerClick(annotation: Annotation) {
   if (settings.value.markerClickBehavior === 'delete') {
     actions.deleteAnnotation(annotation.id)
   } else {
+    // Wire annotation's element to inspect panel
+    if (annotation.targetElement) {
+      inspectedElement.value = annotation.targetElement
+    }
     actions.startEditAnnotation(annotation)
   }
 }

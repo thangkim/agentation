@@ -31,7 +31,12 @@ export function loadAnnotations<T = Annotation>(pathname: string): T[] {
 export function saveAnnotations<T = Annotation>(pathname: string, annotations: T[]): void {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(getStorageKey(pathname), JSON.stringify(annotations));
+    // Strip non-serializable fields (HTMLElement refs) before saving
+    const serializable = annotations.map((a: any) => {
+      const { targetElement, ...rest } = a;
+      return rest;
+    });
+    localStorage.setItem(getStorageKey(pathname), JSON.stringify(serializable));
   } catch {
     // localStorage might be full or disabled
   }

@@ -33,6 +33,9 @@ export type Annotation = {
   // CSS changes from control panel inspect
   cssChanges?: Array<{ property: string; value: string }>;
 
+  // Live DOM reference (in-memory only, not serialized)
+  targetElement?: HTMLElement;
+
   // Annotation kind (defaults to "feedback" when undefined — backward compat)
   kind?: "feedback" | "placement" | "rearrange";
 
