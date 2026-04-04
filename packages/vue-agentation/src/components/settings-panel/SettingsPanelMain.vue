@@ -128,7 +128,7 @@ const showMcpNavIndicator = computed(
 
     <!-- Marker color picker -->
     <div :class="styles.settingsSection">
-      <div :class="styles.settingsLabel">Marker Color</div>
+      <div :class="[styles.settingsLabel, styles.settingsLabelMarker]">Marker Color</div>
       <div :class="styles.colorOptions">
         <button
           v-for="color in COLOR_OPTIONS"

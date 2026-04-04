@@ -279,9 +279,9 @@ const overlayStyle = computed((): CSSProperties => {
 </script>
 
 <template>
-  <!-- Render only when active and not in design mode -->
+  <!-- Render when active (markers and popups should show in design mode too) -->
   <div
-    v-if="isActive && !isDesignMode"
+    v-if="isActive"
     :class="styles.overlay"
     :style="overlayStyle"
     data-feedback-toolbar

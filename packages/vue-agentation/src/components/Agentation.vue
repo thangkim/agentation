@@ -386,7 +386,9 @@ onMounted(() => {
         @drag-start="(e: MouseEvent | TouchEvent) => drag.handleToolbarMouseDown(e as MouseEvent)"
         @settings-change="updateSettings"
         @toggle-theme="isDarkMode = !isDarkMode"
+        :settings-page="actions.settingsPage.value"
         @hide-toolbar="actions.hideToolbarTemporarily"
+        @settings-page-change="(page: 'main' | 'automations') => { actions.settingsPage.value = page }"
       />
 
       <!-- Overlay (hover, click, drag, markers, popups) -->

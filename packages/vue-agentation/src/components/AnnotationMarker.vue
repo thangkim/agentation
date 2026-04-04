@@ -11,7 +11,7 @@
     data-annotation-marker
     :style="{
       left: `${annotation!.x}%`,
-      top: annotation!.y,
+      top: `${annotation!.y}px`,
       backgroundColor: showDeleteHover ? undefined : markerColor,
       animationDelay,
     }"
@@ -57,7 +57,7 @@
     ]"
     :style="{
       left: `${pendingX}%`,
-      top: pendingY,
+      top: `${pendingY}px`,
       backgroundColor: resolvedIsMulti
         ? 'var(--agentation-color-green)'
         : 'var(--agentation-color-accent)',
@@ -79,7 +79,7 @@
     data-annotation-marker
     :style="{
       left: `${annotation!.x}%`,
-      top: annotation!.y,
+      top: `${annotation!.y}px`,
     }"
   >
     <IconXmark :size="resolvedIsMulti ? 12 : 10" />

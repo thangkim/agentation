@@ -8,6 +8,7 @@
 import { ref, computed, onUnmounted } from 'vue'
 import type { Annotation } from '../types'
 import type { ToolbarSettings } from './SettingsPanel.vue'
+import { isValidUrl } from '../composables/use-orchestrator-actions'
 import styles from '../styles/toolbar.module.scss'
 import SettingsPanel from './SettingsPanel.vue'
 
@@ -127,6 +128,7 @@ export interface AgentationToolbarProps {
   isToolbarHidden: boolean
   connectionStatus: 'disconnected' | 'connecting' | 'connected'
   endpoint?: string
+  settingsPage?: 'main' | 'automations'
 }
 
 const props = defineProps<AgentationToolbarProps>()
@@ -148,6 +150,7 @@ const emit = defineEmits<{
   'settings-change': [patch: Partial<ToolbarSettings>]
   'toggle-theme': []
   'hide-toolbar': []
+  'settings-page-change': [page: 'main' | 'automations']
 }>()
 
 // ─── Tooltip state ────────────────────────────────────────────────────────────
@@ -186,8 +189,16 @@ function suppressTooltips() {
   tooltipsSuppressed.value = true
 }
 
+function onControlsEnter() {
+  // Start tooltip session after 850ms hover delay (React handleControlsMouseEnter)
+  // Already handled per-button by onButtonEnter — this is a session-level handler
+}
+
 function onControlsLeave() {
   tooltipsSuppressed.value = false
+  tooltipVisible.value = null
+  tooltipTimers.forEach(clearTimeout)
+  tooltipTimers.clear()
 }
 
 onUnmounted(() => {
@@ -266,8 +277,9 @@ function handleButton(action: () => void) {
         isActive ? styles.expanded : styles.collapsed,
         showEntranceAnimation ? styles.entrance : '',
         isDragging ? styles.dragging : '',
+        !settings.webhooksEnabled && (isValidUrl(settings.webhookUrl) || isValidUrl(endpoint || '')) ? styles.serverConnected : '',
       ]"
-      @mousedown="(e) => isActive ? undefined : emit('drag-start', e)"
+      @mousedown="(e: MouseEvent) => emit('drag-start', e)"
       @click="!isActive ? handleToggleActive() : undefined"
       :role="!isActive ? 'button' : undefined"
       :tabindex="!isActive ? 0 : -1"
@@ -278,7 +290,7 @@ function handleButton(action: () => void) {
         <IconListSparkle :size="24" />
         <span
           v-if="hasAnnotations"
-          :class="[styles.badge, showEntranceAnimation ? styles.entrance : '']"
+          :class="[styles.badge, isActive ? styles.fadeOut : '', showEntranceAnimation ? styles.entrance : '']"
         >
           {{ annotations.length }}
         </span>
@@ -291,8 +303,10 @@ function handleButton(action: () => void) {
           styles.controlsContent,
           styles.visible,
           isNearTop ? styles.tooltipBelow : '',
-          showSettings ? styles.tooltipsHidden : '',
+          (tooltipsSuppressed || showSettings) ? styles.tooltipsHidden : '',
+          tooltipVisible ? styles.tooltipsInSession : '',
         ]"
+        @mouseenter="onControlsEnter"
         @mouseleave="onControlsLeave"
       >
         <!-- Pause/Resume animations -->
@@ -377,14 +391,14 @@ function handleButton(action: () => void) {
           :class="[
             styles.buttonWrapper,
             styles.sendButtonWrapper,
-            isActive && !settings.webhooksEnabled && settings.webhookUrl ? styles.sendButtonVisible : '',
+            isActive && !settings.webhooksEnabled && (isValidUrl(settings.webhookUrl) || isValidUrl(endpoint || '')) ? styles.sendButtonVisible : '',
           ]"
           @mouseenter="onButtonEnter('send')"
           @mouseleave="onButtonLeave('send')"
         >
           <button
             :class="[styles.controlButton, (sendState === 'sent' || sendState === 'failed') ? styles.statusShowing : '']"
-            :disabled="!hasAnnotations || sendState === 'sending'"
+            :disabled="!hasAnnotations || (!isValidUrl(settings.webhookUrl) && !isValidUrl(endpoint || '')) || sendState === 'sending'"
             :data-no-hover="sendState === 'sent' || sendState === 'failed'"
             @click.stop="handleButton(() => emit('send'))"
           >
@@ -474,11 +488,11 @@ function handleButton(action: () => void) {
         :endpoint="endpoint"
         :is-visible="showSettings"
         :toolbar-near-bottom="isNearBottom"
-        settings-page="main"
+        :settings-page="settingsPage ?? 'main'"
         @update:settings="(patch) => emit('settings-change', patch)"
         @toggle-theme="emit('toggle-theme')"
         @hide-toolbar="emit('hide-toolbar')"
-        @settings-page-change="() => {}"
+        @settings-page-change="(page) => emit('settings-page-change', page)"
       />
     </div>
 
