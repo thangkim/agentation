@@ -418,6 +418,7 @@ export function useOverlayInteraction(options: {
   let mouseDownX = 0
   let mouseDownY = 0
   let mayStartDrag = false
+  let textClickPending = false // Track text element clicks (skip drag, allow click)
 
   function handleMouseDown(e: MouseEvent): void {
     // Block interactions on native interactive elements (React lines 1983-2011)
@@ -445,7 +446,13 @@ export function useOverlayInteraction(options: {
     const t = ((e.composedPath()[0] || e.target) as HTMLElement)
     if (t.closest('[data-annotation-marker]') || t.closest('[data-annotation-popup]')) return
     if (t.closest('[data-feedback-toolbar]') || t.closest('[data-agentation-root]') || t.closest('[data-control-panel]')) return
-    if (TEXT_TAGS.has(t.tagName) || t.isContentEditable) return
+    // Text elements: don't initiate drag (allow text selection), but track for click
+    if (TEXT_TAGS.has(t.tagName) || t.isContentEditable) {
+      mouseDownX = e.clientX
+      mouseDownY = e.clientY
+      textClickPending = true
+      return
+    }
 
     e.preventDefault()
     mouseDownX = e.clientX
@@ -486,8 +493,17 @@ export function useOverlayInteraction(options: {
       commitDrag(e.clientX, e.clientY)
     } else if (mayStartDrag) {
       handleClick(e)
+    } else if (textClickPending) {
+      // Text element: only annotate if no text was selected (simple click, not drag-select)
+      const dx = e.clientX - mouseDownX
+      const dy = e.clientY - mouseDownY
+      const selection = window.getSelection()
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD && (!selection || selection.isCollapsed)) {
+        handleClick(e)
+      }
     }
     mayStartDrag = false
+    textClickPending = false
   }
 
   // ---------------------------------------------------------------------------

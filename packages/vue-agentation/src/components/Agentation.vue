@@ -398,30 +398,16 @@ useModifierTracking({
 
 // ─── Overlay interaction (inlined from AgentationOverlay — matches React's flat structure) ───
 
+// Popup refs for shake animation
+const pendingPopupRef = ref<InstanceType<typeof AnnotationPopup> | null>(null)
+const editingPopupRef = ref<InstanceType<typeof AnnotationPopup> | null>(null)
+
 const hoverInfo = ref<HoverInfo | null>(null)
 const hoverPosition = ref({ x: 0, y: 0 })
 
-// Wire clicked element to inspect panel — click to lock, not hover
-function handleInspectClick(e: MouseEvent) {
-  if (!showInspect.value) return
-  const el = e.target as HTMLElement
-  if (el.closest('[data-feedback-toolbar]') || el.closest('[data-agentation-root]') || el.closest('[data-control-panel]')) return
-  e.preventDefault()
-  e.stopPropagation()
-  inspectedElement.value = el
-}
-
-watch(showInspect, (active) => {
-  if (active) {
-    document.addEventListener('click', handleInspectClick, true)
-  } else {
-    document.removeEventListener('click', handleInspectClick, true)
-  }
-})
-
-onUnmounted(() => {
-  document.removeEventListener('click', handleInspectClick, true)
-})
+// Inspect element is wired via onClickElement callback in overlay interaction.
+// When inspect is open and user clicks an element, we set it as inspected
+// AND still allow the annotation popup to open normally.
 
 const {
   isDragging: overlayDragging,
@@ -441,12 +427,9 @@ const {
   isBlockingInteractions: () => isActive.value && settings.value.blockInteractions,
   hasPopup: () => !!pendingAnnotation.value || !!actions.editingAnnotation.value,
   onShakePopup: () => {
-    // Trigger CSS shake animation on the visible popup
-    const popup = document.querySelector('[data-annotation-popup]') as HTMLElement | null
-    if (popup) {
-      popup.classList.add('shake')
-      setTimeout(() => popup.classList.remove('shake'), 400)
-    }
+    // Call exposed shake() on the active popup ref
+    pendingPopupRef.value?.shake?.()
+    editingPopupRef.value?.shake?.()
   },
   getScrollY: () => scrollY.value,
   getVueMode: () => {
@@ -455,7 +438,13 @@ const {
   },
   onHover: (info) => { hoverInfo.value = info },
   onHoverPosition: (x, y) => { hoverPosition.value = { x, y } },
-  onClickElement: (pending) => { annotationStore.setPendingAnnotation(pending) },
+  onClickElement: (pending) => {
+    // Always capture target for inspect panel — works whether inspect is open or not
+    if (pending.targetElement) {
+      inspectedElement.value = pending.targetElement
+    }
+    annotationStore.setPendingAnnotation(pending)
+  },
 })
 
 watch(
@@ -1024,7 +1013,7 @@ onMounted(() => {
             <div :class="[pendingAnnotation.isMultiSelect ? toolbarStyles.multiSelectOutline : toolbarStyles.singleSelectOutline, actions.pendingExiting.value ? toolbarStyles.exit : toolbarStyles.enter]" :style="{ ...bbViewportStyle(pendingAnnotation.boundingBox, !!pendingAnnotation.isFixed), ...(pendingAnnotation.isMultiSelect ? {} : singleOutlineAccentStyle()) }" />
           </template>
           <AnnotationMarker variant="pending" :pending-x="pendingAnnotation.x" :pending-y="pendingAnnotation.isFixed ? pendingAnnotation.y : pendingAnnotation.y - scrollY" :is-multi="pendingAnnotation.isMultiSelect" :is-exiting="actions.pendingExiting.value" />
-          <AnnotationPopup :element="pendingAnnotation.element" :selected-text="pendingAnnotation.selectedText" :computed-styles="pendingAnnotation.computedStylesObj" :placeholder="pendingAnnotation.element === 'Area selection' ? 'What should change in this area?' : pendingAnnotation.isMultiSelect ? 'Feedback for this group of elements...' : 'What should change?'" :is-exiting="actions.pendingExiting.value" :light-mode="!isDarkMode" :accent-color="popupAccentColor(pendingAnnotation.isMultiSelect)" :style="popupStyle(pendingAnnotation.x, pendingAnnotation.y, !!pendingAnnotation.isFixed)" @submit="actions.addAnnotation" @cancel="actions.cancelAnnotation" />
+          <AnnotationPopup ref="pendingPopupRef" :element="pendingAnnotation.element" :selected-text="pendingAnnotation.selectedText" :computed-styles="pendingAnnotation.computedStylesObj" :placeholder="pendingAnnotation.element === 'Area selection' ? 'What should change in this area?' : pendingAnnotation.isMultiSelect ? 'Feedback for this group of elements...' : 'What should change?'" :is-exiting="actions.pendingExiting.value" :light-mode="!isDarkMode" :accent-color="popupAccentColor(pendingAnnotation.isMultiSelect)" :style="popupStyle(pendingAnnotation.x, pendingAnnotation.y, !!pendingAnnotation.isFixed)" @submit="actions.addAnnotation" @cancel="actions.cancelAnnotation" />
         </template>
         <template v-if="actions.editingAnnotation.value">
           <template v-if="actions.editingAnnotation.value.elementBoundingBoxes?.length">
@@ -1038,7 +1027,7 @@ onMounted(() => {
           <template v-else-if="actions.editingAnnotation.value.boundingBox">
             <div :class="[actions.editingAnnotation.value.isMultiSelect ? toolbarStyles.multiSelectOutline : toolbarStyles.singleSelectOutline, toolbarStyles.enter]" :style="{ ...(liveRect(actions.editingTargetElement.value) ? elementRectStyle(actions.editingTargetElement.value!) : bbViewportStyle(actions.editingAnnotation.value.boundingBox, !!actions.editingAnnotation.value.isFixed)), ...(actions.editingAnnotation.value.isMultiSelect ? {} : singleOutlineAccentStyle()) }" />
           </template>
-          <AnnotationPopup :element="actions.editingAnnotation.value.element" :selected-text="actions.editingAnnotation.value.selectedText" :computed-styles="parseComputedStylesString(actions.editingAnnotation.value.computedStyles)" :initial-value="actions.editingAnnotation.value.comment" submit-label="Save" placeholder="Edit your feedback..." :show-delete="true" :is-exiting="actions.editExiting.value" :light-mode="!isDarkMode" :accent-color="popupAccentColor(actions.editingAnnotation.value.isMultiSelect)" :style="popupStyle(actions.editingAnnotation.value.x, actions.editingAnnotation.value.y, !!actions.editingAnnotation.value.isFixed)" @submit="actions.updateAnnotation" @cancel="actions.cancelEditAnnotation" @delete="() => actions.editingAnnotation.value && actions.deleteAnnotation(actions.editingAnnotation.value.id)" />
+          <AnnotationPopup ref="editingPopupRef" :element="actions.editingAnnotation.value.element" :selected-text="actions.editingAnnotation.value.selectedText" :computed-styles="parseComputedStylesString(actions.editingAnnotation.value.computedStyles)" :initial-value="actions.editingAnnotation.value.comment" submit-label="Save" placeholder="Edit your feedback..." :show-delete="true" :is-exiting="actions.editExiting.value" :light-mode="!isDarkMode" :accent-color="popupAccentColor(actions.editingAnnotation.value.isMultiSelect)" :style="popupStyle(actions.editingAnnotation.value.x, actions.editingAnnotation.value.y, !!actions.editingAnnotation.value.isFixed)" @submit="actions.updateAnnotation" @cancel="actions.cancelEditAnnotation" @delete="() => actions.editingAnnotation.value && actions.deleteAnnotation(actions.editingAnnotation.value.id)" />
         </template>
         <div v-if="overlayDragging" ref="dragRectRef" :class="toolbarStyles.dragSelection" :style="dragRectCssStyle" />
         <div v-if="overlayDragging" :class="toolbarStyles.highlightsContainer">
