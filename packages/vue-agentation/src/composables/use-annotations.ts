@@ -6,7 +6,7 @@
 // sync. Exposes pending annotation state and undo support for last deletion.
 //
 
-import { ref, onMounted } from 'vue'
+import { ref, watch, onMounted } from 'vue'
 import type { Annotation } from '../types'
 import {
   loadAnnotations,
@@ -80,10 +80,20 @@ export function useAnnotations(options: {
   // Load on mount
   // ---------------------------------------------------------------------------
 
+  let mounted = false
+
   onMounted(() => {
     const stored = loadAnnotations<Annotation>(pathname)
     annotations.value = stored.filter(isRenderableAnnotation)
+    mounted = true
   })
+
+  // Auto-persist whenever annotations change — matches React useEffect([annotations])
+  // This catches mutations from use-orchestrator-actions.ts which bypasses CRUD methods.
+  watch(annotations, (list) => {
+    if (!mounted) return
+    persist(list)
+  }, { deep: true })
 
   // ---------------------------------------------------------------------------
   // Persistence helpers

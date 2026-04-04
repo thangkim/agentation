@@ -127,6 +127,7 @@ watch(
       }, 200);
     }
   },
+  { immediate: true },
 );
 
 // Update last footer count/suffix whenever content changes

@@ -42,10 +42,20 @@ import { useRearrangeDomTransforms } from '../composables/use-rearrange-dom-tran
 
 // Child components
 import AgentationToolbar from './AgentationToolbar.vue'
-import AgentationOverlay from './AgentationOverlay.vue'
+import AnnotationMarker from './AnnotationMarker.vue'
+import AnnotationPopup from './AnnotationPopup.vue'
 import DesignMode from './DesignMode.vue'
+import DesignPalette from './DesignPalette.vue'
 import RearrangeOverlay from './RearrangeOverlay.vue'
 import DrawCanvas from './DrawCanvas.vue'
+import { detectPageSections } from '../utils/design-mode-section-detection'
+import { clearWireframeState } from '../utils/storage'
+import { DEFAULT_SIZES, type DesignPlacement as DesignPlacementType } from '../utils/design-mode-types'
+import designStyles from '../styles/design-mode.module.scss'
+import toolbarStyles from '../styles/toolbar.module.scss'
+import { useOverlayInteraction } from '../composables/use-overlay-interaction'
+import { parseComputedStylesString } from '../utils/element-identification'
+import type { CSSProperties } from 'vue'
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 
@@ -124,6 +134,22 @@ const design = useDesignMode({ pathname, isActive })
 
 // Draw mode
 const draw = useDrawMode()
+
+// Blank canvas state (React 444-479)
+const canvasReady = ref(false)
+const canvasOpacity = ref(1)
+const designInteracting = ref(false)
+const canvasShouldBeVisible = computed(() =>
+  design.isDesignMode.value && isActive.value && !design.designOverlayExiting.value && design.blankCanvas.value,
+)
+watch(canvasShouldBeVisible, (visible) => {
+  if (visible) {
+    canvasReady.value = false
+    requestAnimationFrame(() => { canvasReady.value = true })
+  } else {
+    canvasReady.value = false
+  }
+})
 
 // Mounted flag for server sync
 const mounted = ref(false)
@@ -209,10 +235,6 @@ const effectiveVueMode = computed<VueComponentMode>(() => {
 
 const showMarkers = ref(true)
 const showEntranceAnimation = ref(false)
-const overlayRef = ref<{
-  createMultiSelectPendingAnnotation: () => void
-  clearPendingMultiSelect: () => void
-} | null>(null)
 
 // Unified marker visibility (React lines 652-678)
 const shouldShowMarkers = computed(() => isActive.value && showMarkers.value && !design.isDesignMode.value)
@@ -325,7 +347,7 @@ useKeyboardShortcuts({
   clearActiveDesignComponent: () => { design.activeDesignComponent.value = null },
   setShowSettings: (val: boolean) => { actions.showSettings.value = val },
   clearPendingMultiSelect: () => {
-    overlayRef.value?.clearPendingMultiSelect()
+    clearPendingMultiSelect()
     pendingMultiSelectCount.value = 0
   },
   undoLastDelete: annotationStore.undoLastDelete,
@@ -343,34 +365,149 @@ useModifierTracking({
   isActive,
   pendingMultiSelectCount,
   onModifiersReleased: () => {
-    overlayRef.value?.createMultiSelectPendingAnnotation()
+    createMultiSelectPendingAnnotation()
     pendingMultiSelectCount.value = 0
   },
   clearPendingMultiSelect: () => {
-    overlayRef.value?.clearPendingMultiSelect()
+    clearPendingMultiSelect()
     pendingMultiSelectCount.value = 0
   },
 })
 
-// ─── Overlay event handlers ──────────────────────────────────────────────────
+// ─── Overlay interaction (inlined from AgentationOverlay — matches React's flat structure) ───
 
 const hoverInfo = ref<HoverInfo | null>(null)
 const hoverPosition = ref({ x: 0, y: 0 })
 
-function handleOverlayHover(info: HoverInfo | null) {
-  hoverInfo.value = info
-}
+const {
+  isDragging: overlayDragging,
+  dragRectRef,
+  dragHighlightRects,
+  pendingMultiSelectElements,
+  createMultiSelectPendingAnnotation,
+  clearPendingMultiSelect,
+  dragRectStyle: overlayDragRectStyle,
+} = useOverlayInteraction({
+  isInteractive: () =>
+    isActive.value &&
+    !design.isDesignMode.value &&
+    !draw.isDrawMode.value &&
+    !pendingAnnotation.value &&
+    !actions.editingAnnotation.value,
+  getScrollY: () => scrollY.value,
+  getVueMode: () => {
+    if (!settings.value.vueEnabled) return 'off'
+    return OUTPUT_TO_VUE_MODE[settings.value.outputDetail] as 'off' | 'filtered' | 'smart' | 'all'
+  },
+  onHover: (info) => { hoverInfo.value = info },
+  onHoverPosition: (x, y) => { hoverPosition.value = { x, y } },
+  onClickElement: (pending) => { annotationStore.setPendingAnnotation(pending) },
+})
 
-function handleOverlayHoverPosition(pos: { x: number; y: number }) {
-  hoverPosition.value = pos
-}
+watch(
+  () => pendingMultiSelectElements.value.length,
+  (count) => { pendingMultiSelectCount.value = count },
+  { immediate: true },
+)
 
-function handleOverlayClickElement(pending: PendingAnnotation) {
-  annotationStore.setPendingAnnotation(pending)
-}
+// Overlay computed — annotations visible as markers (excludes placement/rearrange kinds)
+const visibleAnnotations = computed(() =>
+  annotations.value.filter(
+    (a) =>
+      !actions.exitingMarkers.value.has(a.id) &&
+      a.kind !== 'placement' &&
+      a.kind !== 'rearrange',
+  ),
+)
+const exitingAnnotationsList = computed(() =>
+  annotations.value.filter((a) => actions.exitingMarkers.value.has(a.id)),
+)
+const showHoverHighlight = computed(() =>
+  !!hoverInfo.value?.rect &&
+  !pendingAnnotation.value &&
+  !isScrolling.value &&
+  !overlayDragging.value,
+)
+const hoverHighlightStyle = computed((): CSSProperties => {
+  if (!hoverInfo.value?.rect) return {}
+  const r = hoverInfo.value.rect
+  return { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` }
+})
+const hoverTooltipStyle = computed((): CSSProperties => {
+  if (!hoverInfo.value || !hoverPosition.value) return {}
+  const offsetY = hoverInfo.value.vueComponents ? 48 : 32
+  return {
+    left: `${Math.max(8, Math.min(hoverPosition.value.x, window.innerWidth - 100))}px`,
+    top: `${Math.max(8, hoverPosition.value.y - offsetY)}px`,
+  }
+})
+const overlayStyle = computed((): CSSProperties => {
+  const zIndex = pendingAnnotation.value || actions.editingAnnotation.value ? 99999 : undefined
+  return zIndex ? { zIndex } : {}
+})
+const hoveredAnnotation = computed(() =>
+  actions.hoveredMarkerId.value
+    ? annotations.value.find((a) => a.id === actions.hoveredMarkerId.value) ?? null
+    : null,
+)
+const dragRectCssStyle = computed((): CSSProperties => {
+  const r = overlayDragRectStyle()
+  return { left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px` }
+})
 
-function handlePendingMultiSelectCountChange(count: number) {
-  pendingMultiSelectCount.value = count
+// Overlay helper functions
+function popupStyle(markerXPct: number, markerYAbs: number, isFixed: boolean): CSSProperties {
+  const markerY = isFixed ? markerYAbs : markerYAbs - scrollY.value
+  const centeredLeft = Math.max(160, Math.min(window.innerWidth - 160, (markerXPct / 100) * window.innerWidth))
+  const posY: CSSProperties =
+    markerY > window.innerHeight - 290
+      ? { bottom: `${window.innerHeight - markerY + 20}px` }
+      : { top: `${markerY + 20}px` }
+  return { left: `${centeredLeft}px`, ...posY }
+}
+function markerTooltipStyle(annotation: Annotation): CSSProperties {
+  const markerX = (annotation.x / 100) * window.innerWidth
+  const result: CSSProperties = {}
+  const spaceBelow = window.innerHeight - annotation.y - 22 - 10
+  if (spaceBelow < 80) { result.top = 'auto'; result.bottom = 'calc(100% + 10px)' }
+  const tooltipMaxWidth = 200
+  const centerX = markerX - tooltipMaxWidth / 2
+  if (centerX < 10) { result.left = `calc(50% + ${10 - centerX}px)` }
+  else if (centerX + tooltipMaxWidth > window.innerWidth - 10) { result.left = `calc(50% - ${centerX + tooltipMaxWidth - (window.innerWidth - 10)}px)` }
+  return result
+}
+function popupAccentColor(isMulti?: boolean): string {
+  return isMulti ? 'var(--agentation-color-green)' : 'var(--agentation-color-accent)'
+}
+function bbViewportStyle(bb: { x: number; y: number; width: number; height: number }, isFixed: boolean): CSSProperties {
+  return { left: `${bb.x}px`, top: `${isFixed ? bb.y : bb.y - scrollY.value}px`, width: `${bb.width}px`, height: `${bb.height}px` }
+}
+function multiBbViewportStyle(bb: { x: number; y: number; width: number; height: number }): CSSProperties {
+  return { left: `${bb.x}px`, top: `${bb.y - scrollY.value}px`, width: `${bb.width}px`, height: `${bb.height}px` }
+}
+function isInDocument(el: HTMLElement | null | undefined): el is HTMLElement {
+  return !!el && document.contains(el)
+}
+function liveRect(el: HTMLElement | null | undefined): DOMRect | null {
+  return isInDocument(el) ? el.getBoundingClientRect() : null
+}
+function elementRectStyle(el: HTMLElement): CSSProperties {
+  const r = el.getBoundingClientRect()
+  return { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` }
+}
+function multiSelectItemStyle(el: HTMLElement, totalCount: number): CSSProperties {
+  const r = el.getBoundingClientRect()
+  const base: CSSProperties = { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` }
+  if (totalCount <= 1) {
+    return { ...base, borderColor: 'color-mix(in srgb, var(--agentation-color-accent) 60%, transparent)', backgroundColor: 'color-mix(in srgb, var(--agentation-color-accent) 5%, transparent)' }
+  }
+  return base
+}
+function dragHighlightStyle(rect: { x: number; y: number; width: number; height: number }): CSSProperties {
+  return { transform: `translate(${rect.x}px, ${rect.y}px)`, width: `${rect.width}px`, height: `${rect.height}px` }
+}
+function singleOutlineAccentStyle(): CSSProperties {
+  return { borderColor: 'color-mix(in srgb, var(--agentation-color-accent) 60%, transparent)', backgroundColor: 'color-mix(in srgb, var(--agentation-color-accent) 5%, transparent)' }
 }
 
 function handleMarkerHoverFromOverlay(annotation: Annotation | null) {
@@ -401,6 +538,120 @@ function handleToolbarToggleDesignMode() {
 function handleToolbarToggleDrawMode() {
   if (design.isDesignMode.value) design.closeDesignMode()
   draw.isDrawMode.value = !draw.isDrawMode.value
+}
+
+// ─── Design palette handlers (React 3856-3983) ──────────────────────────────
+
+function handleDetectSections() {
+  const sections = detectPageSections()
+  const existing = design.rearrangeState.value?.sections ?? []
+  const existingSelectors = new Set(existing.map(s => s.selector))
+  const newSections = sections.filter(s => !existingSelectors.has(s.selector))
+  const merged = [...existing, ...newSections]
+  const mergedOrder = [
+    ...(design.rearrangeState.value?.originalOrder ?? []),
+    ...newSections.map(s => s.id),
+  ]
+  design.rearrangeState.value = {
+    sections: merged,
+    originalOrder: mergedOrder,
+    detectedAt: Date.now(),
+  }
+}
+
+function handleClearDesignPlacements() {
+  design.designClearSignal.value += 1
+  design.rearrangeClearSignal.value += 1
+  setTimeout(() => {
+    design.rearrangeState.value = {
+      sections: [],
+      originalOrder: [],
+      detectedAt: Date.now(),
+    }
+  }, 200)
+}
+
+function handleWireframeStartOver() {
+  design.designClearSignal.value += 1
+  design.rearrangeState.value = { sections: [], originalOrder: [], detectedAt: Date.now() }
+  design.wireframePurpose.value = ''
+  clearWireframeState(pathname)
+}
+
+function handlePaletteDragStart(type: string, e: MouseEvent) {
+  e.preventDefault()
+  const componentType = type as import('../utils/design-mode-types').ComponentType
+  const def = DEFAULT_SIZES[componentType]
+  let preview: HTMLDivElement | null = null
+  let didDrag = false
+  const startX = e.clientX
+  const startY = e.clientY
+
+  const toolbar = (e.target as HTMLElement).closest('[data-feedback-toolbar]')
+  const toolbarTop = toolbar?.getBoundingClientRect().top ?? window.innerHeight
+
+  const onMove = (ev: MouseEvent) => {
+    const dx = ev.clientX - startX
+    const dy = ev.clientY - startY
+
+    if (!didDrag && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
+      didDrag = true
+      preview = document.createElement('div')
+      preview.className = `${designStyles.dragPreview}${design.blankCanvas.value ? ` ${designStyles.dragPreviewWireframe}` : ''}`
+      document.body.appendChild(preview)
+    }
+
+    if (!preview) return
+
+    const dist = Math.max(0, toolbarTop - ev.clientY)
+    const progress = Math.min(1, dist / 180)
+    const eased = 1 - Math.pow(1 - progress, 2)
+
+    const minW = 28
+    const minH = 20
+    const maxW = Math.min(140, def.width * 0.18)
+    const maxH = Math.min(90, def.height * 0.18)
+    const w = minW + (maxW - minW) * eased
+    const h = minH + (maxH - minH) * eased
+
+    preview.style.width = `${w}px`
+    preview.style.height = `${h}px`
+    preview.style.left = `${ev.clientX - w / 2}px`
+    preview.style.top = `${ev.clientY - h / 2}px`
+    preview.style.opacity = `${0.5 + 0.5 * eased}`
+    preview.textContent = eased > 0.25 ? type : ''
+  }
+
+  const onUp = (ev: MouseEvent) => {
+    window.removeEventListener('mousemove', onMove)
+    window.removeEventListener('mouseup', onUp)
+    if (preview) document.body.removeChild(preview)
+
+    if (didDrag) {
+      const w = def.width
+      const h = def.height
+      const scrollY = window.scrollY
+      const x = Math.max(0, ev.clientX - w / 2)
+      const y = Math.max(0, ev.clientY + scrollY - h / 2)
+      const placement: DesignPlacementType = {
+        id: `dp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        type: componentType,
+        x,
+        y,
+        width: w,
+        height: h,
+        scrollY,
+        timestamp: Date.now(),
+      }
+      design.designPlacements.value = [...design.designPlacements.value, placement]
+      design.activeDesignComponent.value = null
+      designSelectedIds.value = new Set()
+      design.designDeselectSignal.value += 1
+    }
+  }
+
+  window.addEventListener('mousemove', onMove)
+  window.addEventListener('mouseup', onUp)
 }
 
 // ─── Cross-overlay drag coordination (React 4062-4171) ───────────────────────
@@ -572,51 +823,200 @@ onMounted(() => {
         :settings-page="actions.settingsPage.value"
         @hide-toolbar="actions.hideToolbarTemporarily"
         @settings-page-change="(page: 'main' | 'automations') => { actions.settingsPage.value = page }"
+      >
+        <!-- Layout Mode Palette (React 3852-3984) — must be inside toolbar for CSS positioning -->
+        <DesignPalette
+          :visible="design.isDesignMode.value && isActive"
+          :active-type="design.activeDesignComponent.value"
+          :is-dark-mode="isDarkMode"
+          :section-count="design.rearrangeState.value?.sections.length ?? 0"
+          :placement-count="design.designPlacements.value.length"
+          :blank-canvas="design.blankCanvas.value"
+          :wireframe-purpose="design.wireframePurpose.value"
+          :on-detect-sections="handleDetectSections"
+          @select="(type) => {
+            design.activeDesignComponent.value =
+              design.activeDesignComponent.value === type ? null : type
+          }"
+          @clear-placements="handleClearDesignPlacements"
+          @update:blank-canvas="(on) => design.toggleBlankCanvas(on)"
+          @update:wireframe-purpose="(p) => { design.wireframePurpose.value = p }"
+          @drag-start="handlePaletteDragStart"
+        />
+      </AgentationToolbar>
+
+      <!-- Markers layer (React 4183-4223) — rendered BEFORE overlay, flat sibling -->
+      <div :class="toolbarStyles.markersLayer" data-feedback-toolbar>
+        <template v-if="markers.markersVisible.value && showMarkers">
+          <AnnotationMarker
+            v-for="(annotation, layerIdx) in visibleAnnotations.filter(a => !a.isFixed)"
+            :key="annotation.id"
+            variant="marker"
+            :annotation="annotation"
+            :global-index="visibleAnnotations.findIndex(a => a.id === annotation.id)"
+            :layer-index="layerIdx"
+            :layer-size="visibleAnnotations.filter(a => !a.isFixed).length"
+            :is-exiting="markers.markersExiting.value"
+            :is-clearing="actions.isClearing.value"
+            :is-animated="actions.animatedMarkers.value.has(annotation.id)"
+            :is-hovered="!markers.markersExiting.value && actions.hoveredMarkerId.value === annotation.id"
+            :is-deleting="actions.deletingMarkerId.value === annotation.id"
+            :is-editing-any="!!actions.editingAnnotation.value"
+            :renumber-from="actions.renumberFrom.value"
+            :marker-click-behavior="settings.markerClickBehavior"
+            :tooltip-style="markerTooltipStyle(annotation)"
+            @hover-enter="handleMarkerHoverFromOverlay"
+            @hover-leave="handleMarkerHoverFromOverlay(null)"
+            @marker-click="handleMarkerClick"
+          />
+          <AnnotationMarker
+            v-for="annotation in exitingAnnotationsList.filter(a => !a.isFixed)"
+            :key="`exit-${annotation.id}`"
+            variant="exiting"
+            :annotation="annotation"
+            :is-multi="annotation.isMultiSelect"
+          />
+        </template>
+      </div>
+
+      <!-- Fixed markers layer (React 4225-4265) -->
+      <div :class="toolbarStyles.fixedMarkersLayer" data-feedback-toolbar>
+        <template v-if="markers.markersVisible.value && showMarkers">
+          <AnnotationMarker
+            v-for="(annotation, layerIdx) in visibleAnnotations.filter(a => a.isFixed)"
+            :key="annotation.id"
+            variant="marker"
+            :annotation="annotation"
+            :global-index="visibleAnnotations.findIndex(a => a.id === annotation.id)"
+            :layer-index="layerIdx"
+            :layer-size="visibleAnnotations.filter(a => a.isFixed).length"
+            :is-exiting="markers.markersExiting.value"
+            :is-clearing="actions.isClearing.value"
+            :is-animated="actions.animatedMarkers.value.has(annotation.id)"
+            :is-hovered="!markers.markersExiting.value && actions.hoveredMarkerId.value === annotation.id"
+            :is-deleting="actions.deletingMarkerId.value === annotation.id"
+            :is-editing-any="!!actions.editingAnnotation.value"
+            :renumber-from="actions.renumberFrom.value"
+            :marker-click-behavior="settings.markerClickBehavior"
+            :tooltip-style="markerTooltipStyle(annotation)"
+            @hover-enter="handleMarkerHoverFromOverlay"
+            @hover-leave="handleMarkerHoverFromOverlay(null)"
+            @marker-click="handleMarkerClick"
+          />
+          <AnnotationMarker
+            v-for="annotation in exitingAnnotationsList.filter(a => a.isFixed)"
+            :key="`exit-fixed-${annotation.id}`"
+            variant="exiting"
+            :annotation="annotation"
+            :fixed="true"
+            :is-multi="annotation.isMultiSelect"
+          />
+        </template>
+      </div>
+
+      <!-- Interactive overlay (React 4268-4278) — NO event handlers, pointer-events:none via CSS -->
+      <div
+        v-if="isActive"
+        :class="toolbarStyles.overlay"
+        :style="overlayStyle"
+        data-feedback-toolbar
+      >
+        <div v-if="showHoverHighlight" :class="[toolbarStyles.hoverHighlight, toolbarStyles.enter]" :style="hoverHighlightStyle" />
+        <div v-if="hoverInfo && !pendingAnnotation && !isScrolling && !overlayDragging" :class="[toolbarStyles.hoverTooltip, toolbarStyles.enter]" :style="hoverTooltipStyle">
+          <div v-if="hoverInfo.vueComponents" :class="toolbarStyles.hoverReactPath">{{ hoverInfo.vueComponents }}</div>
+          <div :class="toolbarStyles.hoverElementName">{{ hoverInfo.elementName }}</div>
+        </div>
+        <template v-for="(item, idx) in pendingMultiSelectElements" :key="`ms-${idx}`">
+          <div v-if="isInDocument(item.element)" :class="[pendingMultiSelectElements.length > 1 ? toolbarStyles.multiSelectOutline : toolbarStyles.singleSelectOutline, toolbarStyles.enter]" :style="multiSelectItemStyle(item.element, pendingMultiSelectElements.length)" />
+        </template>
+        <template v-if="hoveredAnnotation && !pendingAnnotation">
+          <template v-if="hoveredAnnotation.elementBoundingBoxes?.length">
+            <template v-if="actions.hoveredTargetElements.value.length > 0">
+              <div v-for="(el, idx) in actions.hoveredTargetElements.value.filter(isInDocument)" :key="`hover-live-${idx}`" :class="[toolbarStyles.multiSelectOutline, toolbarStyles.enter]" :style="elementRectStyle(el)" />
+            </template>
+            <template v-else>
+              <div v-for="(bb, idx) in hoveredAnnotation.elementBoundingBoxes" :key="`hover-stored-${idx}`" :class="[toolbarStyles.multiSelectOutline, toolbarStyles.enter]" :style="multiBbViewportStyle(bb)" />
+            </template>
+          </template>
+          <template v-else-if="hoveredAnnotation.boundingBox">
+            <div :class="[hoveredAnnotation.isMultiSelect ? toolbarStyles.multiSelectOutline : toolbarStyles.singleSelectOutline, toolbarStyles.enter]" :style="{ ...(liveRect(actions.hoveredTargetElement.value) ? elementRectStyle(actions.hoveredTargetElement.value!) : bbViewportStyle(hoveredAnnotation.boundingBox, !!hoveredAnnotation.isFixed)), ...(hoveredAnnotation.isMultiSelect ? {} : singleOutlineAccentStyle()) }" />
+          </template>
+        </template>
+        <template v-if="pendingAnnotation">
+          <template v-if="pendingAnnotation.multiSelectElements?.length">
+            <div v-for="(el, idx) in pendingAnnotation.multiSelectElements.filter(isInDocument)" :key="`pending-multi-${idx}`" :class="[toolbarStyles.multiSelectOutline, actions.pendingExiting.value ? toolbarStyles.exit : toolbarStyles.enter]" :style="elementRectStyle(el)" />
+          </template>
+          <template v-else-if="liveRect(pendingAnnotation.targetElement)">
+            <div :class="[toolbarStyles.singleSelectOutline, actions.pendingExiting.value ? toolbarStyles.exit : toolbarStyles.enter]" :style="{ ...elementRectStyle(pendingAnnotation.targetElement!), ...singleOutlineAccentStyle() }" />
+          </template>
+          <template v-else-if="pendingAnnotation.boundingBox">
+            <div :class="[pendingAnnotation.isMultiSelect ? toolbarStyles.multiSelectOutline : toolbarStyles.singleSelectOutline, actions.pendingExiting.value ? toolbarStyles.exit : toolbarStyles.enter]" :style="{ ...bbViewportStyle(pendingAnnotation.boundingBox, !!pendingAnnotation.isFixed), ...(pendingAnnotation.isMultiSelect ? {} : singleOutlineAccentStyle()) }" />
+          </template>
+          <AnnotationMarker variant="pending" :pending-x="pendingAnnotation.x" :pending-y="pendingAnnotation.isFixed ? pendingAnnotation.y : pendingAnnotation.y - scrollY" :is-multi="pendingAnnotation.isMultiSelect" :is-exiting="actions.pendingExiting.value" />
+          <AnnotationPopup :element="pendingAnnotation.element" :selected-text="pendingAnnotation.selectedText" :computed-styles="pendingAnnotation.computedStylesObj" :placeholder="pendingAnnotation.element === 'Area selection' ? 'What should change in this area?' : pendingAnnotation.isMultiSelect ? 'Feedback for this group of elements...' : 'What should change?'" :is-exiting="actions.pendingExiting.value" :light-mode="!isDarkMode" :accent-color="popupAccentColor(pendingAnnotation.isMultiSelect)" :style="popupStyle(pendingAnnotation.x, pendingAnnotation.y, !!pendingAnnotation.isFixed)" @submit="actions.addAnnotation" @cancel="actions.cancelAnnotation" />
+        </template>
+        <template v-if="actions.editingAnnotation.value">
+          <template v-if="actions.editingAnnotation.value.elementBoundingBoxes?.length">
+            <template v-if="actions.editingTargetElements.value.length > 0">
+              <div v-for="(el, idx) in actions.editingTargetElements.value.filter(isInDocument)" :key="`edit-live-${idx}`" :class="[toolbarStyles.multiSelectOutline, toolbarStyles.enter]" :style="elementRectStyle(el)" />
+            </template>
+            <template v-else>
+              <div v-for="(bb, idx) in actions.editingAnnotation.value.elementBoundingBoxes" :key="`edit-multi-${idx}`" :class="[toolbarStyles.multiSelectOutline, toolbarStyles.enter]" :style="multiBbViewportStyle(bb)" />
+            </template>
+          </template>
+          <template v-else-if="actions.editingAnnotation.value.boundingBox">
+            <div :class="[actions.editingAnnotation.value.isMultiSelect ? toolbarStyles.multiSelectOutline : toolbarStyles.singleSelectOutline, toolbarStyles.enter]" :style="{ ...(liveRect(actions.editingTargetElement.value) ? elementRectStyle(actions.editingTargetElement.value!) : bbViewportStyle(actions.editingAnnotation.value.boundingBox, !!actions.editingAnnotation.value.isFixed)), ...(actions.editingAnnotation.value.isMultiSelect ? {} : singleOutlineAccentStyle()) }" />
+          </template>
+          <AnnotationPopup :element="actions.editingAnnotation.value.element" :selected-text="actions.editingAnnotation.value.selectedText" :computed-styles="parseComputedStylesString(actions.editingAnnotation.value.computedStyles)" :initial-value="actions.editingAnnotation.value.comment" submit-label="Save" placeholder="Edit your feedback..." :show-delete="true" :is-exiting="actions.editExiting.value" :light-mode="!isDarkMode" :accent-color="popupAccentColor(actions.editingAnnotation.value.isMultiSelect)" :style="popupStyle(actions.editingAnnotation.value.x, actions.editingAnnotation.value.y, !!actions.editingAnnotation.value.isFixed)" @submit="actions.updateAnnotation" @cancel="actions.cancelEditAnnotation" @delete="() => actions.editingAnnotation.value && actions.deleteAnnotation(actions.editingAnnotation.value.id)" />
+        </template>
+        <div v-if="overlayDragging" ref="dragRectRef" :class="toolbarStyles.dragSelection" :style="dragRectCssStyle" />
+        <div v-if="overlayDragging" :class="toolbarStyles.highlightsContainer">
+          <div v-for="(rect, idx) in dragHighlightRects" :key="`drag-highlight-${idx}`" :class="toolbarStyles.selectedElementHighlight" :style="dragHighlightStyle(rect)" />
+        </div>
+      </div>
+
+      <!-- Blank canvas backdrop (React 4003-4010) -->
+      <div
+        v-if="design.isDesignMode.value || design.designOverlayExiting.value"
+        :class="[
+          designStyles.blankCanvas,
+          canvasReady ? designStyles.visible : '',
+          designInteracting ? designStyles.gridActive : '',
+        ]"
+        :style="{ '--canvas-opacity': String(canvasOpacity) } as Record<string, string>"
+        data-feedback-toolbar
       />
 
-      <!-- Overlay (hover, click, drag, markers, popups) -->
-      <AgentationOverlay
-        ref="overlayRef"
-        :is-active="isActive"
-        :annotations="annotations"
-        :hover-info="hoverInfo"
-        :hover-position="hoverPosition"
-        :pending-annotation="pendingAnnotation"
-        :pending-exiting="actions.pendingExiting.value"
-        :editing-annotation="actions.editingAnnotation.value"
-        :edit-exiting="actions.editExiting.value"
-        :markers-visible="markers.markersVisible.value"
-        :markers-exiting="markers.markersExiting.value"
-        :is-dark-mode="isDarkMode"
-        :show-markers="showMarkers"
-        :scroll-y="scrollY"
-        :settings="settings"
-        :is-frozen="isFrozen"
-        :is-design-mode="design.isDesignMode.value"
-        :is-draw-mode="draw.isDrawMode.value"
-        :block-interactions="settings.blockInteractions"
-        :exiting-marker-ids="actions.exitingMarkers.value"
-        :animated-markers="actions.animatedMarkers.value"
-        :deleting-marker-id="actions.deletingMarkerId.value"
-        :hovered-marker-id="actions.hoveredMarkerId.value"
-        :hovered-target-element="actions.hoveredTargetElement.value"
-        :hovered-target-elements="actions.hoveredTargetElements.value"
-        :editing-target-element="actions.editingTargetElement.value"
-        :editing-target-elements="actions.editingTargetElements.value"
-        :renumber-from="actions.renumberFrom.value"
-        :is-editing-any="!!actions.editingAnnotation.value"
-        :is-clearing="actions.isClearing.value"
-        @hover="handleOverlayHover"
-        @hover-position="handleOverlayHoverPosition"
-        @click-element="handleOverlayClickElement"
-        @cancel-annotation="actions.cancelAnnotation"
-        @submit-annotation="actions.addAnnotation"
-        @edit-annotation="actions.updateAnnotation"
-        @delete-annotation="() => actions.editingAnnotation.value && actions.deleteAnnotation(actions.editingAnnotation.value.id)"
-        @marker-hover="handleMarkerHoverFromOverlay"
-        @marker-click="handleMarkerClick"
-        @pending-multi-select-count-change="handlePendingMultiSelectCountChange"
-      />
+      <!-- Wireframe hint (React 4012-4045) -->
+      <div
+        v-if="design.isDesignMode.value && design.blankCanvas.value && canvasReady"
+        :class="designStyles.wireframeNotice"
+        data-feedback-toolbar
+      >
+        <div :class="designStyles.wireframeOpacityRow">
+          <span :class="designStyles.wireframeOpacityLabel">Toggle Opacity</span>
+          <input
+            type="range"
+            :class="designStyles.wireframeOpacitySlider"
+            min="0"
+            max="1"
+            step="0.01"
+            :value="canvasOpacity"
+            @input="canvasOpacity = Number(($event.target as HTMLInputElement).value)"
+          />
+        </div>
+        <div :class="designStyles.wireframeNoticeTitleRow">
+          <span :class="designStyles.wireframeNoticeTitle">Wireframe Mode</span>
+          <span :class="designStyles.wireframeNoticeDivider" />
+          <button
+            :class="designStyles.wireframeStartOver"
+            @click="handleWireframeStartOver"
+          >
+            Start Over
+          </button>
+        </div>
+        Drag components onto the canvas.<br />Copied output will only include the wireframed layout.
+      </div>
 
       <!-- Layout mode overlay (React 4048-4114) -->
       <DesignMode
@@ -632,7 +1032,7 @@ onMounted(() => {
         :wireframe="design.blankCanvas.value"
         @update:placements="(p) => { design.designPlacements.value = p }"
         @update:active-component="(t) => { design.activeDesignComponent.value = t }"
-        @interaction-change="() => {}"
+        @interaction-change="(active: boolean) => { designInteracting = active }"
         @selection-change="handleDesignSelectionChange"
         @drag-move="handleDesignDragMove"
         @drag-end="handleDesignDragEnd"

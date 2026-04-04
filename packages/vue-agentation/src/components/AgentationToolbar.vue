@@ -509,6 +509,9 @@ function handleButton(action: () => void) {
         </div>
       </div>
 
+      <!-- Slot for palette and other panels positioned relative to toolbar -->
+      <slot />
+
       <!-- Settings panel slide-out -->
       <SettingsPanel
         v-if="isActive"

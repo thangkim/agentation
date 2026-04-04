@@ -10,6 +10,7 @@ export type { OutputDetailLevel, VueComponentMode } from './utils/generate-outpu
 // Utils
 export {
   identifyElement,
+  identifyAnimationElement,
   getElementPath,
   getNearbyText,
   getNearbyElements,
@@ -17,8 +18,13 @@ export {
   getComputedStylesSnapshot,
   getDetailedComputedStyles,
   getForensicComputedStyles,
+  parseComputedStylesString,
   getAccessibilityInfo,
   getFullElementPath,
+  // Shadow DOM support
+  isInShadowDOM,
+  getShadowHost,
+  closestCrossingShadow,
 } from './utils/element-identification'
 
 export {
@@ -30,6 +36,7 @@ export {
   saveDesignPlacements,
   loadSessionId,
   saveSessionId,
+  getStorageKey,
 } from './utils/storage'
 
 export {
@@ -67,11 +74,26 @@ export {
   isDomCaptureAvailable,
 } from './utils/screenshot'
 
+export {
+  getSourceLocation,
+  findNearestComponentSource,
+  formatSourceLocation,
+  getSourceLocations,
+  getComponentHierarchy,
+  checkSourceLocationSupport,
+  detectSourceFile,
+  detectVueApp,
+} from './utils/source-location'
+export type { SourceLocation, SourceLocationResult, SourceLocationNotFoundReason } from './utils/source-location'
+
 // Extension API types
 export type { AgentationInspector, InspectorResult, AgentationMode } from './extension-api'
 
 // Extension API
 export { AGENTATION_MODES } from './extension-api'
+
+// Icons
+export * from './components/icons'
 
 // Components
 export { default as Agentation } from './components/Agentation.vue'

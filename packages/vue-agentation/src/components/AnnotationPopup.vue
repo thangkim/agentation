@@ -50,6 +50,8 @@ const props = withDefaults(
     lightMode?: boolean;
     /** Computed styles for the selected element */
     computedStyles?: Record<string, string>;
+    /** Whether to show the delete button (React checks if onDelete prop was passed) */
+    showDelete?: boolean;
   }>(),
   {
     placeholder: "What should change?",
@@ -281,7 +283,7 @@ defineExpose({ shake });
 
     <!-- Actions -->
     <div :class="styles.actions">
-      <div v-if="$attrs.onDelete !== undefined" :class="styles.deleteWrapper">
+      <div v-if="showDelete" :class="styles.deleteWrapper">
         <button
           :class="styles.deleteButton"
           type="button"

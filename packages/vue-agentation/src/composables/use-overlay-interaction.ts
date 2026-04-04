@@ -125,8 +125,23 @@ export function useOverlayInteraction(options: {
   // ---------------------------------------------------------------------------
 
   /**
+   * Recursively pierces shadow DOMs to find the deepest element at a point.
+   * Matches React's deepElementFromPoint (lines 238-250).
+   */
+  function deepElementFromPoint(x: number, y: number): HTMLElement | null {
+    let element = document.elementFromPoint(x, y) as HTMLElement | null
+    if (!element) return null
+    while (element?.shadowRoot) {
+      const deeper = element.shadowRoot.elementFromPoint(x, y) as HTMLElement | null
+      if (!deeper || deeper === element) break
+      element = deeper
+    }
+    return element
+  }
+
+  /**
    * Returns the topmost non-toolbar element at viewport coords (x, y).
-   * Skips elements that belong to [data-feedback-toolbar] or [data-agentation-root].
+   * Uses deepElementFromPoint for shadow DOM piercing, then filters toolbar elements.
    */
   function elementFromPoint(x: number, y: number): HTMLElement | null {
     const els = document.elementsFromPoint(x, y)
@@ -384,9 +399,10 @@ export function useOverlayInteraction(options: {
     if (!isInteractive()) return
     // Only left button
     if (e.button !== 0) return
-    // Don't initiate drag/click if clicking a marker or popup
+    // Don't initiate drag/click if clicking a marker, popup, or toolbar element
     const t = ((e.composedPath()[0] || e.target) as HTMLElement)
     if (t.closest('[data-annotation-marker]') || t.closest('[data-annotation-popup]')) return
+    if (t.closest('[data-feedback-toolbar]') || t.closest('[data-agentation-root]')) return
     if (TEXT_TAGS.has(t.tagName) || t.isContentEditable) return
 
     e.preventDefault()
@@ -396,6 +412,9 @@ export function useOverlayInteraction(options: {
   }
 
   function handleWindowMouseMove(e: MouseEvent): void {
+    // Hover tracking (was previously on overlay @mousemove; now window-level like React)
+    handleMouseMove(e)
+
     if (!mayStartDrag) return
     const dx = e.clientX - mouseDownX
     const dy = e.clientY - mouseDownY
@@ -719,12 +738,14 @@ export function useOverlayInteraction(options: {
   // ---------------------------------------------------------------------------
 
   onMounted(() => {
+    window.addEventListener('mousedown', handleMouseDown)
     window.addEventListener('mousemove', handleWindowMouseMove)
     window.addEventListener('mouseup', handleWindowMouseUp)
     window.addEventListener('scroll', handleScroll, { passive: true })
   })
 
   onUnmounted(() => {
+    window.removeEventListener('mousedown', handleMouseDown)
     window.removeEventListener('mousemove', handleWindowMouseMove)
     window.removeEventListener('mouseup', handleWindowMouseUp)
     window.removeEventListener('scroll', handleScroll)
@@ -740,8 +761,6 @@ export function useOverlayInteraction(options: {
     pendingMultiSelectElements,
     createMultiSelectPendingAnnotation,
     clearPendingMultiSelect,
-    handleMouseMove,
-    handleMouseDown,
     dragRectStyle,
   }
 }
