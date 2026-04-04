@@ -142,6 +142,11 @@ const sizeIndicator = ref<{ x: number; y: number; text: string } | null>(null)
 const snapGuides = ref<Guide[]>([])
 const scrollY = ref(0)
 
+// Delay showing outlines when sections are pre-moved (React lines 227-238)
+const outlinesReady = ref(
+  !props.rearrangeState.sections.some(s => isMoved(s) || isResized(s))
+)
+
 let editHadNote = false
 let interactionType: string | null = null
 const seenGhostIds = new Set<string>()
@@ -232,6 +237,10 @@ onMounted(() => {
   window.addEventListener('resize', handleScroll, { passive: true })
   // Prevent text selection
   document.body.style.userSelect = 'none'
+  // Delay showing outlines when sections are pre-moved (React lines 227-238)
+  if (!outlinesReady.value) {
+    originalSetTimeout(() => { outlinesReady.value = true }, 380)
+  }
 })
 onUnmounted(() => {
   window.removeEventListener('scroll', handleScroll)
@@ -415,8 +424,9 @@ function handleOutlineMouseDown(e: MouseEvent, id: string) {
   } else {
     newSelected = new Set(selectedIds.value)
   }
+  const changed = newSelected.size !== selectedIds.value.size || [...newSelected].some(x => !selectedIds.value.has(x))
   selectedIds.value = newSelected
-  emit('selection-change', newSelected, !!(e.shiftKey || e.metaKey || e.ctrlKey))
+  if (changed) emit('selection-change', newSelected, !!(e.shiftKey || e.metaKey || e.ctrlKey))
 
   // Start drag
   const startX = e.clientX, startY = e.clientY
@@ -455,7 +465,7 @@ function handleOutlineMouseDown(e: MouseEvent, id: string) {
     emit('drag-move', lastDx, lastDy)
   }
 
-  const onUp = () => {
+  const onUp = (ev: MouseEvent) => {
     window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp)
     interactionType = null; snapGuides.value = []
     for (const sid of newSelected) {
@@ -463,15 +473,31 @@ function handleOutlineMouseDown(e: MouseEvent, id: string) {
       if (outlineEl) outlineEl.style.transform = ''
     }
     if (moved) {
-      emit('change', {
-        ...props.rearrangeState,
-        sections: sections.value.map(s => {
-          const start = startPositions.get(s.id)
-          if (!start) return s
-          return { ...s, currentRect: { ...s.currentRect, x: Math.max(0, start.x + lastDx), y: Math.max(0, start.y + lastDy) } }
-        }),
-      })
-      emit('drag-end', lastDx, lastDy, true)
+      // Snap-back for micro-nudge drags (<5px total travel) — matches React lines 584-612
+      const totalDx = ev.clientX - startX
+      const totalDy = ev.clientY - startY
+      if (Math.abs(totalDx) < 5 && Math.abs(totalDy) < 5) {
+        // Revert to pre-drag positions
+        emit('change', {
+          ...props.rearrangeState,
+          sections: sections.value.map(s => {
+            const start = startPositions.get(s.id)
+            if (!start) return s
+            return { ...s, currentRect: { ...s.currentRect, x: start.x, y: start.y } }
+          }),
+        })
+        emit('drag-end', 0, 0, false)
+      } else {
+        emit('change', {
+          ...props.rearrangeState,
+          sections: sections.value.map(s => {
+            const start = startPositions.get(s.id)
+            if (!start) return s
+            return { ...s, currentRect: { ...s.currentRect, x: Math.max(0, start.x + lastDx), y: Math.max(0, start.y + lastDy) } }
+          }),
+        })
+        emit('drag-end', lastDx, lastDy, true)
+      }
     } else {
       emit('drag-end', 0, 0, false)
     }
@@ -642,9 +668,9 @@ const connectorSections = computed(() => {
       <div v-for="dir in HANDLES" :key="dir" :class="[styles.handle, handleCls(dir)]" @mousedown="(e: MouseEvent) => handleResizeMouseDown(e, section.id, dir)" />
     </div>
 
-    <!-- Changed sections (ghost outlines) -->
+    <!-- Changed sections (ghost outlines) — delayed show when pre-moved on mount -->
     <div
-      v-for="section in changedSections"
+      v-for="section in (outlinesReady ? changedSections : [])"
       :key="section.id"
       :data-rearrange-section="section.id"
       :class="[styles.ghostOutline, selectedIds.has(section.id) ? styles.selected : '', (exitingAll || exiting || exitingIds.has(section.id)) ? styles.exiting : '']"

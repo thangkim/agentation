@@ -9,6 +9,7 @@ defineProps<{
   checked: boolean
   disabled?: boolean
   id?: string
+  className?: string
 }>()
 
 const emit = defineEmits<{
@@ -17,7 +18,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div :class="styles.switchContainer">
+  <div :class="[styles.switchContainer, className]">
     <input
       :id="id"
       type="checkbox"
@@ -26,6 +27,6 @@ const emit = defineEmits<{
       :disabled="disabled"
       @change="(e) => emit('change', (e.target as HTMLInputElement).checked)"
     />
-    <span :class="styles.switchThumb" />
+    <div :class="styles.switchThumb" />
   </div>
 </template>

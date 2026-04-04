@@ -201,8 +201,24 @@ export function useDesignMode(options: {
   }
 
   // ---------------------------------------------------------------------------
+  // Reset stashes (called from clearAll)
+  // ---------------------------------------------------------------------------
+
+  function resetStashes() {
+    exploreStash = { rearrange: null, placements: [] }
+    wireframeStash = { rearrange: null, placements: [] }
+  }
+
+  // ---------------------------------------------------------------------------
   // Reset when toolbar deactivates
   // ---------------------------------------------------------------------------
+
+  // Auto-initialize rearrangeState when entering design mode (React lines 1326-1336)
+  watch(isDesignMode, (active) => {
+    if (active && !rearrangeState.value) {
+      rearrangeState.value = { sections: [], originalOrder: [], detectedAt: Date.now() }
+    }
+  })
 
   watch(isActive, (active) => {
     if (!active && isDesignMode.value) {
@@ -230,5 +246,6 @@ export function useDesignMode(options: {
     updatePlacement,
     removePlacement,
     clearPlacements,
+    resetStashes,
   }
 }

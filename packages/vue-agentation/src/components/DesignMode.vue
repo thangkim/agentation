@@ -351,8 +351,8 @@ function handlePlacementMouseDown(e: MouseEvent, id: string) {
   } else {
     newSelected = new Set(selectedIds.value)
   }
-  selectedIds.value = newSelected
   const changed = newSelected.size !== selectedIds.value.size || [...newSelected].some(x => !selectedIds.value.has(x))
+  selectedIds.value = newSelected
   if (changed) emit('selection-change', newSelected, e.shiftKey)
 
   // Start drag-to-move
@@ -644,8 +644,10 @@ function getAnnotationText(p: DesignPlacement): string {
     :is-exiting="editExitingState"
     :light-mode="!isDarkMode"
     :style="editPopupStyle"
+    :show-delete="editHadText"
     @submit="submitEdit"
     @cancel="dismissEdit"
+    @delete="() => submitEdit('')"
   />
 
   <!-- Draw box (drag-to-place preview) -->

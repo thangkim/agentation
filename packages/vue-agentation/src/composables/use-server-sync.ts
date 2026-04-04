@@ -46,6 +46,10 @@ export function useServerSync(options: {
   onAnnotationsReplace: (annotations: Annotation[]) => void
   /** Called when a single annotation should be removed (resolved/dismissed by agent) */
   onAnnotationRemove: (id: string) => void
+  /** Called when a placement annotation is resolved/dismissed by the agent */
+  onPlacementRemove?: (annotationId: string) => void
+  /** Called when a rearrange annotation is resolved/dismissed by the agent */
+  onRearrangeRemove?: (annotationId: string) => void
   /** Called after a new session is created */
   onSessionCreated?: (sessionId: string) => void
 }) {
@@ -56,6 +60,8 @@ export function useServerSync(options: {
     mounted,
     onAnnotationsReplace,
     onAnnotationRemove,
+    onPlacementRemove,
+    onRearrangeRemove,
     onSessionCreated,
   } = options
 
@@ -252,9 +258,11 @@ export function useServerSync(options: {
         const payload = event.payload as (Annotation & { kind?: string }) | undefined
         if (!payload || !removedStatuses.has(payload.status ?? '')) return
 
-        // Only handle standard feedback annotations here;
-        // placement/rearrange annotations are managed by useDesignMode
-        if (!payload.kind || payload.kind === 'feedback') {
+        if (payload.kind === 'placement') {
+          onPlacementRemove?.(payload.id)
+        } else if (payload.kind === 'rearrange') {
+          onRearrangeRemove?.(payload.id)
+        } else {
           onAnnotationRemove(payload.id)
         }
       } catch {
@@ -290,7 +298,7 @@ export function useServerSync(options: {
   // ---------------------------------------------------------------------------
 
   async function syncOnReconnect() {
-    if (!endpoint || !currentSessionId.value) return
+    if (!endpoint) return
 
     try {
       const localAnnotations = loadAnnotations<Annotation>(pathname)
@@ -300,14 +308,23 @@ export function useServerSync(options: {
       let sessionId = currentSessionId.value
       let serverAnnotations: Annotation[] = []
 
-      try {
-        const session = await getSession(endpoint, sessionId)
-        serverAnnotations = session.annotations
-      } catch {
+      if (sessionId) {
+        try {
+          const session = await getSession(endpoint, sessionId)
+          serverAnnotations = session.annotations
+        } catch {
+          const newSession = await createSession(endpoint, pageUrl)
+          sessionId = newSession.id
+          currentSessionId.value = sessionId
+          saveSessionId(pathname, sessionId)
+        }
+      } else {
+        // No session yet — create one (React lines 1079-1085)
         const newSession = await createSession(endpoint, pageUrl)
         sessionId = newSession.id
         currentSessionId.value = sessionId
         saveSessionId(pathname, sessionId)
+        onSessionCreated?.(sessionId)
       }
 
       const serverIds = new Set(serverAnnotations.map(a => a.id))

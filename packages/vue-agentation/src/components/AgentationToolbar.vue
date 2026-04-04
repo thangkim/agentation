@@ -187,6 +187,8 @@ export interface AgentationToolbarProps {
   designPlacementCount?: number
   rearrangeSectionCount?: number
   blankCanvas?: boolean
+  drawStrokeCount?: number
+  version?: string
 }
 
 const props = defineProps<AgentationToolbarProps>()
@@ -427,7 +429,7 @@ function handleButton(action: () => void) {
             :class="[styles.controlButton, copied ? styles.statusShowing : '']"
             :disabled="isDesignMode && blankCanvas
               ? (designPlacementCount ?? 0) === 0 && (rearrangeSectionCount ?? 0) === 0
-              : !hasAnnotations && (designPlacementCount ?? 0) === 0 && (rearrangeSectionCount ?? 0) === 0"
+              : !hasAnnotations && (drawStrokeCount ?? 0) === 0 && (designPlacementCount ?? 0) === 0 && (rearrangeSectionCount ?? 0) === 0"
             :data-active="copied"
             @click.stop="handleButton(() => emit('copy'))"
           >
@@ -469,7 +471,7 @@ function handleButton(action: () => void) {
         <div :class="styles.buttonWrapper">
           <button
             :class="styles.controlButton"
-            :disabled="!hasAnnotations && (designPlacementCount ?? 0) === 0 && (rearrangeSectionCount ?? 0) === 0"
+            :disabled="!hasAnnotations && (drawStrokeCount ?? 0) === 0 && (designPlacementCount ?? 0) === 0 && (rearrangeSectionCount ?? 0) === 0"
             data-danger
             @click.stop="handleButton(() => emit('clear'))"
           >
@@ -530,6 +532,7 @@ function handleButton(action: () => void) {
         :is-visible="showSettings"
         :toolbar-near-bottom="isNearBottom"
         :settings-page="settingsPage ?? 'main'"
+        :version="version"
         @update:settings="(patch) => emit('settings-change', patch)"
         @toggle-theme="emit('toggle-theme')"
         @hide-toolbar="emit('hide-toolbar')"

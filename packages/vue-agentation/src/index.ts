@@ -2,6 +2,9 @@
 // vue-agentation — Public API
 // =============================================================================
 
+// Package version — mirrors React's __VERSION__ build-time injection
+export const VERSION = '0.1.0'
+
 // Types
 export type { Annotation, Session, SessionWithAnnotations, ThreadMessage } from './types'
 export type { VueComponentInfo, VueDetectionConfig } from './utils/vue-detection'

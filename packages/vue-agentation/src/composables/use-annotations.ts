@@ -12,6 +12,7 @@ import {
   loadAnnotations,
   saveAnnotations,
   saveAnnotationsWithSyncMarker,
+  getStorageKey,
 } from '../utils/storage'
 import {
   syncAnnotation,
@@ -100,6 +101,11 @@ export function useAnnotations(options: {
   // ---------------------------------------------------------------------------
 
   function persist(list: Annotation[]): void {
+    if (list.length === 0) {
+      // Match React behavior: remove key when empty instead of writing "[]"
+      try { localStorage.removeItem(getStorageKey(pathname)) } catch { /* ignore */ }
+      return
+    }
     if (currentSessionId.value) {
       saveAnnotationsWithSyncMarker(pathname, list, currentSessionId.value)
     } else {

@@ -90,9 +90,27 @@ const DRAG_PREVIEW_MEANINGFUL_TAGS = new Set([
 // Composable
 // ---------------------------------------------------------------------------
 
+/** Interactive element tags for blockInteractions guard */
+const INTERACTIVE_TAGS = new Set([
+  'BUTTON', 'A', 'INPUT', 'SELECT', 'TEXTAREA', 'LABEL',
+])
+
+function isNativeInteractive(el: HTMLElement): boolean {
+  if (INTERACTIVE_TAGS.has(el.tagName)) return true
+  if (el.getAttribute('role') === 'button' || el.getAttribute('role') === 'link') return true
+  if (el.onclick || el.hasAttribute('tabindex')) return true
+  return false
+}
+
 export function useOverlayInteraction(options: {
   /** Returns true when overlay is in an interactive state (not frozen, not design mode, not draw mode) */
   isInteractive: () => boolean
+  /** Returns true when blockInteractions setting is on */
+  isBlockingInteractions?: () => boolean
+  /** Returns true when a popup (pending or edit) is currently shown */
+  hasPopup?: () => boolean
+  /** Called to shake the visible popup (UX feedback on second click) */
+  onShakePopup?: () => void
   /** Returns the current scrollY value */
   getScrollY: () => number
   /** Returns the current Vue detection mode ('off' | 'filtered' | 'smart' | 'all') */
@@ -104,7 +122,10 @@ export function useOverlayInteraction(options: {
   /** Called when a click or finalized drag selection creates a pending annotation */
   onClickElement: (pending: PendingAnnotation) => void
 }) {
-  const { isInteractive, getScrollY, getVueMode, onHover, onHoverPosition, onClickElement } = options
+  const {
+    isInteractive, isBlockingInteractions, hasPopup, onShakePopup,
+    getScrollY, getVueMode, onHover, onHoverPosition, onClickElement,
+  } = options
 
   // Drag-selection state
   const isDragging = ref(false)
@@ -396,6 +417,24 @@ export function useOverlayInteraction(options: {
   let mayStartDrag = false
 
   function handleMouseDown(e: MouseEvent): void {
+    // Block interactions on native interactive elements (React lines 1983-2011)
+    if (isBlockingInteractions?.() && !hasPopup?.()) {
+      const t = ((e.composedPath()[0] || e.target) as HTMLElement)
+      if (isNativeInteractive(t) && !t.closest('[data-feedback-toolbar]') && !t.closest('[data-agentation-root]')) {
+        e.preventDefault()
+        e.stopPropagation()
+      }
+    }
+
+    // Popup shake on second click while popup is open (React lines 1995-2002)
+    if (hasPopup?.()) {
+      const t = ((e.composedPath()[0] || e.target) as HTMLElement)
+      if (!t.closest('[data-annotation-popup]') && !t.closest('[data-feedback-toolbar]')) {
+        onShakePopup?.()
+      }
+      return
+    }
+
     if (!isInteractive()) return
     // Only left button
     if (e.button !== 0) return

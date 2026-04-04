@@ -46,7 +46,8 @@ export function useMarkerAnimations() {
     animatedMarkers.value = new Set()
 
     enterTimer = originalSetTimeout(() => {
-      animatedMarkers.value = new Set(annotationIds)
+      // Merge — preserve IDs added by addAnnotation during the 350ms window
+      animatedMarkers.value = new Set([...animatedMarkers.value, ...annotationIds])
       enterTimer = null
     }, ENTER_STAGGER_DURATION)
   }

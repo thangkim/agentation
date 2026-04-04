@@ -55,6 +55,7 @@ import designStyles from '../styles/design-mode.module.scss'
 import toolbarStyles from '../styles/toolbar.module.scss'
 import { useOverlayInteraction } from '../composables/use-overlay-interaction'
 import { parseComputedStylesString } from '../utils/element-identification'
+import { VERSION } from '../index'
 import type { CSSProperties } from 'vue'
 
 // ─── Props ────────────────────────────────────────────────────────────────────
@@ -221,6 +222,7 @@ const actions = useOrchestratorActions({
   onSubmit: (output, list) => emit('submit', output, list),
   closeDesignMode: design.closeDesignMode,
   clearStrokes: draw.clearStrokes,
+  resetStashes: design.resetStashes,
   designClearSignal: design.designClearSignal,
   rearrangeClearSignal: design.rearrangeClearSignal,
 })
@@ -394,6 +396,16 @@ const {
     !draw.isDrawMode.value &&
     !pendingAnnotation.value &&
     !actions.editingAnnotation.value,
+  isBlockingInteractions: () => isActive.value && settings.value.blockInteractions,
+  hasPopup: () => !!pendingAnnotation.value || !!actions.editingAnnotation.value,
+  onShakePopup: () => {
+    // Trigger CSS shake animation on the visible popup
+    const popup = document.querySelector('[data-annotation-popup]') as HTMLElement | null
+    if (popup) {
+      popup.classList.add('shake')
+      setTimeout(() => popup.classList.remove('shake'), 400)
+    }
+  },
   getScrollY: () => scrollY.value,
   getVueMode: () => {
     if (!settings.value.vueEnabled) return 'off'
@@ -575,6 +587,7 @@ function handleWireframeStartOver() {
   design.designClearSignal.value += 1
   design.rearrangeState.value = { sections: [], originalOrder: [], detectedAt: Date.now() }
   design.wireframePurpose.value = ''
+  design.resetStashes()
   clearWireframeState(pathname)
 }
 
@@ -826,6 +839,8 @@ onMounted(() => {
         :design-placement-count="design.designPlacements.value.length"
         :rearrange-section-count="design.rearrangeState.value?.sections?.length ?? 0"
         :blank-canvas="design.blankCanvas.value"
+        :draw-stroke-count="draw.drawStrokes.value.length"
+        :version="VERSION"
       >
         <!-- Layout Mode Palette (React 3852-3984) — must be inside toolbar for CSS positioning -->
         <DesignPalette
@@ -850,7 +865,7 @@ onMounted(() => {
 
       <!-- Markers layer (React 4183-4223) — rendered BEFORE overlay, flat sibling -->
       <div :class="toolbarStyles.markersLayer" data-feedback-toolbar>
-        <template v-if="markers.markersVisible.value && showMarkers">
+        <template v-if="markers.markersVisible.value">
           <AnnotationMarker
             v-for="(annotation, layerIdx) in visibleAnnotations.filter(a => !a.isFixed)"
             :key="annotation.id"
@@ -884,7 +899,7 @@ onMounted(() => {
 
       <!-- Fixed markers layer (React 4225-4265) -->
       <div :class="toolbarStyles.fixedMarkersLayer" data-feedback-toolbar>
-        <template v-if="markers.markersVisible.value && showMarkers">
+        <template v-if="markers.markersVisible.value">
           <AnnotationMarker
             v-for="(annotation, layerIdx) in visibleAnnotations.filter(a => a.isFixed)"
             :key="annotation.id"

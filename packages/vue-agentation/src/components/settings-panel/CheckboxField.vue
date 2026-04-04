@@ -3,6 +3,8 @@
 // CheckboxField — labeled checkbox with optional tooltip
 // =============================================================================
 
+defineOptions({ inheritAttrs: false })
+
 import { useId } from 'vue'
 import styles from '../../styles/checkbox.module.scss'
 import HelpTooltip from './HelpTooltip.vue'
@@ -21,7 +23,7 @@ const id = useId()
 </script>
 
 <template>
-  <div :class="styles.checkboxFieldRow">
+  <div :class="styles.checkboxFieldRow" v-bind="$attrs">
     <!-- Checkbox widget: hidden input + animated checkmark SVG -->
     <div :class="styles.checkboxContainer">
       <input

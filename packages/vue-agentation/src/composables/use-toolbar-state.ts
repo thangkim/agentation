@@ -116,7 +116,7 @@ export function useToolbarState() {
   const mode = ref<AgentationMode>('idle')
   const isToolbarHidden = ref(loadToolbarHidden())
   const isToolbarHiding = ref(false)
-  const settings = ref<ToolbarSettings>(DEFAULT_SETTINGS)
+  const settings = ref<ToolbarSettings>(loadSettings())
   const isDarkMode = ref(true)
 
   // Derived: current accent color object
@@ -128,7 +128,6 @@ export function useToolbarState() {
   let mounted = false
   onMounted(() => {
     injectColorTokens()
-    settings.value = loadSettings()
     mounted = true
 
     // Load theme preference

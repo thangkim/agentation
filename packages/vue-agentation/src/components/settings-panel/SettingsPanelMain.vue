@@ -63,7 +63,7 @@ const showMcpNavIndicator = computed(
             <!-- Sun icon (dark mode active) -->
             <svg v-if="isDarkMode" width="20" height="20" viewBox="0 0 20 20" fill="none">
               <path d="M9.99999 12.7082C11.4958 12.7082 12.7083 11.4956 12.7083 9.99984C12.7083 8.50407 11.4958 7.2915 9.99999 7.2915C8.50422 7.2915 7.29166 8.50407 7.29166 9.99984C7.29166 11.4956 8.50422 12.7082 9.99999 12.7082Z" stroke="currentColor" stroke-width="1.25"/>
-              <path d="M10 5V3.75M10 16.25V15M5 10H3.75M16.25 10H15M6.46 6.46L5.58 5.58M14.42 14.42L13.54 13.54M13.54 6.46L14.42 5.58M5.58 14.42L6.46 13.54" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
+              <path d="M10 5V3.75M10 16.25V15M5 10H3.75M16.25 10H15M6.46 6.46L5.58 5.58M14.42 14.42L13.54 13.54M13.54 6.46L14.42 5.58M5.58 14.42L6.46 13.54" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
             <!-- Moon icon (light mode active) -->
             <svg v-else width="20" height="20" viewBox="0 0 20 20" fill="none">
@@ -146,6 +146,7 @@ const showMcpNavIndicator = computed(
     <!-- Checkbox fields -->
     <div :class="styles.settingsSection">
       <CheckboxField
+        class="checkbox-field"
         label="Clear on copy/send"
         :checked="settings.autoClearAfterCopy"
         tooltip="Automatically clear annotations after copying"

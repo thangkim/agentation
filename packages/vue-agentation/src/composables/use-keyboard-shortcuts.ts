@@ -94,19 +94,19 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     // Escape — priority chain (always fires, even while typing)
     // -------------------------------------------------------------------------
     if (e.key === 'Escape') {
-      // 1. Close settings panel first
-      if (showSettings.value) {
-        setShowSettings(false)
-        return
-      }
-      // 2. Exit design component selection
+      // 1. Exit design component selection
       if (isDesignMode.value && activeDesignComponent.value) {
         clearActiveDesignComponent()
         return
       }
-      // 3. Exit design mode
+      // 2. Exit design mode
       if (isDesignMode.value) {
         closeDesignMode()
+        return
+      }
+      // 3. Close settings panel (after design mode — matches React priority)
+      if (showSettings.value) {
+        setShowSettings(false)
         return
       }
       // 4. Exit draw mode
