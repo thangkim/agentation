@@ -9,11 +9,17 @@
 
 import { ref, watch, onMounted } from 'vue'
 import type { Ref } from 'vue'
-import type { ComponentType, DesignPlacement } from '../utils/design-mode-types'
+import type { ComponentType, DesignPlacement, RearrangeState } from '../utils/design-mode-types'
 import {
   loadDesignPlacements,
   saveDesignPlacements,
   clearDesignPlacements,
+  loadRearrangeState,
+  saveRearrangeState,
+  clearRearrangeState,
+  loadWireframeState,
+  saveWireframeState,
+  clearWireframeState,
 } from '../utils/storage'
 
 // Re-export for consumers that imported from here
@@ -39,6 +45,15 @@ export function useDesignMode(options: {
 
   // Blank canvas / wireframe mode
   const blankCanvas = ref(false)
+  const wireframePurpose = ref('')
+
+  // Rearrange state
+  const rearrangeState = ref<RearrangeState | null>(null)
+  let rearrangeLoaded = false
+
+  // Stash explore/wireframe state for full isolation (React 452-453)
+  let exploreStash: { rearrange: RearrangeState | null; placements: DesignPlacement[] } = { rearrange: null, placements: [] }
+  let wireframeStash: { rearrange: RearrangeState | null; placements: DesignPlacement[] } = { rearrange: null, placements: [] }
 
   // Clear/deselect signals — bump to broadcast to child overlays
   const designClearSignal = ref(0)
@@ -76,6 +91,62 @@ export function useDesignMode(options: {
     },
     { deep: true },
   )
+
+  // Load rearrange state from localStorage on mount
+  onMounted(() => {
+    if (!rearrangeLoaded) {
+      rearrangeLoaded = true
+      const stored = loadRearrangeState<RearrangeState>(pathname)
+      if (stored) {
+        // Migrate old state that lacks currentRect
+        const migrated = {
+          ...stored,
+          sections: stored.sections.map((s: any) => ({
+            ...s,
+            currentRect: s.currentRect ?? { ...s.originalRect },
+          })),
+        }
+        rearrangeState.value = migrated
+      }
+    }
+
+    // Load wireframe stash
+    const wireStored = loadWireframeState<RearrangeState>(pathname)
+    if (wireStored) {
+      wireframeStash = {
+        rearrange: wireStored.rearrange ?? null,
+        placements: (wireStored.placements || []) as DesignPlacement[],
+      }
+      if ((wireStored as any).purpose) wireframePurpose.value = (wireStored as any).purpose
+    }
+  })
+
+  // Save rearrange state (only explore-mode data)
+  watch(rearrangeState, (state) => {
+    if (!rearrangeLoaded || blankCanvas.value) return
+    if (state) { saveRearrangeState(pathname, state) } else { clearRearrangeState(pathname) }
+  }, { deep: true })
+
+  // ---------------------------------------------------------------------------
+  // Wireframe stash/restore (React 3888-3903)
+  // ---------------------------------------------------------------------------
+
+  function toggleBlankCanvas(on: boolean) {
+    const emptyRearrange: RearrangeState = { sections: [], originalOrder: [], detectedAt: Date.now() }
+    if (on) {
+      // Entering wireframe: stash explore state, restore wireframe state
+      exploreStash = { rearrange: rearrangeState.value, placements: designPlacements.value }
+      rearrangeState.value = wireframeStash.rearrange || emptyRearrange
+      designPlacements.value = wireframeStash.placements
+      activeDesignComponent.value = null
+    } else {
+      // Leaving wireframe: stash wireframe state, restore explore state
+      wireframeStash = { rearrange: rearrangeState.value, placements: designPlacements.value }
+      rearrangeState.value = exploreStash.rearrange || emptyRearrange
+      designPlacements.value = exploreStash.placements
+    }
+    blankCanvas.value = on
+  }
 
   // ---------------------------------------------------------------------------
   // Mode transitions
@@ -145,6 +216,8 @@ export function useDesignMode(options: {
     designPlacements,
     activeDesignComponent,
     blankCanvas,
+    wireframePurpose,
+    rearrangeState,
     designClearSignal,
     designDeselectSignal,
     rearrangeClearSignal,
@@ -152,6 +225,7 @@ export function useDesignMode(options: {
     enterDesignMode,
     closeDesignMode,
     toggleDesignMode,
+    toggleBlankCanvas,
     addPlacement,
     updatePlacement,
     removePlacement,

@@ -17,8 +17,8 @@ import type { AgentationInspector } from '../extension-api'
 import { AGENTATION_KEY } from '../extension-api'
 import type { VueComponentMode } from '../utils/generate-output'
 import { OUTPUT_TO_VUE_MODE } from '../utils/generate-output'
-import { unfreeze as unfreezeAll } from '../utils/freeze-animations'
-import { originalSetTimeout } from '../utils/freeze-animations'
+import { unfreeze as unfreezeAll, originalSetTimeout } from '../utils/freeze-animations'
+import { identifyElement, getNearbyText, getElementClasses } from '../utils/element-identification'
 
 // Composables
 import { useToolbarState, type ToolbarSettings, COLOR_OPTIONS } from '../composables/use-toolbar-state'
@@ -35,6 +35,9 @@ import { useCursorOverride } from '../composables/use-cursor-override'
 import { useOrchestratorActions, isValidUrl } from '../composables/use-orchestrator-actions'
 import type { PendingAnnotation } from '../composables/use-annotations'
 import type { HoverInfo } from '../composables/use-overlay-interaction'
+import { useModifierTracking } from '../composables/use-modifier-tracking'
+import { useShadowAnnotationSync } from '../composables/use-shadow-annotation-sync'
+import { useRearrangeDomTransforms } from '../composables/use-rearrange-dom-transforms'
 
 // Child components
 import AgentationToolbar from './AgentationToolbar.vue'
@@ -45,6 +48,12 @@ import DrawCanvas from './DrawCanvas.vue'
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 
+export type DemoAnnotation = {
+  selector: string
+  comment: string
+  selectedText?: string
+}
+
 export interface AgentationProps {
   copyToClipboard?: boolean
   endpoint?: string
@@ -52,10 +61,18 @@ export interface AgentationProps {
   webhookUrl?: string
   class?: string
   inspectors?: AgentationInspector[]
+  /** Demo annotations — auto-created on specified CSS selectors */
+  demoAnnotations?: DemoAnnotation[]
+  /** Delay before demo mode starts (ms) */
+  demoDelay?: number
+  /** Enable demo mode */
+  enableDemoMode?: boolean
 }
 
 const props = withDefaults(defineProps<AgentationProps>(), {
   copyToClipboard: true,
+  demoDelay: 1000,
+  enableDemoMode: false,
 })
 
 const emit = defineEmits<{
@@ -128,6 +145,23 @@ const serverSync = useServerSync({
 // Custom cursor
 useCursorOverride(isActive)
 
+// Rearrange DOM transforms (React 1510-1613) — elevate captured elements
+useRearrangeDomTransforms({
+  rearrangeState: design.rearrangeState,
+  isDesignMode: design.isDesignMode,
+  designOverlayExiting: design.designOverlayExiting,
+  isActive,
+})
+
+// Shadow annotation sync (React 1339-1508) — syncs placements/rearrange to server
+useShadowAnnotationSync({
+  designPlacements: design.designPlacements,
+  rearrangeState: design.rearrangeState,
+  endpoint: props.endpoint,
+  currentSessionId: serverSync.currentSessionId,
+  pathname,
+})
+
 // ─── Orchestrator actions ────────────────────────────────────────────────────
 
 const actions = useOrchestratorActions({
@@ -140,8 +174,8 @@ const actions = useOrchestratorActions({
   isDesignMode: design.isDesignMode,
   blankCanvas: design.blankCanvas,
   designPlacements: design.designPlacements,
-  rearrangeState: ref(null), // TODO: wire rearrange state from design composable
-  wireframePurpose: ref(''),
+  rearrangeState: design.rearrangeState,
+  wireframePurpose: design.wireframePurpose,
   drawStrokes: draw.drawStrokes,
   drawCanvasRef: draw.drawCanvasRef,
   currentSessionId: serverSync.currentSessionId,
@@ -202,6 +236,42 @@ onMounted(() => {
   }
 })
 
+// Demo mode (React 1144-1195)
+onMounted(() => {
+  if (!props.enableDemoMode || !props.demoAnnotations?.length) return
+  if (annotations.value.length > 0) return
+
+  const timeoutIds: ReturnType<typeof originalSetTimeout>[] = []
+
+  timeoutIds.push(originalSetTimeout(() => { isActive.value = true }, props.demoDelay - 200))
+
+  props.demoAnnotations.forEach((demo, index) => {
+    const delay = props.demoDelay + index * 300
+    timeoutIds.push(originalSetTimeout(() => {
+      const element = document.querySelector(demo.selector) as HTMLElement
+      if (!element) return
+      const rect = element.getBoundingClientRect()
+      const { name, path } = identifyElement(element)
+      const newAnnotation: Annotation = {
+        id: `demo-${Date.now()}-${index}`,
+        x: ((rect.left + rect.width / 2) / window.innerWidth) * 100,
+        y: rect.top + rect.height / 2 + window.scrollY,
+        comment: demo.comment,
+        element: name,
+        elementPath: path,
+        timestamp: Date.now(),
+        selectedText: demo.selectedText,
+        boundingBox: { x: rect.left, y: rect.top + window.scrollY, width: rect.width, height: rect.height },
+        nearbyText: getNearbyText(element),
+        cssClasses: getElementClasses(element),
+      }
+      annotations.value = [...annotations.value, newAnnotation]
+    }, delay))
+  })
+
+  onUnmounted(() => { timeoutIds.forEach(clearTimeout) })
+})
+
 // Reset state when deactivating (React 1770-1784)
 watch(isActive, (active) => {
   if (!active) {
@@ -219,6 +289,7 @@ onUnmounted(() => { unfreezeAll() })
 
 // ─── Keyboard shortcuts ──────────────────────────────────────────────────────
 
+const pendingMultiSelectCount = ref(0)
 const hasValidWebhookComputed = computed(() =>
   isValidUrl(settings.value.webhookUrl) || isValidUrl(props.webhookUrl || ''),
 )
@@ -229,12 +300,12 @@ useKeyboardShortcuts({
   isDesignMode: design.isDesignMode,
   showSettings: actions.showSettings,
   pendingAnnotation,
-  pendingMultiSelectCount: ref(0), // TODO: wire from overlay
+  pendingMultiSelectCount,
   activeDesignComponent: design.activeDesignComponent,
   lastDeletedAnnotation: annotationStore.lastDeletedAnnotation,
   annotationCount: computed(() => annotations.value.length),
   designPlacementCount: computed(() => design.designPlacements.value.length),
-  hasRearrangeState: computed(() => false), // TODO: wire rearrange
+  hasRearrangeState: computed(() => !!design.rearrangeState.value),
   sendState: actions.sendState,
   hasValidWebhook: hasValidWebhookComputed,
   deactivate: actions.deactivate,
@@ -244,7 +315,7 @@ useKeyboardShortcuts({
   closeDesignMode: design.closeDesignMode,
   clearActiveDesignComponent: () => { design.activeDesignComponent.value = null },
   setShowSettings: (val: boolean) => { actions.showSettings.value = val },
-  clearPendingMultiSelect: () => { /* TODO */ },
+  clearPendingMultiSelect: () => { pendingMultiSelectCount.value = 0 },
   undoLastDelete: annotationStore.undoLastDelete,
   toggleFreeze,
   toggleMarkers: () => { showMarkers.value = !showMarkers.value },
@@ -252,6 +323,15 @@ useKeyboardShortcuts({
   clearAll: actions.clearAll,
   sendToWebhook: actions.sendToWebhook,
   cancelAnnotation: actions.cancelAnnotation,
+})
+
+// ─── Modifiers tracking for cmd+shift multi-select (React 2080-2123) ─────────
+
+useModifierTracking({
+  isActive,
+  pendingMultiSelectCount,
+  onModifiersReleased: () => { pendingMultiSelectCount.value = 0 },
+  clearPendingMultiSelect: () => { pendingMultiSelectCount.value = 0 },
 })
 
 // ─── Overlay event handlers ──────────────────────────────────────────────────
