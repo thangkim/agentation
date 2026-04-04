@@ -445,8 +445,10 @@ const {
   onHover: (info) => { hoverInfo.value = info },
   onHoverPosition: (x, y) => { hoverPosition.value = { x, y } },
   onClickElement: (pending) => {
-    // Always capture target for inspect panel — works whether inspect is open or not
-    if (pending.targetElement) {
+    // Capture target for inspect — but clear on multi-select (not supported)
+    if (pending.isMultiSelect) {
+      inspectedElement.value = null
+    } else if (pending.targetElement) {
       inspectedElement.value = pending.targetElement
     }
     annotationStore.setPendingAnnotation(pending)
@@ -457,9 +459,9 @@ watch(
   () => pendingMultiSelectElements.value.length,
   (count) => {
     pendingMultiSelectCount.value = count
-    // Close inspect during multi-select (no sense inspecting multiple elements)
-    if (count > 0 && showInspect.value) {
-      showInspect.value = false
+    // Clear inspected element during multi-select (keep panel open for message)
+    if (count > 0) {
+      inspectedElement.value = null
     }
   },
   { immediate: true },
@@ -913,7 +915,7 @@ onMounted(() => {
 
         <!-- Inspect panel slot — forwarded from Agentation's own #inspect-panel slot -->
         <template #inspect-panel>
-          <slot name="inspect-panel" :is-open="showInspect" :element="inspectedElement" :close="() => { showInspect = false }" />
+          <slot name="inspect-panel" :is-open="showInspect" :element="inspectedElement" :close="() => { showInspect = false }" :is-multi-select="pendingMultiSelectElements.length > 0 || !!pendingAnnotation?.isMultiSelect" />
         </template>
       </AgentationToolbar>
 
