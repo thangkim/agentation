@@ -360,6 +360,7 @@ const rollingSuffixChanged = computed(
           :value="wireframePurpose"
           rows="2"
           @input="handleWireframePurposeChange"
+          @keydown.stop
         />
       </div>
     </div>
@@ -375,6 +376,7 @@ const rollingSuffixChanged = computed(
             placeholder="Search components..."
             :value="searchQuery"
             @input="searchQuery = ($event.target as HTMLInputElement).value"
+            @keydown.stop
           />
         </div>
       </div>

@@ -182,6 +182,7 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
       e.preventDefault()
       if (isDrawMode.value) setIsDrawMode(false)
       if (showSettings.value) setShowSettings(false)
+      if (showInspect?.value) toggleInspect() // close inspect panel before toggling
       if (pendingAnnotation.value) cancelAnnotation()
       toggleDesignMode()
       return
@@ -190,6 +191,9 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     // "I" — toggle inspect panel
     if (e.key === 'i' || e.key === 'I') {
       e.preventDefault()
+      if (showSettings.value) setShowSettings(false) // close settings panel
+      if (isDesignMode.value) closeDesignMode() // close design mode
+      if (isDrawMode.value) setIsDrawMode(false) // close draw mode
       toggleInspect()
       return
     }
