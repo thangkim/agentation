@@ -65,7 +65,7 @@ type PendingMultiSelectItem = {
 // Constants
 // ---------------------------------------------------------------------------
 
-const DRAG_THRESHOLD = 6 // px — distance before a mousedown is treated as drag
+const DRAG_THRESHOLD = 8 // px — distance before a mousedown is treated as drag (matches React)
 const ELEMENT_UPDATE_THROTTLE = 50 // ms — throttles drag preview detection
 const SCROLL_COOL_DOWN = 150 // ms after scroll before hover resumes
 
@@ -313,37 +313,49 @@ export function useOverlayInteraction(options: {
       }
     })
 
-    const filtered = Array.from(candidateElements).filter((el) => {
+    // Match React's approach: filter candidates, then deduplicate by geometric
+    // rect containment (not DOM hierarchy) to handle absolute/fixed children correctly
+    const allMatching: DOMRect[] = []
+
+    for (const el of candidateElements) {
       if (
         closestCrossingShadow(el, '[data-feedback-toolbar]') ||
         closestCrossingShadow(el, '[data-annotation-marker]') ||
         closestCrossingShadow(el, '[data-control-panel]')
       ) {
-        return false
+        continue
       }
 
       const rect = el.getBoundingClientRect()
       if (rect.width > window.innerWidth * 0.8 && rect.height > window.innerHeight * 0.5) {
-        return false
+        continue
       }
-      if (rect.width < 10 || rect.height < 10) return false
-      if (!intersectsBox(rect, left, top, right, bottom)) return false
-      return isPreviewMeaningfulElement(el)
-    })
+      if (rect.width < 10 || rect.height < 10) continue
+      if (!intersectsBox(rect, left, top, right, bottom)) continue
+      if (!isPreviewMeaningfulElement(el)) continue
 
-    const leafElements = filtered.filter(
-      (el) => !filtered.some((other) => other !== el && el.contains(other)),
-    )
-
-    return leafElements.map((el) => {
-      const rect = el.getBoundingClientRect()
-      return {
-        x: rect.left,
-        y: rect.top,
-        width: rect.width,
-        height: rect.height,
+      // Geometric dedup: skip if an existing rect fully contains this one
+      let dominated = false
+      for (const existingRect of allMatching) {
+        if (
+          existingRect.left <= rect.left &&
+          existingRect.right >= rect.right &&
+          existingRect.top <= rect.top &&
+          existingRect.bottom >= rect.bottom
+        ) {
+          dominated = true
+          break
+        }
       }
-    })
+      if (!dominated) allMatching.push(rect)
+    }
+
+    return allMatching.map((rect) => ({
+      x: rect.left,
+      y: rect.top,
+      width: rect.width,
+      height: rect.height,
+    }))
   }
 
   function getFinalDragElements(
@@ -480,7 +492,9 @@ export function useOverlayInteraction(options: {
     if (!mayStartDrag) return
     const dx = e.clientX - mouseDownX
     const dy = e.clientY - mouseDownY
-    if (Math.hypot(dx, dy) > DRAG_THRESHOLD && !isDragging.value) {
+    const distanceSq = dx * dx + dy * dy
+    const thresholdSq = DRAG_THRESHOLD * DRAG_THRESHOLD
+    if (distanceSq >= thresholdSq && !isDragging.value) {
       startDrag(mouseDownX, mouseDownY)
       e.preventDefault()
     }
@@ -511,7 +525,7 @@ export function useOverlayInteraction(options: {
       const dx = e.clientX - mouseDownX
       const dy = e.clientY - mouseDownY
       const selection = window.getSelection()
-      if (Math.hypot(dx, dy) < DRAG_THRESHOLD && (!selection || selection.isCollapsed)) {
+      if ((dx * dx + dy * dy) < DRAG_THRESHOLD * DRAG_THRESHOLD && (!selection || selection.isCollapsed)) {
         handleClick(e)
       }
     }
@@ -698,8 +712,7 @@ export function useOverlayInteraction(options: {
     const rect = dragRectStyle()
     if (dragRectRef.value) {
       const el = dragRectRef.value
-      el.style.left = `${rect.x}px`
-      el.style.top = `${rect.y}px`
+      el.style.transform = `translate(${rect.x}px, ${rect.y}px)`
       el.style.width = `${rect.width}px`
       el.style.height = `${rect.height}px`
     }

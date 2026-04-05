@@ -561,7 +561,7 @@ const hoveredAnnotation = computed(() =>
 )
 const dragRectCssStyle = computed((): CSSProperties => {
   const r = overlayDragRectStyle()
-  return { left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px` }
+  return { transform: `translate(${r.x}px, ${r.y}px)`, width: `${r.width}px`, height: `${r.height}px` }
 })
 
 // Overlay helper functions
