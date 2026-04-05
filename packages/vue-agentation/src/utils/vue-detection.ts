@@ -15,47 +15,100 @@
 //   - vuejs/devtools component/utils: getInstanceName(), getComponentTypeName()
 // =============================================================================
 
+/**
+ * Default exact names to always skip (Vue/Nuxt internals)
+ * Mirrors React's DEFAULT_SKIP_EXACT but for Vue ecosystem
+ */
 const DEFAULT_SKIP_EXACT = new Set([
+  // Vue core internals
   'Fragment',
   'Suspense',
   'Transition',
   'TransitionGroup',
   'KeepAlive',
   'Teleport',
+  'BaseTransition',
+  'App',
+  'Root',
+  // Vue Router
   'Router',
   'RouterView',
   'RouterLink',
+  // Nuxt core - exact component names
   'NuxtPage',
   'NuxtLayout',
   'NuxtLoadingIndicator',
   'NuxtRouteAnnouncer',
-  'ClientOnly',
-  'BaseTransition',
   'NuxtRoot',
-  'App',
-  'Root',
+  'NuxtWelcome',
+  'NuxtErrorBoundary',
+  'NuxtIsland',
+  'NuxtLink',
+  'ClientOnly',
+  'ServerPlaceholder',
+  'DevOnly',
+  // Nuxt layout internals
+  'LayoutLoader',
+  'LayoutProvider',
+  'Default',        // Nuxt default layout wrapper
+  'default',        // lowercase variant
+  // Framework internals
+  'Component',
+  'PureComponent',
+  'Profiler',
+  'StrictMode',
+  'ErrorBoundaryHandler',
+  'HotReload',
+  'Hot',
+  'Anonymous',
 ])
 
+/**
+ * Default patterns for Vue/Nuxt framework internals
+ * These filter out components that are infrastructure, not user-defined
+ */
 const DEFAULT_SKIP_PATTERNS: RegExp[] = [
-  /Boundary$/,
-  /BoundaryHandler$/,
-  /Provider$/,
-  /Consumer$/,
-  /^(Inner|Outer)/,
-  /Router$/,
-  /^Client(Page|Segment|Root)/,
-  /^Segment(ViewNode|Node)$/,
-  /^LayoutSegment/,
-  /^Server(Root|Component|Render)/,
-  /^RSC/,
-  /Context$/,
-  /^Hot(Reload)?$/,
-  /^(Dev|Vue)(Overlay|Tools|Root)/,
-  /Overlay$/,
-  /Handler$/,
-  /^With[A-Z]/,
-  /Wrapper$/,
-  /^Root$/,
+  // Vue internals
+  /^(Inner|Outer)/,           // InnerLayoutRouter, OuterWrapper
+  /^Base[A-Z]/,               // BaseTransition, BaseComponent
+  /Provider$/,                // ThemeProvider, ConfigProvider
+  /Context$/,                 // LayoutContext, AppContext
+  /^Hot(Reload)?$/,           // HotReload
+  /Wrapper$/,                 // Generic wrappers
+  /^Root$/,                   // Root component
+
+  // Nuxt internals
+  /^Nuxt/i,                   // NuxtPage, NuxtLayout, nuxt-root, etc. (case-insensitive)
+  /^Lazy[A-Z]/,               // LazyComponent, LazyImage (Nuxt lazy loading)
+  /^__nuxt/i,                 // __nuxt_component_*
+  /^Island/,                  // IslandRenderer, IslandFallback
+  /^ServerOnly/,              // ServerOnly wrapper
+  /^ClientOnly/,              // ClientOnly wrapper (also in exact)
+  /^DevOnly/,                 // DevOnly wrapper
+  /^Error(Boundary|Handler)/, // ErrorBoundary, ErrorHandler
+  /Boundary$/,                // NuxtErrorBoundary, etc.
+  /BoundaryHandler$/,         // ErrorBoundaryHandler
+  /Loader$/,                  // LayoutLoader, AsyncLoader, etc.
+  /^Layout[A-Z]/,             // LayoutLoader, LayoutProvider, LayoutWrapper
+
+  // Vue Router internals
+  /Router$/,                  // AppRouter, VueRouter
+  /^Router[A-Z]/,             // RouterView, RouterLink (also in exact)
+
+  // Vue DevTools
+  /^(Dev|Vue)(Overlay|Tools|Root)/, // DevTools, VueDevOverlay
+  /Overlay$/,                 // ErrorOverlay, DevOverlay
+
+  // Common patterns
+  /Handler$/,                 // ScrollHandler, FocusHandler
+  /^With[A-Z]/,               // withAuth, WithLayout (HOCs)
+  /^Async[A-Z]/,              // AsyncComponent, AsyncWrapper
+  /^Suspense/,                // SuspenseWrapper, SuspenseBoundary
+  /^Teleport/,                // TeleportWrapper
+  /^Keep[A-Z]/,               // KeepAlive wrapper variations
+  /^Transition[A-Z]/,         // TransitionGroup, TransitionRoot
+  /^Anonymous/,               // Anonymous components
+  /^_/,                       // Internal components starting with _
 ]
 
 const DEFAULT_USER_PATTERNS: RegExp[] = [

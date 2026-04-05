@@ -14,11 +14,12 @@ export const OUTPUT_TO_VUE_MODE: Record<OutputDetailLevel, VueComponentMode> = {
 export const OUTPUT_DETAIL_OPTIONS: {
   value: OutputDetailLevel
   label: string
+  description?: string
 }[] = [
-  { value: 'compact', label: 'Compact' },
-  { value: 'standard', label: 'Standard' },
-  { value: 'detailed', label: 'Detailed' },
-  { value: 'forensic', label: 'Forensic' },
+  { value: 'compact', label: 'Compact', description: 'No Vue component data' },
+  { value: 'standard', label: 'Standard', description: 'User components, hides internals' },
+  { value: 'detailed', label: 'Focused', description: 'Only CSS-correlated components' },
+  { value: 'forensic', label: 'Forensic', description: 'All components + debug info' },
 ]
 
 export type CssChangeSummary = {
