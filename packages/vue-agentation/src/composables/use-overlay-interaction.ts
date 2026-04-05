@@ -358,37 +358,104 @@ export function useOverlayInteraction(options: {
     }))
   }
 
+  function isFinalExcluded(el: HTMLElement): boolean {
+    return !!(
+      closestCrossingShadow(el, '[data-feedback-toolbar]') ||
+      closestCrossingShadow(el, '[data-annotation-marker]') ||
+      closestCrossingShadow(el, '[data-control-panel]')
+    )
+  }
+
+  function isFinalSizeOk(el: HTMLElement, rect: DOMRect): boolean {
+    if (rect.width > window.innerWidth * 0.8 && rect.height > window.innerHeight * 0.5) return false
+    if (rect.width < 10 || rect.height < 10) return false
+    return true
+  }
+
   function getFinalDragElements(
     left: number,
     top: number,
     right: number,
     bottom: number,
   ): Array<{ element: HTMLElement; rect: DOMRect }> {
-    const allMatching: Array<{ element: HTMLElement; rect: DOMRect }> = []
+    // Use same candidate gathering as the preview (elementsFromPoint sampling
+    // + querySelectorAll with broad selector) so the final selection matches
+    // what the user saw highlighted during drag
+    const candidateElements = new Set<HTMLElement>()
+    const midX = (left + right) / 2
+    const midY = (top + bottom) / 2
+    const points = [
+      [left, top], [right, top], [left, bottom], [right, bottom],
+      [midX, midY], [midX, top], [midX, bottom], [left, midY], [right, midY],
+    ] as const
 
-    document.querySelectorAll(DRAG_FINAL_SELECTOR).forEach((el) => {
+    for (const [x, y] of points) {
+      for (const el of document.elementsFromPoint(x, y)) {
+        if (el instanceof HTMLElement) candidateElements.add(el)
+      }
+    }
+
+    document.querySelectorAll(DRAG_NEARBY_SELECTOR).forEach((el) => {
       if (!(el instanceof HTMLElement)) return
-      if (
-        closestCrossingShadow(el, '[data-feedback-toolbar]') ||
-        closestCrossingShadow(el, '[data-annotation-marker]') ||
-        closestCrossingShadow(el, '[data-control-panel]')
-      ) {
-        return
-      }
-
       const rect = el.getBoundingClientRect()
-      if (rect.width > window.innerWidth * 0.8 && rect.height > window.innerHeight * 0.5) {
-        return
-      }
-      if (rect.width < 10 || rect.height < 10) return
-      if (intersectsBox(rect, left, top, right, bottom)) {
-        allMatching.push({ element: el, rect })
+      const centerX = rect.left + rect.width / 2
+      const centerY = rect.top + rect.height / 2
+      if (
+        (centerX >= left && centerX <= right && centerY >= top && centerY <= bottom) ||
+        (() => {
+          const ox = Math.min(rect.right, right) - Math.max(rect.left, left)
+          const oy = Math.min(rect.bottom, bottom) - Math.max(rect.top, top)
+          const area = rect.width * rect.height
+          return ox > 0 && oy > 0 && area > 0 && (ox * oy) / area > 0.5
+        })()
+      ) {
+        candidateElements.add(el)
       }
     })
 
-    return allMatching.filter(
-      ({ element }) => !allMatching.some(({ element: other }) => other !== element && element.contains(other)),
-    )
+    // Filter and classify candidates (same logic as preview)
+    const allMatching: Array<{ element: HTMLElement; rect: DOMRect }> = []
+
+    for (const el of candidateElements) {
+      if (isFinalExcluded(el)) continue
+      const rect = el.getBoundingClientRect()
+      if (!isFinalSizeOk(el, rect)) continue
+      if (!intersectsBox(rect, left, top, right, bottom)) continue
+
+      const tagName = el.tagName
+      if (DRAG_PREVIEW_MEANINGFUL_TAGS.has(tagName)) {
+        allMatching.push({ element: el, rect })
+        continue
+      }
+
+      if (tagName === 'DIV' || tagName === 'SPAN') {
+        if (el.textContent && el.textContent.trim().length > 0) {
+          allMatching.push({ element: el, rect })
+        }
+      }
+    }
+
+    // Dedup: remove elements whose parent is also matched.
+    // Exception: keep interactive divs (cursor:pointer) as atomic units —
+    // their children are removed instead.
+    const interactiveParents = new Set<HTMLElement>()
+    for (const { element: el } of allMatching) {
+      if ((el.tagName === 'DIV' || el.tagName === 'SPAN') &&
+          window.getComputedStyle(el).cursor === 'pointer') {
+        interactiveParents.add(el)
+      }
+    }
+
+    return allMatching.filter(({ element }) => {
+      // If inside an interactive parent, drop this child
+      for (const parent of interactiveParents) {
+        if (parent !== element && parent.contains(element)) return false
+      }
+      // Standard leaf filter for everything else
+      return !allMatching.some(
+        ({ element: other }) => other !== element && element.contains(other) && !interactiveParents.has(element),
+      )
+    })
   }
 
   // ---------------------------------------------------------------------------
