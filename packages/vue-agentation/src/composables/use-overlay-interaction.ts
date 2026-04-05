@@ -504,67 +504,195 @@ export function useOverlayInteraction(options: {
   }
 
   // ---------------------------------------------------------------------------
-  // Mouse down — begin drag or register click start
+  // Capture-phase click handler — 1:1 PORT OF REACT (lines 1926-2068)
+  // ---------------------------------------------------------------------------
+  // This is THE click handler that does EVERYTHING: blocking, shaking, multi-select,
+  // and annotation creation. Matches React exactly.
+
+  // Tracks whether a drag just finished so the click event that follows is swallowed
+  let justFinishedDrag = false
+
+  function handleCaptureClick(e: MouseEvent): void {
+    // React line 1931-1934: swallow click after drag
+    if (justFinishedDrag) {
+      justFinishedDrag = false
+      return
+    }
+
+    // React line 1937: use composedPath for shadow DOM
+    const target = (e.composedPath()[0] || e.target) as HTMLElement
+
+    // React lines 1939-1941: let toolbar/popup/marker clicks through
+    if (closestCrossingShadow(target, '[data-feedback-toolbar]')) return
+    if (closestCrossingShadow(target, '[data-annotation-popup]')) return
+    if (closestCrossingShadow(target, '[data-annotation-marker]')) return
+
+    // React lines 1943-1980: cmd+shift+click for multi-element selection
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && !hasPopup?.()) {
+      e.preventDefault()
+      e.stopPropagation()
+
+      const elementUnder = deepElementFromPoint(e.clientX, e.clientY)
+      if (!elementUnder) return
+
+      const { name: rawName, path } = identifyElement(elementUnder)
+      const presentation = getElementPresentation(elementUnder, rawName)
+
+      // Toggle: check if already selected
+      const existingIndex = pendingMultiSelectElements.value.findIndex(
+        (item) => item.element === elementUnder,
+      )
+
+      if (existingIndex >= 0) {
+        // Deselect
+        pendingMultiSelectElements.value = pendingMultiSelectElements.value.filter(
+          (_, i) => i !== existingIndex,
+        )
+      } else {
+        // Select
+        pendingMultiSelectElements.value = [
+          ...pendingMultiSelectElements.value,
+          {
+            element: elementUnder,
+            name: presentation.name,
+            path,
+            vueComponents: presentation.vueComponents,
+          },
+        ]
+      }
+      return
+    }
+
+    // React lines 1983-1986: check if target is interactive
+    const isInteractiveEl = closestCrossingShadow(
+      target,
+      "button, a, input, select, textarea, [role='button'], [onclick]",
+    )
+
+    // React lines 1988-1993: block interactions on interactive elements when enabled
+    if (isBlockingInteractions?.() && isInteractiveEl) {
+      e.preventDefault()
+      e.stopPropagation()
+      // Still fall through to create annotation
+    }
+
+    // React lines 1995-2002: if pendingAnnotation exists, shake popup
+    if (hasPopup?.()) {
+      if (isInteractiveEl && !isBlockingInteractions?.()) {
+        return // Let the native click through when blocking is off
+      }
+      e.preventDefault()
+      onShakePopup?.()
+      return
+    }
+
+    // React line 1928: only proceed when toolbar is active and not in draw/design mode
+    if (!isInteractive()) return
+
+    // React line 2013: prevent default on ALL page clicks
+    e.preventDefault()
+
+    // React lines 2015-2016: get element under cursor
+    const elementUnder = deepElementFromPoint(e.clientX, e.clientY)
+    if (!elementUnder) return
+
+    // React lines 2018-2022: identify element
+    const { name: rawName, path: elementPath } = identifyElement(elementUnder)
+    const presentation = getElementPresentation(elementUnder, rawName)
+    const rect = elementUnder.getBoundingClientRect()
+    const x = (e.clientX / window.innerWidth) * 100
+
+    // React lines 2025-2026: handle fixed positioning
+    const isFixed = isElementFixed(elementUnder)
+    const y = isFixed ? e.clientY : e.clientY + window.scrollY
+
+    // React lines 2028-2032: capture selected text
+    const selection = window.getSelection()
+    let selectedText: string | undefined
+    if (selection && selection.toString().trim().length > 0) {
+      selectedText = selection.toString().trim().slice(0, 500)
+    }
+
+    // React lines 2038-2062: create pending annotation
+    const pending: PendingAnnotation = {
+      x,
+      y,
+      clientY: e.clientY,
+      element: presentation.name,
+      elementPath,
+      selectedText,
+      boundingBox: {
+        x: rect.left,
+        y: isFixed ? rect.top : rect.top + window.scrollY,
+        width: rect.width,
+        height: rect.height,
+      },
+      isFixed,
+      ...buildElementMetadata(elementUnder),
+      targetElement: elementUnder,
+      cssSelector: getCssSelector(elementUnder),
+      vueComponents: presentation.vueComponents,
+    }
+
+    onClickElement(pending)
+    onHover(null)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mouse down — ONLY for drag initiation (React lines 2125-2188)
   // ---------------------------------------------------------------------------
 
   let mouseDownX = 0
   let mouseDownY = 0
-  let mayStartDrag = false
-  let textClickPending = false // Track text element clicks (skip drag, allow click)
+  let mouseDownPos: { x: number; y: number } | null = null
 
   function handleMouseDown(e: MouseEvent): void {
-    // Block interactions on native interactive elements (React lines 1983-2011)
-    if (isBlockingInteractions?.() && !hasPopup?.()) {
-      const t = ((e.composedPath()[0] || e.target) as HTMLElement)
-      if (isNativeInteractive(t) && !t.closest('[data-feedback-toolbar]') && !t.closest('[data-agentation-root]') && !t.closest('[data-control-panel]') && !t.closest('[data-control-panel-dropdown]')) {
-        e.preventDefault()
-        e.stopPropagation()
-      }
-    }
-
-    // Popup shake on second click while popup is open (React lines 1995-2002)
-    if (hasPopup?.()) {
-      const t = ((e.composedPath()[0] || e.target) as HTMLElement)
-      if (!t.closest('[data-annotation-popup]') && !t.closest('[data-feedback-toolbar]') && !t.closest('[data-control-panel]') && !t.closest('[data-control-panel-dropdown]')) {
-        onShakePopup?.()
-      }
-      return
-    }
-
+    // React line 2127: skip if popup open or not active
+    if (hasPopup?.()) return
     if (!isInteractive()) return
-    // Only left button
-    if (e.button !== 0) return
-    // Don't initiate drag/click if clicking a marker, popup, or toolbar element
-    const t = ((e.composedPath()[0] || e.target) as HTMLElement)
-    if (t.closest('[data-annotation-marker]') || t.closest('[data-annotation-popup]')) return
-    if (t.closest('[data-feedback-toolbar]') || t.closest('[data-agentation-root]') || t.closest('[data-control-panel]')) return
-    // Text elements: don't initiate drag (allow text selection), but track for click
-    if (TEXT_TAGS.has(t.tagName) || t.isContentEditable) {
-      mouseDownX = e.clientX
-      mouseDownY = e.clientY
-      textClickPending = true
+
+    // React line 2131: use composedPath for shadow DOM
+    const target = (e.composedPath()[0] || e.target) as HTMLElement
+
+    // React lines 2133-2135: skip toolbar/marker/popup
+    if (closestCrossingShadow(target, '[data-feedback-toolbar]')) return
+    if (closestCrossingShadow(target, '[data-annotation-marker]')) return
+    if (closestCrossingShadow(target, '[data-annotation-popup]')) return
+
+    // React lines 2137-2180: don't start drag on text elements - allow native text selection
+    if (TEXT_TAGS.has(target.tagName) || target.isContentEditable) {
       return
     }
 
+    // React line 2182-2183: prevent text selection during drag, store position
     e.preventDefault()
+    mouseDownPos = { x: e.clientX, y: e.clientY }
     mouseDownX = e.clientX
     mouseDownY = e.clientY
-    mayStartDrag = true
   }
 
+  // ---------------------------------------------------------------------------
+  // Mouse move — hover tracking + drag rect (React lines 2190-2310)
+  // ---------------------------------------------------------------------------
+
   function handleWindowMouseMove(e: MouseEvent): void {
-    // Hover tracking (was previously on overlay @mousemove; now window-level like React)
+    // Hover tracking
     handleMouseMove(e)
 
-    if (!mayStartDrag) return
-    const dx = e.clientX - mouseDownX
-    const dy = e.clientY - mouseDownY
-    const distanceSq = dx * dx + dy * dy
+    // React line 2195: no drag if no mousedown position
+    if (!mouseDownPos) return
+
+    // React lines 2197-2206: check threshold for drag start
+    const dx = e.clientX - mouseDownPos.x
+    const dy = e.clientY - mouseDownPos.y
+    const distance = dx * dx + dy * dy
     const thresholdSq = DRAG_THRESHOLD * DRAG_THRESHOLD
-    if (distanceSq >= thresholdSq && !isDragging.value) {
-      startDrag(mouseDownX, mouseDownY)
+
+    if (!isDragging.value && distance >= thresholdSq) {
+      startDrag(mouseDownPos.x, mouseDownPos.y)
       e.preventDefault()
     }
+
     if (isDragging.value) {
       updateDragRect(e.clientX, e.clientY)
 
@@ -582,92 +710,16 @@ export function useOverlayInteraction(options: {
     }
   }
 
-  function handleWindowMouseUp(e: MouseEvent): void {
+  // ---------------------------------------------------------------------------
+  // Mouse up — ONLY for drag completion (annotation created in capture click)
+  // ---------------------------------------------------------------------------
+
+  function handleWindowMouseUp(_e: MouseEvent): void {
     if (isDragging.value) {
-      commitDrag(e.clientX, e.clientY)
-    } else if (mayStartDrag) {
-      handleClick(e)
-    } else if (textClickPending) {
-      // Text element: only annotate if no text was selected (simple click, not drag-select)
-      const dx = e.clientX - mouseDownX
-      const dy = e.clientY - mouseDownY
-      const selection = window.getSelection()
-      if ((dx * dx + dy * dy) < DRAG_THRESHOLD * DRAG_THRESHOLD && (!selection || selection.isCollapsed)) {
-        handleClick(e)
-      }
+      commitDrag(_e.clientX, _e.clientY)
     }
-    mayStartDrag = false
-    textClickPending = false
-  }
-
-  // ---------------------------------------------------------------------------
-  // Click handling
-  // ---------------------------------------------------------------------------
-
-  function handleClick(e: MouseEvent): void {
-    if (!isInteractive()) return
-    const target = elementFromPoint(e.clientX, e.clientY)
-    if (!target) return
-
-    const { name: rawName, path: elementPath } = identifyElement(target)
-    const presentation = getElementPresentation(target, rawName)
-    const rect = target.getBoundingClientRect()
-    const scrollY = getScrollY()
-    const isFixed = isElementFixed(target)
-
-    // cmd+shift+click → multi-select accumulation
-    if ((e.metaKey || e.ctrlKey) && e.shiftKey) {
-      const existingIndex = pendingMultiSelectElements.value.findIndex(
-        (item) => item.element === target,
-      )
-
-      if (existingIndex >= 0) {
-        pendingMultiSelectElements.value = pendingMultiSelectElements.value.filter(
-          (_, index) => index !== existingIndex,
-        )
-      } else {
-        pendingMultiSelectElements.value = [
-          ...pendingMultiSelectElements.value,
-          {
-            element: target,
-            name: presentation.name,
-            path: elementPath,
-            vueComponents: presentation.vueComponents,
-          },
-        ]
-      }
-      return
-    }
-
-    const x = (e.clientX / window.innerWidth) * 100
-    const y = isFixed ? e.clientY : e.clientY + scrollY
-    const selection = window.getSelection()
-    let selectedText: string | undefined
-    if (selection && selection.toString().trim().length > 0) {
-      selectedText = selection.toString().trim().slice(0, 500)
-    }
-
-    const pending: PendingAnnotation = {
-      x,
-      y,
-      clientY: e.clientY,
-      element: presentation.name,
-      elementPath,
-      selectedText,
-      boundingBox: {
-        x: rect.left,
-        y: isFixed ? rect.top : rect.top + scrollY,
-        width: rect.width,
-        height: rect.height,
-      },
-      isFixed,
-      ...buildElementMetadata(target),
-      targetElement: target,
-      cssSelector: getCssSelector(target),
-      vueComponents: presentation.vueComponents,
-    }
-
-    onClickElement(pending)
+    // Reset mousedown tracking
+    mouseDownPos = null
   }
 
   function createMultiSelectPendingAnnotation(): void {
@@ -798,6 +850,7 @@ export function useOverlayInteraction(options: {
     isDragging.value = false
     dragState.value = null
     dragHighlightRects.value = []
+    justFinishedDrag = true
 
     const finalElements = getFinalDragElements(
       bounds.left,
@@ -891,6 +944,8 @@ export function useOverlayInteraction(options: {
   // ---------------------------------------------------------------------------
 
   onMounted(() => {
+    // Capture-phase click to block link navigation (mirrors React's click handler)
+    document.addEventListener('click', handleCaptureClick, true)
     window.addEventListener('mousedown', handleMouseDown)
     window.addEventListener('mousemove', handleWindowMouseMove)
     window.addEventListener('mouseup', handleWindowMouseUp)
@@ -898,6 +953,7 @@ export function useOverlayInteraction(options: {
   })
 
   onUnmounted(() => {
+    document.removeEventListener('click', handleCaptureClick, true)
     window.removeEventListener('mousedown', handleMouseDown)
     window.removeEventListener('mousemove', handleWindowMouseMove)
     window.removeEventListener('mouseup', handleWindowMouseUp)
