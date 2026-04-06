@@ -1,3 +1,5 @@
+@use "sass:color";
+
 // =============================================================================
 // Layout Mode Styles
 // =============================================================================
@@ -1499,7 +1501,7 @@ $red: #ef4444;
   }
 
   &::-webkit-slider-thumb:hover {
-    background: darken(#f97316, 8%);
+    background: color.adjust(#f97316, $lightness: -8%);
   }
 
   &::-moz-range-thumb {
