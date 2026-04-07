@@ -166,12 +166,13 @@ const IconSliders = defineComponent({
   props: { size: { type: Number, default: 24 } },
   setup(props) {
     return () => h('svg', { width: props.size, height: props.size, viewBox: '0 0 24 24', fill: 'none' }, [
-      h('path', { d: 'M4 6h16', stroke: 'currentColor', ...sw15NoJoin }),
-      h('path', { d: 'M4 12h16', stroke: 'currentColor', ...sw15NoJoin }),
-      h('path', { d: 'M4 18h16', stroke: 'currentColor', ...sw15NoJoin }),
-      h('circle', { cx: 8, cy: 6, r: 2, fill: 'var(--agentation-bg)', stroke: 'currentColor', 'stroke-width': '1.5' }),
-      h('circle', { cx: 16, cy: 12, r: 2, fill: 'var(--agentation-bg)', stroke: 'currentColor', 'stroke-width': '1.5' }),
-      h('circle', { cx: 9, cy: 18, r: 2, fill: 'var(--agentation-bg)', stroke: 'currentColor', 'stroke-width': '1.5' }),
+      // Line segments that avoid the circles (r=2, so gap from cx-2.5 to cx+2.5)
+      h('path', { d: 'M4 6h1.5M10.5 6h9.5', stroke: 'currentColor', ...sw15NoJoin }),
+      h('path', { d: 'M4 12h9.5M18.5 12h1.5', stroke: 'currentColor', ...sw15NoJoin }),
+      h('path', { d: 'M4 18h2.5M11.5 18h8.5', stroke: 'currentColor', ...sw15NoJoin }),
+      h('circle', { cx: 8, cy: 6, r: 2, fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5' }),
+      h('circle', { cx: 16, cy: 12, r: 2, fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5' }),
+      h('circle', { cx: 9, cy: 18, r: 2, fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5' }),
     ])
   },
 })
