@@ -173,7 +173,8 @@ export function useOverlayInteraction(options: {
         !closestCrossingShadow(el, '[data-agentation-root]') &&
         !closestCrossingShadow(el, '[data-annotation-marker]') &&
         !closestCrossingShadow(el, '[data-annotation-popup]') &&
-        !closestCrossingShadow(el, '[data-control-panel]'),
+        !closestCrossingShadow(el, '[data-control-panel]') &&
+        !closestCrossingShadow(el, '[data-control-panel-dropdown]'),
     ) as HTMLElement) ?? null
   }
 
@@ -321,7 +322,8 @@ export function useOverlayInteraction(options: {
       if (
         closestCrossingShadow(el, '[data-feedback-toolbar]') ||
         closestCrossingShadow(el, '[data-annotation-marker]') ||
-        closestCrossingShadow(el, '[data-control-panel]')
+        closestCrossingShadow(el, '[data-control-panel]') ||
+        closestCrossingShadow(el, '[data-control-panel-dropdown]')
       ) {
         continue
       }
@@ -362,7 +364,8 @@ export function useOverlayInteraction(options: {
     return !!(
       closestCrossingShadow(el, '[data-feedback-toolbar]') ||
       closestCrossingShadow(el, '[data-annotation-marker]') ||
-      closestCrossingShadow(el, '[data-control-panel]')
+      closestCrossingShadow(el, '[data-control-panel]') ||
+      closestCrossingShadow(el, '[data-control-panel-dropdown]')
     )
   }
 
@@ -475,12 +478,13 @@ export function useOverlayInteraction(options: {
       return
     }
 
-    // Suppress hover when mouse is over toolbar, panels, or markers
+    // Suppress hover when mouse is over toolbar, panels, markers, or teleported dropdowns
     const rawTarget = e.target as HTMLElement | null
     if (rawTarget && (
       rawTarget.closest('[data-feedback-toolbar]') ||
       rawTarget.closest('[data-agentation-root]') ||
       rawTarget.closest('[data-control-panel]') ||
+      rawTarget.closest('[data-control-panel-dropdown]') ||
       rawTarget.closest('[data-annotation-popup]')
     )) {
       onHover(null)
@@ -522,10 +526,11 @@ export function useOverlayInteraction(options: {
     // React line 1937: use composedPath for shadow DOM
     const target = (e.composedPath()[0] || e.target) as HTMLElement
 
-    // React lines 1939-1941: let toolbar/popup/marker clicks through
+    // React lines 1939-1941: let toolbar/popup/marker/dropdown clicks through
     if (closestCrossingShadow(target, '[data-feedback-toolbar]')) return
     if (closestCrossingShadow(target, '[data-annotation-popup]')) return
     if (closestCrossingShadow(target, '[data-annotation-marker]')) return
+    if (closestCrossingShadow(target, '[data-control-panel-dropdown]')) return
 
     // React lines 1943-1980: cmd+shift+click for multi-element selection
     if ((e.metaKey || e.ctrlKey) && e.shiftKey && !hasPopup?.()) {
@@ -654,10 +659,11 @@ export function useOverlayInteraction(options: {
     // React line 2131: use composedPath for shadow DOM
     const target = (e.composedPath()[0] || e.target) as HTMLElement
 
-    // React lines 2133-2135: skip toolbar/marker/popup
+    // React lines 2133-2135: skip toolbar/marker/popup/dropdown
     if (closestCrossingShadow(target, '[data-feedback-toolbar]')) return
     if (closestCrossingShadow(target, '[data-annotation-marker]')) return
     if (closestCrossingShadow(target, '[data-annotation-popup]')) return
+    if (closestCrossingShadow(target, '[data-control-panel-dropdown]')) return
 
     // React lines 2137-2180: don't start drag on text elements - allow native text selection
     if (TEXT_TAGS.has(target.tagName) || target.isContentEditable) {
