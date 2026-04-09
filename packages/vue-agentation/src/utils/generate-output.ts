@@ -43,6 +43,8 @@ export function generateOutput(
       : 'unknown'
 
   let output = `## Page Feedback: ${pathname}\n`
+  const formatChangeLabel = (changes?: Array<{ property: string; value: string }>) =>
+    changes?.some((change) => change.property === 'textContent') ? 'Changes' : 'CSS Changes'
 
   if (detailLevel === 'forensic') {
     output += `\n**Environment:**\n`
@@ -107,7 +109,7 @@ export function generateOutput(
       }
       output += `**Feedback:** ${a.comment}\n`
       if (a.cssChanges?.length) {
-        output += `**CSS Changes:** ${a.cssChanges.map(c => `${c.property}: ${c.value}`).join('; ')}\n`
+        output += `**${formatChangeLabel(a.cssChanges)}:** ${a.cssChanges.map(c => `${c.property}: ${c.value}`).join('; ')}\n`
       }
       output += '\n'
     } else {
@@ -136,7 +138,7 @@ export function generateOutput(
       }
       output += `**Feedback:** ${a.comment}\n`
       if (a.cssChanges?.length) {
-        output += `**CSS Changes:** ${a.cssChanges.map(c => `${c.property}: ${c.value}`).join('; ')}\n`
+        output += `**${formatChangeLabel(a.cssChanges)}:** ${a.cssChanges.map(c => `${c.property}: ${c.value}`).join('; ')}\n`
       }
       output += '\n'
     }

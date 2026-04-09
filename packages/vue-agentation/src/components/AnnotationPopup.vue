@@ -83,6 +83,7 @@ const isShaking = ref(false);
 const animState = ref<"initial" | "enter" | "entered" | "exit">("initial");
 const isFocused = ref(false);
 const isStylesExpanded = ref(false);
+const hasNonCssChanges = ref(false);
 
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const cancelTimerRef = ref<ReturnType<typeof setTimeout> | null>(null);
@@ -116,6 +117,14 @@ watch(
     }
   }
 );
+
+watch(
+  () => props.cssChanges,
+  (changes) => {
+    hasNonCssChanges.value = !!changes?.some(change => change.property === 'textContent')
+  },
+  { immediate: true },
+)
 
 // =============================================================================
 // Lifecycle
@@ -284,8 +293,8 @@ defineExpose({ shake });
     />
 
     <!-- CSS Changes (from control panel) -->
-    <div v-if="cssChanges && cssChanges.length > 0" :class="styles.cssChangesSection">
-      <div :class="styles.cssChangesHeader">CSS Changes</div>
+      <div v-if="cssChanges && cssChanges.length > 0" :class="styles.cssChangesSection">
+        <div :class="styles.cssChangesHeader">{{ hasNonCssChanges ? 'Changes' : 'CSS Changes' }}</div>
       <div :class="styles.cssChangesList">
         <div v-for="change in cssChanges" :key="change.property" :class="styles.cssChangeLine">
           <span :class="styles.styleProperty">{{ change.property }}</span>: <span :class="styles.styleValue">{{ change.value }}</span>
