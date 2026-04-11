@@ -1338,6 +1338,8 @@ onMounted(() => {
         @pointerup="measurementMode.handlePointerUp"
         @pointerleave="measurementMode.handlePointerLeave"
         @remove-held-distance="measurementMode.removeHeldDistance"
+        @guide-pointerdown="measurementMode.handleGuidePointerDown"
+        @guide-pointerup="measurementMode.handleGuidePointerUp"
       />
 
       <!-- Rearrange overlay (React 4118-4173) — alongside design overlay -->

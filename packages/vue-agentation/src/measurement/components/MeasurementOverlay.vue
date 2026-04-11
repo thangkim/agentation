@@ -61,6 +61,8 @@ const emit = defineEmits<{
   pointerup: [event: PointerEvent]
   pointerleave: []
   'remove-held-distance': [id: string]
+  'guide-pointerdown': [guide: Guide, event: PointerEvent]
+  'guide-pointerup': [guide: Guide, event: PointerEvent]
 }>()
 
 const overlayClass = computed(() => [
@@ -88,33 +90,35 @@ const getGuideWidth = (guide: Guide) => {
 const getGuideHitboxStyle = (guide: Guide): CSSProperties => {
   if (guide.orientation === 'vertical') {
     return {
-      left: `${guide.position}px`,
+      left: `${guide.position - GUIDE_HITBOX_SIZE / 2}px`,
       top: '0',
       width: `${GUIDE_HITBOX_SIZE}px`,
       height: '100%',
-      transform: 'translateX(-50%)',
     }
   }
   return {
-    top: `${guide.position}px`,
+    top: `${guide.position - GUIDE_HITBOX_SIZE / 2}px`,
     left: '0',
     height: `${GUIDE_HITBOX_SIZE}px`,
     width: '100%',
-    transform: 'translateY(-50%)',
   }
 }
 
 const getGuideLineStyle = (guide: Guide): CSSProperties => {
-  const width = getGuideWidth(guide)
+  const strokeWidth = getGuideWidth(guide)
   if (guide.orientation === 'vertical') {
     return {
-      width: `${width}px`,
+      left: `${GUIDE_HITBOX_SIZE / 2 - 1}px`,
+      top: '0',
+      width: `${strokeWidth}px`,
       height: '100%',
       backgroundColor: getGuideColor(guide),
     }
   }
   return {
-    height: `${width}px`,
+    top: `${GUIDE_HITBOX_SIZE / 2 - 1}px`,
+    left: '0',
+    height: `${strokeWidth}px`,
     width: '100%',
     backgroundColor: getGuideColor(guide),
   }
@@ -176,14 +180,43 @@ const getGuideLineStyle = (guide: Guide): CSSProperties => {
       </div>
     </template>
 
-    <!-- Guide preview -->
+    <!-- Guide preview (positioned like mesurer: hitbox-sized container + inner line) -->
     <template v-if="guidesEnabled && guidePreview">
       <div
-        :class="[styles.guidePreview, guidePreview.orientation === 'vertical' ? styles.vertical : styles.horizontal]"
+        :class="styles.guidePreview"
         :style="guidePreview.orientation === 'vertical'
-          ? { left: `${guidePreview.position}px` }
-          : { top: `${guidePreview.position}px` }"
-      />
+          ? {
+              left: `${guidePreview.position - GUIDE_HITBOX_SIZE / 2}px`,
+              top: '0',
+              width: `${GUIDE_HITBOX_SIZE}px`,
+              height: '100%',
+            }
+          : {
+              top: `${guidePreview.position - GUIDE_HITBOX_SIZE / 2}px`,
+              left: '0',
+              height: `${GUIDE_HITBOX_SIZE}px`,
+              width: '100%',
+            }"
+      >
+        <div
+          style="position: absolute;"
+          :style="guidePreview.orientation === 'vertical'
+            ? {
+                left: `${GUIDE_HITBOX_SIZE / 2 - 1}px`,
+                top: '0',
+                width: '2px',
+                height: '100%',
+                backgroundColor: 'var(--agm-guide-preview)',
+              }
+            : {
+                top: `${GUIDE_HITBOX_SIZE / 2 - 1}px`,
+                left: '0',
+                height: '2px',
+                width: '100%',
+                backgroundColor: 'var(--agm-guide-preview)',
+              }"
+        />
+      </div>
     </template>
 
     <!-- Selected measurement boxes -->
@@ -301,11 +334,14 @@ const getGuideLineStyle = (guide: Guide): CSSProperties => {
     <div
       v-for="guide in guides"
       :key="guide.id"
-      :class="[styles.guideHitbox, guide.orientation === 'vertical' ? styles.vertical : styles.horizontal]"
+      :class="styles.guideHitbox"
       :style="getGuideHitboxStyle(guide)"
+      @pointerdown="(e) => emit('guide-pointerdown', guide, e)"
+      @pointerup="(e) => emit('guide-pointerup', guide, e)"
+      @pointercancel="(e) => emit('guide-pointerup', guide, e)"
     >
       <div
-        :class="[styles.guideLine, guide.orientation === 'vertical' ? styles.vertical : styles.horizontal]"
+        :class="styles.guideLine"
         :style="getGuideLineStyle(guide)"
       />
     </div>

@@ -19,10 +19,10 @@
   --agm-distance-dash: color-mix(in srgb, var(--agentation-color-accent) 50%, transparent);
   --agm-tag-bg: rgba(0, 0, 0, 0.8);
   --agm-tag-text: #fff;
-  --agm-guide-default: color-mix(in srgb, var(--agentation-color-accent) 50%, transparent);
-  --agm-guide-hover: color-mix(in srgb, var(--agentation-color-accent) 70%, transparent);
-  --agm-guide-active: var(--agentation-color-accent);
-  --agm-guide-preview: color-mix(in srgb, var(--agentation-color-accent) 30%, transparent);
+  --agm-guide-default: var(--agentation-color-red);
+  --agm-guide-hover: var(--agentation-color-red);
+  --agm-guide-active: var(--agentation-color-red);
+  --agm-guide-preview: color-mix(in srgb, var(--agentation-color-red) 50%, transparent);
 
   &.active {
     pointer-events: auto;
@@ -163,80 +163,16 @@
 .guideHitbox {
   position: absolute;
   cursor: default;
-
-  &.vertical {
-    width: 14px;
-    height: 100%;
-    transform: translateX(-50%);
-  }
-
-  &.horizontal {
-    width: 100%;
-    height: 14px;
-    transform: translateY(-50%);
-  }
 }
 
 .guideLine {
   position: absolute;
-  background: var(--agm-guide-default);
   pointer-events: none;
-
-  &.vertical {
-    width: 1px;
-    height: 100%;
-    left: 50%;
-    transform: translateX(-50%);
-  }
-
-  &.horizontal {
-    height: 1px;
-    width: 100%;
-    top: 50%;
-    transform: translateY(-50%);
-  }
-
-  &.hovered {
-    background: var(--agm-guide-hover);
-
-    &.vertical {
-      width: 2px;
-    }
-
-    &.horizontal {
-      height: 2px;
-    }
-  }
-
-  &.selected {
-    background: var(--agm-guide-active);
-
-    &.vertical {
-      width: 2px;
-    }
-
-    &.horizontal {
-      height: 2px;
-    }
-  }
 }
 
 .guidePreview {
   position: absolute;
-  background: var(--agm-guide-preview);
   pointer-events: none;
-
-  &.vertical {
-    width: 2px;
-    height: 100%;
-    transform: translateX(-50%);
-  }
-
-  &.horizontal {
-    height: 2px;
-    width: 100%;
-    transform: translateY(-50%);
-  }
 }
 
 // =============================================================================

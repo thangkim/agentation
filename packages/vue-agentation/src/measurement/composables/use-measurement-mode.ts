@@ -3,7 +3,7 @@
 // Ported from mesurer's hook architecture, adapted for Vue
 // =============================================================================
 
-import { ref, computed, watch, onMounted, toRef, type Ref } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, type Ref } from 'vue'
 import type {
   DistanceOverlay,
   Guide,
@@ -278,8 +278,6 @@ export function useMeasurementMode(options: UseMeasurementModeOptions) {
     { deep: true }
   )
 
-  onMounted(() => load())
-
   // Clear state when leaving measurement mode
   watch(isMeasurementMode, (active) => {
     if (!active) {
@@ -291,6 +289,51 @@ export function useMeasurementMode(options: UseMeasurementModeOptions) {
       end.value = null
       isDragging.value = false
     }
+  })
+
+  // Keyboard shortcuts (ported from mesurer's use-hotkeys)
+  function handleKeyDown(event: KeyboardEvent) {
+    if (!isMeasurementMode.value) return
+
+    if (event.key === 'Alt') {
+      altPressed.value = true
+    }
+
+    // Ctrl/Cmd+A to select all guides
+    if (event.key === 'a' && (event.ctrlKey || event.metaKey)) {
+      if (guides.value.length > 0) {
+        selectedGuideIds.value = guides.value.map(g => g.id)
+        event.preventDefault()
+      }
+    }
+
+    if (event.key === 'Backspace' || event.key === 'Delete') {
+      if (selectedGuideIds.value.length > 0) {
+        removeSelectedGuides()
+        event.preventDefault()
+      }
+    }
+
+    if (event.key === 'Escape') {
+      clearAll()
+    }
+  }
+
+  function handleKeyUp(event: KeyboardEvent) {
+    if (event.key === 'Alt') {
+      altPressed.value = false
+    }
+  }
+
+  onMounted(() => {
+    load()
+    window.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('keyup', handleKeyUp)
+  })
+
+  onUnmounted(() => {
+    window.removeEventListener('keydown', handleKeyDown)
+    window.removeEventListener('keyup', handleKeyUp)
   })
 
   // ==========================================================================
@@ -336,6 +379,8 @@ export function useMeasurementMode(options: UseMeasurementModeOptions) {
     handlePointerMove: pointer.handlePointerMove,
     handlePointerUp: pointer.handlePointerUp,
     handlePointerLeave: pointer.handlePointerLeave,
+    handleGuidePointerDown: pointer.handleGuidePointerDown,
+    handleGuidePointerUp: pointer.handleGuidePointerUp,
 
     // Actions
     removeHeldDistance,

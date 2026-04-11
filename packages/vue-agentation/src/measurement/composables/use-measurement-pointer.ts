@@ -503,11 +503,42 @@ export function useMeasurementPointer(options: UseMeasurementPointerOptions) {
     guidePreview.value = null
   }
 
+  // Guide-specific pointer handlers (ported from mesurer's handleGuidePointerDown/Up)
+  function handleGuidePointerDown(guide: { id: string }, event: PointerEvent) {
+    if (!enabled.value) return
+    event.stopPropagation()
+
+    if (event.shiftKey) {
+      // Shift+click toggles guide selection
+      selectedGuideIds.value = selectedGuideIds.value.includes(guide.id)
+        ? selectedGuideIds.value.filter((id) => id !== guide.id)
+        : [...selectedGuideIds.value, guide.id]
+      return
+    }
+
+    selectedGuideIds.value = [guide.id]
+    scheduleGuideDragHold(guide.id)
+    ;(event.currentTarget as HTMLElement)?.setPointerCapture?.(event.pointerId)
+  }
+
+  function handleGuidePointerUp(guide: { id: string }, event: PointerEvent) {
+    event.stopPropagation()
+    clearGuideDragHold()
+    if (draggingGuideId.value === guide.id) {
+      draggingGuideId.value = null
+    }
+    if ((event.currentTarget as HTMLElement)?.hasPointerCapture?.(event.pointerId)) {
+      ;(event.currentTarget as HTMLElement)?.releasePointerCapture?.(event.pointerId)
+    }
+  }
+
   return {
     handlePointerDown,
     handlePointerMove,
     handlePointerUp,
     handlePointerLeave,
+    handleGuidePointerDown,
+    handleGuidePointerUp,
     clearSelectionRect,
   }
 }
