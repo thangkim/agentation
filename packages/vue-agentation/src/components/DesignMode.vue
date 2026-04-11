@@ -15,6 +15,7 @@ import {
 } from '../utils/design-mode-types'
 import DesignSkeletons from './DesignSkeletons.vue'
 import AnnotationPopup from './AnnotationPopup.vue'
+import PlacementAnnotationPopup from './PlacementAnnotationPopup.vue'
 import styles from '../styles/design-mode.module.scss'
 import { originalSetTimeout } from '../utils/freeze-animations'
 
@@ -52,6 +53,8 @@ const emit = defineEmits<{
   'selection-change': [ids: Set<string>, isShift: boolean]
   'drag-move': [dx: number, dy: number]
   'drag-end': [dx: number, dy: number, committed: boolean]
+  'annotate-placement': [id: string, text: string]
+  'clear-placement-annotation': [id: string]
 }>()
 
 // ─── State ───────────────────────────────────────────────────────────────────
@@ -63,6 +66,8 @@ const sizeIndicator = ref<{ x: number; y: number; text: string } | null>(null)
 const guides = ref<Guide[]>([])
 const editingId = ref<string | null>(null)
 const editExitingState = ref(false)
+const annotatingPlacement = ref<DesignPlacement | null>(null)
+const annotationPopupPos = ref({ x: 0, y: 0 })
 const exitingIds = ref<Set<string>>(new Set())
 const overlayRef = ref<HTMLDivElement | null>(null)
 
@@ -498,6 +503,26 @@ const TEXT_PLACEHOLDERS: Partial<Record<ComponentType, string>> = {
   notification: 'Notification message', stat: 'Metric value', productCard: 'Product name',
 }
 
+function handleRightClick(e: MouseEvent, id: string) {
+  e.preventDefault()
+  const p = props.placements.find(pl => pl.id === id)
+  if (!p) return
+  annotatingPlacement.value = p
+  annotationPopupPos.value = { x: e.clientX, y: e.clientY }
+}
+
+function handleAnnotationSave(text: string) {
+  if (!annotatingPlacement.value) return
+  emit('annotate-placement', annotatingPlacement.value.id, text)
+  annotatingPlacement.value = null
+}
+
+function handleAnnotationDelete() {
+  if (!annotatingPlacement.value) return
+  emit('clear-placement-annotation', annotatingPlacement.value.id)
+  annotatingPlacement.value = null
+}
+
 function handleDoubleClick(id: string) {
   const p = props.placements.find(pl => pl.id === id)
   if (!p) return
@@ -597,8 +622,16 @@ function getAnnotationText(p: DesignPlacement): string {
       }"
       @mousedown="(e: MouseEvent) => handlePlacementMouseDown(e, p.id)"
       @dblclick="() => handleDoubleClick(p.id)"
+      @contextmenu="(e: MouseEvent) => handleRightClick(e, p.id)"
     >
       <span :class="styles.placementLabel">{{ placementLabel(p) }}</span>
+      <!-- Annotation badge indicator -->
+      <span
+        v-if="p.annotation?.text"
+        :class="styles.placementLabel"
+        :style="{ position: 'absolute', top: '2px', right: '22px', fontSize: '10px', opacity: 0.7 }"
+        title="Has annotation (right-click to edit)"
+      >💬</span>
       <span :class="[styles.placementAnnotation, p.text ? styles.annotationVisible : '']">{{ getAnnotationText(p) }}</span>
       <div :class="styles.placementContent">
         <DesignSkeletons :type="p.type" :width="p.width" :height="p.height" :text="p.text" />
@@ -683,5 +716,15 @@ function getAnnotationText(p: DesignPlacement): string {
       ? { position: 'fixed', left: `${g.pos}px`, top: 0, width: '1px', bottom: 0 }
       : { position: 'fixed', left: 0, top: `${g.pos - getScrollY()}px`, right: 0, height: '1px' }"
     data-feedback-toolbar
+  />
+
+  <!-- Placement annotation popup (right-click on placement) -->
+  <PlacementAnnotationPopup
+    v-if="annotatingPlacement"
+    :placement="annotatingPlacement"
+    :position="annotationPopupPos"
+    @save="handleAnnotationSave"
+    @delete="handleAnnotationDelete"
+    @close="annotatingPlacement = null"
   />
 </template>

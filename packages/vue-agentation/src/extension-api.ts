@@ -10,10 +10,10 @@ import type { VueComponentMode } from './utils/generate-output'
 import { COLOR_OPTIONS } from './composables/use-toolbar-state'
 
 // [RT-9] Mode state machine — single enum replaces independent boolean flags
-export type AgentationMode = 'idle' | 'annotate' | 'design' | 'draw' | 'rearrange' | 'settings'
+export type AgentationMode = 'idle' | 'annotate' | 'design' | 'draw' | 'rearrange' | 'settings' | 'measurement'
 
 export const AGENTATION_MODES: AgentationMode[] = [
-  'idle', 'annotate', 'design', 'draw', 'rearrange', 'settings',
+  'idle', 'annotate', 'design', 'draw', 'rearrange', 'settings', 'measurement',
 ]
 
 // Inspector plugin interface for Phase 3 control panel

@@ -8,10 +8,12 @@
 import { ref, computed, onMounted, onUnmounted, h, defineComponent } from 'vue'
 import type { Annotation } from '../types'
 import type { ToolbarSettings } from './SettingsPanel.vue'
+import type { CopyHistoryItem } from '../utils/storage'
 import { isValidUrl } from '../composables/use-orchestrator-actions'
 import { detectAvailableMethod, resetDetectionCache } from '../utils/vue-detection'
 import styles from '../styles/toolbar.module.scss'
 import SettingsPanel from './SettingsPanel.vue'
+import CopyHistoryDropdown from './CopyHistoryDropdown.vue'
 
 // ─── Icon components — exact port from React icons.tsx with CSS module classes ─
 
@@ -177,6 +179,30 @@ const IconSliders = defineComponent({
   },
 })
 
+const IconClockHistory = defineComponent({
+  props: { size: { type: Number, default: 24 } },
+  setup(props) {
+    return () => h('svg', { width: props.size, height: props.size, viewBox: '0 0 24 24', fill: 'none' }, [
+      h('path', { d: 'M12 8V12L14.5 14.5', stroke: 'currentColor', ...sw15 }),
+      h('path', { d: 'M3.05 11C3.27 6.06 7.19 2.13 12.13 1.91C17.4 1.67 21.83 5.9 21.99 11.13C22.16 16.67 17.73 21.25 12.13 21.25C9.5 21.25 7.12 20.22 5.38 18.55', stroke: 'currentColor', ...sw15 }),
+      h('path', { d: 'M3 16.5L5.38 18.55L7.5 16', stroke: 'currentColor', ...sw15 }),
+    ])
+  },
+})
+
+const IconRuler = defineComponent({
+  props: { size: { type: Number, default: 24 } },
+  setup(props) {
+    return () => h('svg', { width: props.size, height: props.size, viewBox: '0 0 24 24', fill: 'none' }, [
+      h('path', { d: 'M3 10L10 3L21 14L14 21L3 10Z', stroke: 'currentColor', ...sw15 }),
+      h('path', { d: 'M6.5 13.5L8.5 11.5', stroke: 'currentColor', ...sw15 }),
+      h('path', { d: 'M9.5 10.5L10.5 9.5', stroke: 'currentColor', ...sw15 }),
+      h('path', { d: 'M10.5 16.5L12.5 14.5', stroke: 'currentColor', ...sw15 }),
+      h('path', { d: 'M13.5 13.5L14.5 12.5', stroke: 'currentColor', ...sw15 }),
+    ])
+  },
+})
+
 // ─── Props ────────────────────────────────────────────────────────────────────
 
 export interface AgentationToolbarProps {
@@ -206,6 +232,9 @@ export interface AgentationToolbarProps {
   blankCanvas?: boolean
   drawStrokeCount?: number
   version?: string
+  copyHistory?: CopyHistoryItem[]
+  needsCopyAttention?: boolean
+  isMeasurementMode?: boolean
 }
 
 const props = defineProps<AgentationToolbarProps>()
@@ -229,6 +258,10 @@ const emit = defineEmits<{
   'toggle-theme': []
   'hide-toolbar': []
   'settings-page-change': [page: 'main' | 'automations']
+  'history-restore': [id: string]
+  'history-delete': [id: string]
+  'history-clear': []
+  'toggle-measurement-mode': []
 }>()
 
 // ─── Tooltip state ────────────────────────────────────────────────────────────
@@ -294,6 +327,14 @@ onMounted(() => {
     isDevMode.value = detectAvailableMethod() === 'vueParentComponent'
   })
 })
+
+// ─── History dropdown state ──────────────────────────────────────────────────
+const showHistoryDropdown = ref(false)
+const historyCount = computed(() => props.copyHistory?.length ?? 0)
+
+function toggleHistoryDropdown() {
+  showHistoryDropdown.value = !showHistoryDropdown.value
+}
 
 const isNearBottom = computed(() => {
   // Matches React: toolbarNearBottom={!!toolbarPosition && toolbarPosition.y < 230}
@@ -442,6 +483,21 @@ function handleButton(action: () => void) {
           </span>
         </div>
 
+        <!-- Measurement mode -->
+        <div :class="styles.buttonWrapper">
+          <button
+            :class="styles.controlButton"
+            :data-active="isMeasurementMode"
+            @click.stop="handleButton(() => emit('toggle-measurement-mode'))"
+          >
+            <IconRuler :size="20" />
+          </button>
+          <span :class="styles.buttonTooltip">
+            {{ isMeasurementMode ? 'Exit measure' : 'Measure' }}
+            <span :class="styles.shortcut">M</span>
+          </span>
+        </div>
+
         <!-- Show/Hide markers -->
         <div :class="styles.buttonWrapper">
           <button
@@ -465,6 +521,7 @@ function handleButton(action: () => void) {
               ? (designPlacementCount ?? 0) === 0 && (rearrangeSectionCount ?? 0) === 0
               : !hasAnnotations && (drawStrokeCount ?? 0) === 0 && (designPlacementCount ?? 0) === 0 && (rearrangeSectionCount ?? 0) === 0"
             :data-active="copied"
+            :data-attention="needsCopyAttention && !copied"
             @click.stop="handleButton(() => emit('copy'))"
           >
             <IconCopyAnimated :size="24" :copied="copied" :tint="isDesignMode && blankCanvas && ((designPlacementCount ?? 0) > 0 || (rearrangeSectionCount ?? 0) > 0) ? '#f97316' : undefined" />
@@ -473,6 +530,35 @@ function handleButton(action: () => void) {
             {{ isDesignMode && blankCanvas ? 'Copy layout' : 'Copy feedback' }}
             <span :class="styles.shortcut">C</span>
           </span>
+        </div>
+
+        <!-- History -->
+        <div :class="styles.buttonWrapper">
+          <button
+            :class="styles.controlButton"
+            :disabled="historyCount === 0"
+            :data-active="showHistoryDropdown"
+            data-history-button
+            @click.stop="handleButton(() => toggleHistoryDropdown())"
+          >
+            <IconClockHistory :size="20" />
+            <span v-if="historyCount > 0" :class="styles.buttonBadge">
+              {{ historyCount }}
+            </span>
+          </button>
+          <span :class="styles.buttonTooltip">
+            Copy history
+          </span>
+          <CopyHistoryDropdown
+            :history="copyHistory ?? []"
+            :is-visible="showHistoryDropdown"
+            :is-dark-mode="isDarkMode"
+            :toolbar-near-bottom="isNearBottom"
+            @restore="(id) => { emit('history-restore', id) }"
+            @delete="(id) => { emit('history-delete', id) }"
+            @clear-all="emit('history-clear')"
+            @close="showHistoryDropdown = false"
+          />
         </div>
 
         <!-- Send (only visible when webhook configured and webhooks auto-send is off) -->

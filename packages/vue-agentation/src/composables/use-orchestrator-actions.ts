@@ -66,6 +66,7 @@ export type OrchestratorDeps = {
   onAnnotationsClear?: (annotations: Annotation[]) => void
   onCopy?: (markdown: string) => void
   onSubmit?: (output: string, annotations: Annotation[]) => void
+  onCopyRecorded?: (output: string) => void
 
   // Cross-composable actions
   closeDesignMode: () => void
@@ -112,7 +113,7 @@ export function useOrchestratorActions(deps: OrchestratorDeps) {
     wireframePurpose, drawStrokes, drawCanvasRef, currentSessionId,
     endpoint, webhookUrl, copyToClipboard, pathname,
     onAnnotationAdd, onAnnotationDelete, onAnnotationUpdate, onAnnotationsClear,
-    onCopy, onSubmit,
+    onCopy, onSubmit, onCopyRecorded,
     closeDesignMode, clearStrokes, resetStashes,
     designClearSignal, rearrangeClearSignal,
   } = deps
@@ -679,6 +680,7 @@ export function useOrchestratorActions(deps: OrchestratorDeps) {
     }
 
     onCopy?.(output)
+    onCopyRecorded?.(output)
 
     copied.value = true
     originalSetTimeout(() => { copied.value = false }, 2000)

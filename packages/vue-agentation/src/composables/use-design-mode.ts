@@ -226,6 +226,24 @@ export function useDesignMode(options: {
     }
   })
 
+  // ─── Placement annotations (Phase 4) ──────────────────────────────────────
+
+  function annotatePlacement(id: string, text: string): void {
+    designPlacements.value = designPlacements.value.map(p =>
+      p.id === id
+        ? { ...p, annotation: { text, timestamp: Date.now() } }
+        : p,
+    )
+  }
+
+  function clearPlacementAnnotation(id: string): void {
+    designPlacements.value = designPlacements.value.map(p =>
+      p.id === id
+        ? { ...p, annotation: undefined }
+        : p,
+    )
+  }
+
   return {
     isDesignMode,
     designOverlayExiting,
@@ -247,5 +265,7 @@ export function useDesignMode(options: {
     removePlacement,
     clearPlacements,
     resetStashes,
+    annotatePlacement,
+    clearPlacementAnnotation,
   }
 }

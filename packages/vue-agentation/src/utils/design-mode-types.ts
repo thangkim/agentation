@@ -70,6 +70,11 @@ export type ComponentType =
   | "login"
   | "contact";
 
+export type PlacementAnnotation = {
+  text: string;
+  timestamp: number;
+};
+
 export type DesignPlacement = {
   id: string;
   type: ComponentType;
@@ -80,6 +85,7 @@ export type DesignPlacement = {
   scrollY: number;
   timestamp: number;
   text?: string;
+  annotation?: PlacementAnnotation;
 };
 
 export type ComponentDefinition = {

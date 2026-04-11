@@ -105,6 +105,9 @@ export function generateDesignOutput(
     sorted.forEach((c, i) => {
       const label = COMPONENT_MAP[c.type]?.label || c.type;
       out += `${i + 1}. **${label}** — \`${Math.round(c.width)}×${Math.round(c.height)}px\` at \`(${Math.round(c.x)}, ${Math.round(c.y)})\`\n`;
+      if (c.annotation?.text) {
+        out += `   - Note: ${c.annotation.text}\n`;
+      }
     });
     return out;
   }
@@ -133,6 +136,11 @@ export function generateDesignOutput(
     const cssPos = formatCSSPosition(rect, layout);
     if (cssPos) {
       out += `   - CSS: ${cssPos}\n`;
+    }
+
+    // Placement annotation (Phase 4)
+    if (c.annotation?.text) {
+      out += `   - **Note:** ${c.annotation.text}\n`;
     }
   });
 

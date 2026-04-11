@@ -34,6 +34,10 @@ import { useDrawMode } from '../composables/use-draw-mode'
 import { useScrollTracking } from '../composables/use-scroll-tracking'
 import { useCursorOverride } from '../composables/use-cursor-override'
 import { useOrchestratorActions, isValidUrl } from '../composables/use-orchestrator-actions'
+import { useCopyHistory } from '../composables/use-copy-history'
+import { useEventIsolation } from '../composables/use-event-isolation'
+import { useUrlHandoff } from '../composables/use-url-handoff'
+import { useMeasurementMode, MeasurementOverlay } from '../measurement'
 import type { PendingAnnotation } from '../composables/use-annotations'
 import type { HoverInfo } from '../composables/use-overlay-interaction'
 import { useModifierTracking } from '../composables/use-modifier-tracking'
@@ -150,6 +154,27 @@ const design = useDesignMode({ pathname, isActive })
 // Draw mode
 const draw = useDrawMode()
 
+// Copy history
+const copyHistory = useCopyHistory()
+
+// Measurement mode (Phase 5-6)
+const isMeasurementMode = computed(() => mode.value === 'measurement')
+
+// Event isolation — prevents HDS floating-ui from closing during overlay modes
+useEventIsolation({
+  isActive,
+  isDesignMode: design.isDesignMode,
+  isDrawMode: draw.isDrawMode,
+  isMeasurementMode,
+})
+const measurementMode = useMeasurementMode({
+  isMeasurementMode,
+  pathname,
+})
+
+// URL handoff — ?handoff=true auto-activates measurement mode
+useUrlHandoff({ mode, setMode })
+
 // Blank canvas state (React 444-479)
 const canvasReady = ref(false)
 const canvasOpacity = ref(1)
@@ -228,12 +253,20 @@ const actions = useOrchestratorActions({
   webhookUrl: props.webhookUrl,
   copyToClipboard: props.copyToClipboard,
   pathname,
-  onAnnotationAdd: (a) => emit('annotation-add', a),
+  onAnnotationAdd: (a) => { triggerCopyAttention(); emit('annotation-add', a) },
   onAnnotationDelete: (a) => { revertCssChanges([a]); emit('annotation-delete', a) },
   onAnnotationUpdate: (a) => emit('annotation-update', a),
   onAnnotationsClear: (list) => { revertCssChanges(list); emit('annotations-clear', list) },
   onCopy: (md) => emit('copy', md),
   onSubmit: (output, list) => emit('submit', output, list),
+  onCopyRecorded: (output) => {
+    copyHistory.recordCopy(output, {
+      pathname,
+      annotations: annotations.value,
+      placements: design.designPlacements.value,
+      hasRearrange: !!design.rearrangeState.value,
+    })
+  },
   closeDesignMode: design.closeDesignMode,
   clearStrokes: draw.clearStrokes,
   resetStashes: design.resetStashes,
@@ -251,6 +284,45 @@ const effectiveVueMode = computed<VueComponentMode>(() => {
 
 const showMarkers = ref(true)
 const showEntranceAnimation = ref(false)
+
+// ─── Copy attention state (Phase 2) ─────────────────────────────────────────
+const needsCopyAttention = ref(false)
+let copyAttentionTimeout: ReturnType<typeof setTimeout> | null = null
+
+function triggerCopyAttention() {
+  needsCopyAttention.value = true
+  if (copyAttentionTimeout) clearTimeout(copyAttentionTimeout)
+  copyAttentionTimeout = setTimeout(() => { needsCopyAttention.value = false }, 10000)
+}
+
+function clearCopyAttention() {
+  needsCopyAttention.value = false
+  if (copyAttentionTimeout) { clearTimeout(copyAttentionTimeout); copyAttentionTimeout = null }
+}
+
+// Clear attention when annotations drop to 0
+watch(() => annotations.value.length, (count) => {
+  if (count === 0) clearCopyAttention()
+})
+
+// Clear attention after copy
+watch(() => actions.copied.value, (wasCopied) => {
+  if (wasCopied) clearCopyAttention()
+})
+
+// ─── Measurement mode toggle ─────────────────────────────────────────────────
+function toggleMeasurementMode() {
+  if (mode.value === 'measurement') {
+    setMode('annotate')
+  } else {
+    // Close other modes first
+    if (design.isDesignMode.value) design.closeDesignMode()
+    if (draw.isDrawMode.value) draw.isDrawMode.value = false
+    if (actions.showSettings.value) actions.showSettings.value = false
+    if (showInspect.value) showInspect.value = false
+    setMode('measurement')
+  }
+}
 
 // Toolbar near-bottom detection — panels flip below when toolbar is dragged low
 const isToolbarNearBottom = computed(() => {
@@ -376,7 +448,10 @@ onMounted(() => {
 })
 
 // Unmount safety — unfreeze the page
-onUnmounted(() => { unfreezeAll() })
+onUnmounted(() => {
+  unfreezeAll()
+  if (copyAttentionTimeout) clearTimeout(copyAttentionTimeout)
+})
 
 // ─── Keyboard shortcuts ──────────────────────────────────────────────────────
 
@@ -419,6 +494,8 @@ useKeyboardShortcuts({
   cancelAnnotation: actions.cancelAnnotation,
   toggleInspect: handleToolbarToggleInspect,
   showInspect,
+  isMeasurementMode,
+  toggleMeasurementMode,
 })
 
 // ─── Modifiers tracking for cmd+shift multi-select (React 2080-2123) ─────────
@@ -950,6 +1027,13 @@ onMounted(() => {
         :blank-canvas="design.blankCanvas.value"
         :draw-stroke-count="draw.drawStrokes.value.length"
         :version="VERSION"
+        :needs-copy-attention="needsCopyAttention"
+        :is-measurement-mode="isMeasurementMode"
+        @toggle-measurement-mode="toggleMeasurementMode"
+        :copy-history="copyHistory.history.value"
+        @history-restore="copyHistory.restoreFromHistory"
+        @history-delete="copyHistory.deleteHistoryItem"
+        @history-clear="copyHistory.clearHistory"
       >
         <!-- Layout Mode Palette (React 3852-3984) — must be inside toolbar for CSS positioning -->
         <DesignPalette
@@ -977,6 +1061,21 @@ onMounted(() => {
           <slot name="inspect-panel" :is-open="showInspect" :element="inspectedElement" :close="() => { showInspect = false }" :is-multi-select="pendingMultiSelectElements.length > 0 || !!pendingAnnotation?.isMultiSelect" :toolbar-near-bottom="isToolbarNearBottom" />
         </template>
       </AgentationToolbar>
+
+      <!-- Measurement overlay (Phase 5-6) -->
+      <MeasurementOverlay
+        v-if="isMeasurementMode"
+        :measurements="measurementMode.measurements.value"
+        :selected-measurement-id="measurementMode.selectedMeasurementId.value"
+        :guides="measurementMode.guides.value"
+        :distances="measurementMode.distances.value"
+        :hovered-rect="measurementMode.hoveredRect.value"
+        @select-element="measurementMode.selectElement"
+        @select-measurement="(id) => { measurementMode.selectedMeasurementId.value = id }"
+        @remove-measurement="measurementMode.removeMeasurement"
+        @add-guide="measurementMode.addGuide"
+        @remove-guide="measurementMode.removeGuide"
+      />
 
       <!-- Markers layer (React 4183-4223) — rendered BEFORE overlay, flat sibling -->
       <div :class="toolbarStyles.markersLayer" data-feedback-toolbar>
@@ -1169,6 +1268,8 @@ onMounted(() => {
         @selection-change="handleDesignSelectionChange"
         @drag-move="handleDesignDragMove"
         @drag-end="handleDesignDragEnd"
+        @annotate-placement="design.annotatePlacement"
+        @clear-placement-annotation="design.clearPlacementAnnotation"
       />
 
       <!-- Rearrange overlay (React 4118-4173) — alongside design overlay -->

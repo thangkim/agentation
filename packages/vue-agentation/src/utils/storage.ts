@@ -285,6 +285,89 @@ export function clearSessionId(pathname: string): void {
 }
 
 // =============================================================================
+// Copy History Storage
+// =============================================================================
+
+const HISTORY_KEY = 'agentation-copy-history'
+const MAX_HISTORY_ITEMS = 10
+const HISTORY_SCHEMA_VERSION = 1
+
+export type CopyHistoryItem = {
+  id: string
+  timestamp: number
+  pathname: string
+  summary: string
+  fullOutput: string
+  annotationCount: number
+  placementCount: number
+  hasRearrange: boolean
+}
+
+type CopyHistoryStore = {
+  version: number
+  items: CopyHistoryItem[]
+}
+
+function migrateHistory(raw: unknown): CopyHistoryStore {
+  // Handle legacy array format (pre-version) or missing version
+  if (Array.isArray(raw)) {
+    return { version: HISTORY_SCHEMA_VERSION, items: raw }
+  }
+  const store = raw as Partial<CopyHistoryStore>
+  if (!store.version || store.version < HISTORY_SCHEMA_VERSION) {
+    // Future migrations go here
+    return { version: HISTORY_SCHEMA_VERSION, items: store.items ?? [] }
+  }
+  return { version: HISTORY_SCHEMA_VERSION, items: store.items ?? [] }
+}
+
+export function loadCopyHistory(): CopyHistoryItem[] {
+  if (typeof window === 'undefined') return []
+  try {
+    const stored = localStorage.getItem(HISTORY_KEY)
+    if (!stored) return []
+    const parsed = JSON.parse(stored)
+    return migrateHistory(parsed).items
+  } catch {
+    return []
+  }
+}
+
+export function saveCopyHistoryItem(item: CopyHistoryItem): void {
+  if (typeof window === 'undefined') return
+  try {
+    const items = loadCopyHistory()
+    items.unshift(item)
+    // FIFO eviction at max
+    const trimmed = items.slice(0, MAX_HISTORY_ITEMS)
+    const store: CopyHistoryStore = { version: HISTORY_SCHEMA_VERSION, items: trimmed }
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(store))
+  } catch {
+    // localStorage might be full or disabled
+  }
+}
+
+export function deleteCopyHistoryItem(id: string): void {
+  if (typeof window === 'undefined') return
+  try {
+    const items = loadCopyHistory().filter(i => i.id !== id)
+    const store: CopyHistoryStore = { version: HISTORY_SCHEMA_VERSION, items }
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(store))
+  } catch {
+    // ignore
+  }
+}
+
+export function clearCopyHistory(): void {
+  if (typeof window === 'undefined') return
+  try {
+    localStorage.removeItem(HISTORY_KEY)
+  } catch {
+    // ignore
+  }
+}
+
+// =============================================================================
 // Toolbar Visibility (per-tab session)
 // =============================================================================
 

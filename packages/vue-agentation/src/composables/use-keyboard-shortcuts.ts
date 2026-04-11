@@ -47,6 +47,8 @@ export type KeyboardShortcutHandlers = {
   cancelAnnotation: () => void
   toggleInspect: () => void
   showInspect: Ref<boolean>
+  isMeasurementMode: Ref<boolean>
+  toggleMeasurementMode: () => void
 }
 
 // ---------------------------------------------------------------------------
@@ -85,6 +87,8 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     cancelAnnotation,
     toggleInspect,
     showInspect,
+    isMeasurementMode,
+    toggleMeasurementMode,
   } = handlers
 
   function handleKeyDown(e: KeyboardEvent) {
@@ -118,7 +122,12 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
         toggleInspect()
         return
       }
-      // 4. Exit draw mode
+      // 4. Exit measurement mode
+      if (isMeasurementMode.value) {
+        toggleMeasurementMode()
+        return
+      }
+      // 5. Exit draw mode
       if (isDrawMode.value) {
         setIsDrawMode(false)
         return
@@ -195,6 +204,17 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
       if (isDesignMode.value) closeDesignMode() // close design mode
       if (isDrawMode.value) setIsDrawMode(false) // close draw mode
       toggleInspect()
+      return
+    }
+
+    // "M" — toggle measurement mode
+    if (e.key === 'm' || e.key === 'M') {
+      e.preventDefault()
+      if (isDesignMode.value) closeDesignMode()
+      if (isDrawMode.value) setIsDrawMode(false)
+      if (showSettings.value) setShowSettings(false)
+      if (showInspect?.value) toggleInspect()
+      toggleMeasurementMode()
       return
     }
 
