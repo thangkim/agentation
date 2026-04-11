@@ -18,6 +18,9 @@ import type {
 import { toExportFormat } from '../types'
 import { useMeasurementPointer } from './use-measurement-pointer'
 import { useMeasurementDerived } from './use-measurement-derived'
+import { useLiveElementTracking } from './use-live-element-tracking'
+import { useResizeSync } from './use-resize-sync'
+import { useMeasurementHistory } from './use-measurement-history'
 import { calculateDistancesToGuides, calculateDistanceBetween } from '../utils/distances'
 
 const STORAGE_KEY = 'agentation-measurements'
@@ -128,6 +131,61 @@ export function useMeasurementMode(options: UseMeasurementModeOptions) {
     heldDistances,
     activeMeasurement,
     measurements,
+  })
+
+  // ==========================================================================
+  // Live element tracking (RAF loop — keeps rects in sync with DOM)
+  // ==========================================================================
+
+  useLiveElementTracking({
+    enabled: isMeasurementMode,
+    selectedElement,
+    hoverElement,
+    selectedMeasurement,
+    selectedMeasurements,
+    hoverRect,
+    measurements,
+    activeMeasurement,
+    heldDistances,
+  })
+
+  // ==========================================================================
+  // Resize sync (updates measurements + guides on viewport resize)
+  // ==========================================================================
+
+  useResizeSync({
+    measurements,
+    activeMeasurement,
+    heldDistances,
+    selectedMeasurement,
+    guides,
+    selectedElement,
+  })
+
+  // ==========================================================================
+  // History (undo/redo with Ctrl+Z / Ctrl+Shift+Z)
+  // ==========================================================================
+
+  const history = useMeasurementHistory({
+    toolMode,
+    guideOrientation,
+    measurements,
+    activeMeasurement,
+    selectedMeasurements,
+    selectedMeasurement,
+    heldDistances,
+    guides,
+    selectedGuideIds,
+    draggingGuideId,
+    start,
+    end,
+    isDragging,
+    guidePreview,
+    hoverRect,
+    hoverElement,
+    selectedElement,
+    selectionOriginRect,
+    selectionRectRef,
   })
 
   // ==========================================================================
@@ -291,7 +349,7 @@ export function useMeasurementMode(options: UseMeasurementModeOptions) {
     }
   })
 
-  // Keyboard shortcuts (ported from mesurer's use-hotkeys)
+  // Keyboard shortcuts (ported 1:1 from mesurer's use-hotkeys)
   function handleKeyDown(event: KeyboardEvent) {
     if (!isMeasurementMode.value) return
 
@@ -299,23 +357,41 @@ export function useMeasurementMode(options: UseMeasurementModeOptions) {
       altPressed.value = true
     }
 
+    if (event.key === 'Escape') {
+      history.recordSnapshot()
+      clearAll()
+      return
+    }
+
+    const key = event.key.toLowerCase()
+
+    // Note: S/G handled by agentation's useKeyboardShortcuts — not here (double-fire would undo each other)
+
+    // H = horizontal guide orientation
+    if (key === 'h' && !event.ctrlKey && !event.metaKey) {
+      guideOrientation.value = 'horizontal'
+    }
+
+    // V = vertical guide orientation
+    if (key === 'v' && !event.ctrlKey && !event.metaKey) {
+      guideOrientation.value = 'vertical'
+    }
+
     // Ctrl/Cmd+A to select all guides
-    if (event.key === 'a' && (event.ctrlKey || event.metaKey)) {
+    if (key === 'a' && (event.ctrlKey || event.metaKey)) {
       if (guides.value.length > 0) {
         selectedGuideIds.value = guides.value.map(g => g.id)
         event.preventDefault()
       }
     }
 
+    // Delete/Backspace to remove selected guides
     if (event.key === 'Backspace' || event.key === 'Delete') {
       if (selectedGuideIds.value.length > 0) {
+        history.recordSnapshot()
         removeSelectedGuides()
         event.preventDefault()
       }
-    }
-
-    if (event.key === 'Escape') {
-      clearAll()
     }
   }
 
