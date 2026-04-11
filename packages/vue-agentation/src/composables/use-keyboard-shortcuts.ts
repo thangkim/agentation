@@ -50,8 +50,12 @@ export type KeyboardShortcutHandlers = {
   isMeasurementMode: Ref<boolean>
   toggleMeasurementMode: () => void
   measurementGuideSubMode: Ref<boolean>
-  selectedMeasurementId: Ref<string | null>
-  removeMeasurement: (id: string) => void
+  measurementToolMode: Ref<'none' | 'select' | 'guides'>
+  setMeasurementToolMode: (mode: 'none' | 'select' | 'guides') => void
+  toggleGuideOrientation: () => void
+  removeSelectedGuides: () => void
+  selectedMeasurementId?: Ref<string | null>
+  removeMeasurement?: (id: string) => void
   clearMeasurements: () => void
 }
 
@@ -160,9 +164,9 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     // Backspace/Delete — remove selected measurement (when measurement mode)
     // -------------------------------------------------------------------------
     if ((e.key === 'Backspace' || e.key === 'Delete') && !isTyping && isMeasurementMode.value) {
-      if (selectedMeasurementId.value) {
+      if (selectedMeasurementId?.value) {
         e.preventDefault()
-        removeMeasurement(selectedMeasurementId.value)
+        removeMeasurement?.(selectedMeasurementId.value)
       }
       return
     }

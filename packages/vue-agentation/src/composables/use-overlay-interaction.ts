@@ -22,6 +22,10 @@ import {
 import { detectSourceFile } from '../utils/source-location'
 import { getVueComponentChain, type VueDetectionConfig } from '../utils/vue-detection'
 import type { PendingAnnotation } from './use-annotations'
+// Measurement utils — reused for coverage-based marquee selection
+import { getBodyElementsCached, getRectFromDomCached } from '../measurement/utils/dom'
+import { intersectionArea, rectArea, rectsOverlap } from '../measurement/utils/geometry'
+import type { Rect } from '../measurement/types'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -76,16 +80,17 @@ const TEXT_TAGS = new Set([
   'ABBR', 'DFN', 'MARK', 'SMALL', 'SUB', 'SUP',
 ])
 
-const DRAG_NEARBY_SELECTOR =
-  'button, a, input, img, p, h1, h2, h3, h4, h5, h6, li, label, td, th, div, span, section, article, aside, nav'
-
-const DRAG_FINAL_SELECTOR =
-  'button, a, input, img, p, h1, h2, h3, h4, h5, h6, li, label, td, th'
-
 const DRAG_PREVIEW_MEANINGFUL_TAGS = new Set([
   'BUTTON', 'A', 'INPUT', 'IMG', 'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI',
   'LABEL', 'TD', 'TH', 'SECTION', 'ARTICLE', 'ASIDE', 'NAV',
 ])
+
+// Coverage-based selection constants (ported from mesurer's pickMultiTargets)
+const MIN_DRAG_ELEMENT_SIZE = 8 // px — minimum element dimension
+const MIN_DRAG_ELEMENT_COVERAGE = 0.35 // element must be 35%+ overlapped by marquee
+const ANCESTOR_PRUNE_SCALE = 1.6 // ancestor must be 1.6x larger to be pruned
+const ANCESTOR_KEEP_COVERAGE = 0.92 // keep ancestor if 92%+ covered by marquee
+const MEASURE_TRANSITION_MS = 140 // ms — originRect snap animation duration
 
 // ---------------------------------------------------------------------------
 // Composable
@@ -133,6 +138,10 @@ export function useOverlayInteraction(options: {
   const dragState = ref<DragState | null>(null)
   const dragRectRef = ref<HTMLDivElement | null>(null)
   const dragHighlightRects = ref<DragHighlightRect[]>([])
+
+  // originRect animation — multi-select outlines animate from drag rect to element positions
+  const selectionOriginRect = ref<DragHighlightRect | null>(null)
+  let originRectCleanupTimer: ReturnType<typeof setTimeout> | null = null
 
   // Scroll suppression
   let scrollTimer: ReturnType<typeof setTimeout> | null = null
@@ -233,21 +242,17 @@ export function useOverlayInteraction(options: {
     }
   }
 
-  function intersectsBox(
-    rect: DOMRect,
-    left: number,
-    top: number,
-    right: number,
-    bottom: number,
-  ): boolean {
-    return rect.left < right && rect.right > left && rect.top < bottom && rect.bottom > top
-  }
-
   function isPreviewMeaningfulElement(el: HTMLElement): boolean {
     const tagName = el.tagName
-    let shouldInclude = DRAG_PREVIEW_MEANINGFUL_TAGS.has(tagName)
+    if (DRAG_PREVIEW_MEANINGFUL_TAGS.has(tagName)) return true
 
-    if (!shouldInclude && (tagName === 'DIV' || tagName === 'SPAN')) {
+    if (tagName === 'DIV' || tagName === 'SPAN') {
+      // Interactive cursor (pointer/text) → always meaningful.
+      // Coverage-aware ancestor pruning handles parent-child overlap,
+      // so we don't need the inner-semantic-children exclusion here.
+      const cursor = window.getComputedStyle(el).cursor
+      if (cursor === 'pointer' || cursor === 'text') return true
+
       const hasText = !!el.textContent && el.textContent.trim().length > 0
       const isInteractive =
         el.onclick !== null ||
@@ -260,65 +265,26 @@ export function useOverlayInteraction(options: {
         (hasText || isInteractive) &&
         !el.querySelector('p, h1, h2, h3, h4, h5, h6, button, a')
       ) {
-        shouldInclude = true
+        return true
       }
     }
 
-    return shouldInclude
+    return false
   }
 
-  function getFilteredDragPreviewRects(
-    left: number,
-    top: number,
-    right: number,
-    bottom: number,
-  ): DragHighlightRect[] {
-    const candidateElements = new Set<HTMLElement>()
-    const midX = (left + right) / 2
-    const midY = (top + bottom) / 2
-    const points = [
-      [left, top],
-      [right, top],
-      [left, bottom],
-      [right, bottom],
-      [midX, midY],
-      [midX, top],
-      [midX, bottom],
-      [left, midY],
-      [right, midY],
-    ] as const
+  /**
+   * Gather candidate elements for marquee selection using full DOM traversal
+   * with frame-level caching (from measurement utils), then apply semantic
+   * filtering + coverage-based selection (hybrid of both modes).
+   */
+  function getDragCandidates(
+    selectionRect: Rect,
+  ): Array<{ element: HTMLElement; rect: Rect; elementCoverage: number }> {
+    const elements = getBodyElementsCached()
+    const candidates: Array<{ element: HTMLElement; rect: Rect; elementCoverage: number }> = []
 
-    for (const [x, y] of points) {
-      const elements = document.elementsFromPoint(x, y)
-      for (const el of elements) {
-        if (el instanceof HTMLElement) candidateElements.add(el)
-      }
-    }
-
-    document.querySelectorAll(DRAG_NEARBY_SELECTOR).forEach((el) => {
-      if (!(el instanceof HTMLElement)) return
-      const rect = el.getBoundingClientRect()
-      const centerX = rect.left + rect.width / 2
-      const centerY = rect.top + rect.height / 2
-      const centerInside =
-        centerX >= left && centerX <= right && centerY >= top && centerY <= bottom
-
-      const overlapX = Math.min(rect.right, right) - Math.max(rect.left, left)
-      const overlapY = Math.min(rect.bottom, bottom) - Math.max(rect.top, top)
-      const overlapArea = overlapX > 0 && overlapY > 0 ? overlapX * overlapY : 0
-      const elementArea = rect.width * rect.height
-      const overlapRatio = elementArea > 0 ? overlapArea / elementArea : 0
-
-      if (centerInside || overlapRatio > 0.5) {
-        candidateElements.add(el)
-      }
-    })
-
-    // Match React's approach: filter candidates, then deduplicate by geometric
-    // rect containment (not DOM hierarchy) to handle absolute/fixed children correctly
-    const allMatching: DOMRect[] = []
-
-    for (const el of candidateElements) {
+    for (const el of elements) {
+      // Exclude toolbar / marker / panel elements
       if (
         closestCrossingShadow(el, '[data-feedback-toolbar]') ||
         closestCrossingShadow(el, '[data-annotation-marker]') ||
@@ -328,31 +294,99 @@ export function useOverlayInteraction(options: {
         continue
       }
 
-      const rect = el.getBoundingClientRect()
-      if (rect.width > window.innerWidth * 0.8 && rect.height > window.innerHeight * 0.5) {
-        continue
-      }
-      if (rect.width < 10 || rect.height < 10) continue
-      if (!intersectsBox(rect, left, top, right, bottom)) continue
+      const rect = getRectFromDomCached(el)
+
+      // Size filters
+      if (rect.width < MIN_DRAG_ELEMENT_SIZE || rect.height < MIN_DRAG_ELEMENT_SIZE) continue
+      if (rect.width > window.innerWidth * 0.8 && rect.height > window.innerHeight * 0.5) continue
+
+      // Quick overlap check
+      if (!rectsOverlap(selectionRect, rect)) continue
+
+      // Semantic filter — only meaningful elements for annotation
       if (!isPreviewMeaningfulElement(el)) continue
 
-      // Geometric dedup: skip if an existing rect fully contains this one
-      let dominated = false
-      for (const existingRect of allMatching) {
-        if (
-          existingRect.left <= rect.left &&
-          existingRect.right >= rect.right &&
-          existingRect.top <= rect.top &&
-          existingRect.bottom >= rect.bottom
-        ) {
-          dominated = true
-          break
-        }
-      }
-      if (!dominated) allMatching.push(rect)
+      // Coverage threshold — element must be substantially inside the marquee
+      const overlap = intersectionArea(selectionRect, rect)
+      const area = Math.max(1, rectArea(rect))
+      const elementCoverage = overlap / area
+      if (elementCoverage < MIN_DRAG_ELEMENT_COVERAGE) continue
+
+      candidates.push({ element: el, rect, elementCoverage })
     }
 
-    return allMatching.map((rect) => ({
+    return candidates
+  }
+
+  /**
+   * Coverage-aware ancestor pruning (ported from mesurer's pickMultiTargets).
+   * Removes ancestor-like elements unless they are 92%+ covered by the marquee.
+   */
+  function pruneDragAncestors(
+    candidates: Array<{ element: HTMLElement; rect: Rect; elementCoverage: number }>,
+  ): Array<{ element: HTMLElement; rect: Rect }> {
+    const pruned = candidates.filter((candidate, index) => {
+      return !candidates.some((other, otherIndex) => {
+        if (index === otherIndex) return false
+        const candidateArea = rectArea(candidate.rect)
+        const otherArea = rectArea(other.rect)
+        const isAncestorLike =
+          candidateArea > otherArea * ANCESTOR_PRUNE_SCALE &&
+          candidate.rect.left <= other.rect.left &&
+          candidate.rect.top <= other.rect.top &&
+          candidate.rect.left + candidate.rect.width >= other.rect.left + other.rect.width &&
+          candidate.rect.top + candidate.rect.height >= other.rect.top + other.rect.height
+        return isAncestorLike && candidate.elementCoverage < ANCESTOR_KEEP_COVERAGE
+      })
+    })
+    const result = pruned.length > 0 ? pruned : candidates
+    return result
+      .sort((a, b) => rectArea(a.rect) - rectArea(b.rect))
+      .map(({ element, rect }) => ({ element, rect }))
+  }
+
+  /**
+   * Interactive parent collapse — elements with cursor:pointer or cursor:text
+   * are treated as atomic annotation units. Their DOM children are removed
+   * from the selection so the AI receives "2 cards" not "11 spans".
+   * Applied in both preview and final for consistent UX.
+   */
+  function collapseInteractiveParents(
+    items: Array<{ element: HTMLElement; rect: Rect }>,
+  ): Array<{ element: HTMLElement; rect: Rect }> {
+    const atomicParents = new Set<HTMLElement>()
+    for (const { element: el } of items) {
+      const cursor = window.getComputedStyle(el).cursor
+      if (cursor === 'pointer' || cursor === 'text') {
+        atomicParents.add(el)
+      }
+    }
+    if (atomicParents.size === 0) return items
+    return items.filter(({ element }) => {
+      for (const parent of atomicParents) {
+        if (parent !== element && parent.contains(element)) return false
+      }
+      return true
+    })
+  }
+
+  /** Shared pipeline: candidates → ancestor prune → interactive parent collapse */
+  function selectDragElements(
+    left: number, top: number, right: number, bottom: number,
+  ): Array<{ element: HTMLElement; rect: Rect }> {
+    const selectionRect: Rect = { left, top, width: right - left, height: bottom - top }
+    const candidates = getDragCandidates(selectionRect)
+    const pruned = pruneDragAncestors(candidates)
+    return collapseInteractiveParents(pruned)
+  }
+
+  function getFilteredDragPreviewRects(
+    left: number,
+    top: number,
+    right: number,
+    bottom: number,
+  ): DragHighlightRect[] {
+    return selectDragElements(left, top, right, bottom).map(({ rect }) => ({
       x: rect.left,
       y: rect.top,
       width: rect.width,
@@ -360,105 +394,13 @@ export function useOverlayInteraction(options: {
     }))
   }
 
-  function isFinalExcluded(el: HTMLElement): boolean {
-    return !!(
-      closestCrossingShadow(el, '[data-feedback-toolbar]') ||
-      closestCrossingShadow(el, '[data-annotation-marker]') ||
-      closestCrossingShadow(el, '[data-control-panel]') ||
-      closestCrossingShadow(el, '[data-control-panel-dropdown]')
-    )
-  }
-
-  function isFinalSizeOk(el: HTMLElement, rect: DOMRect): boolean {
-    if (rect.width > window.innerWidth * 0.8 && rect.height > window.innerHeight * 0.5) return false
-    if (rect.width < 10 || rect.height < 10) return false
-    return true
-  }
-
   function getFinalDragElements(
     left: number,
     top: number,
     right: number,
     bottom: number,
-  ): Array<{ element: HTMLElement; rect: DOMRect }> {
-    // Use same candidate gathering as the preview (elementsFromPoint sampling
-    // + querySelectorAll with broad selector) so the final selection matches
-    // what the user saw highlighted during drag
-    const candidateElements = new Set<HTMLElement>()
-    const midX = (left + right) / 2
-    const midY = (top + bottom) / 2
-    const points = [
-      [left, top], [right, top], [left, bottom], [right, bottom],
-      [midX, midY], [midX, top], [midX, bottom], [left, midY], [right, midY],
-    ] as const
-
-    for (const [x, y] of points) {
-      for (const el of document.elementsFromPoint(x, y)) {
-        if (el instanceof HTMLElement) candidateElements.add(el)
-      }
-    }
-
-    document.querySelectorAll(DRAG_NEARBY_SELECTOR).forEach((el) => {
-      if (!(el instanceof HTMLElement)) return
-      const rect = el.getBoundingClientRect()
-      const centerX = rect.left + rect.width / 2
-      const centerY = rect.top + rect.height / 2
-      if (
-        (centerX >= left && centerX <= right && centerY >= top && centerY <= bottom) ||
-        (() => {
-          const ox = Math.min(rect.right, right) - Math.max(rect.left, left)
-          const oy = Math.min(rect.bottom, bottom) - Math.max(rect.top, top)
-          const area = rect.width * rect.height
-          return ox > 0 && oy > 0 && area > 0 && (ox * oy) / area > 0.5
-        })()
-      ) {
-        candidateElements.add(el)
-      }
-    })
-
-    // Filter and classify candidates (same logic as preview)
-    const allMatching: Array<{ element: HTMLElement; rect: DOMRect }> = []
-
-    for (const el of candidateElements) {
-      if (isFinalExcluded(el)) continue
-      const rect = el.getBoundingClientRect()
-      if (!isFinalSizeOk(el, rect)) continue
-      if (!intersectsBox(rect, left, top, right, bottom)) continue
-
-      const tagName = el.tagName
-      if (DRAG_PREVIEW_MEANINGFUL_TAGS.has(tagName)) {
-        allMatching.push({ element: el, rect })
-        continue
-      }
-
-      if (tagName === 'DIV' || tagName === 'SPAN') {
-        if (el.textContent && el.textContent.trim().length > 0) {
-          allMatching.push({ element: el, rect })
-        }
-      }
-    }
-
-    // Dedup: remove elements whose parent is also matched.
-    // Exception: keep interactive divs (cursor:pointer) as atomic units —
-    // their children are removed instead.
-    const interactiveParents = new Set<HTMLElement>()
-    for (const { element: el } of allMatching) {
-      if ((el.tagName === 'DIV' || el.tagName === 'SPAN') &&
-          window.getComputedStyle(el).cursor === 'pointer') {
-        interactiveParents.add(el)
-      }
-    }
-
-    return allMatching.filter(({ element }) => {
-      // If inside an interactive parent, drop this child
-      for (const parent of interactiveParents) {
-        if (parent !== element && parent.contains(element)) return false
-      }
-      // Standard leaf filter for everything else
-      return !allMatching.some(
-        ({ element: other }) => other !== element && element.contains(other) && !interactiveParents.has(element),
-      )
-    })
+  ): Array<{ element: HTMLElement; rect: Rect }> {
+    return selectDragElements(left, top, right, bottom)
   }
 
   // ---------------------------------------------------------------------------
@@ -853,6 +795,9 @@ export function useOverlayInteraction(options: {
     const scrollY = getScrollY()
     const bounds = getDragBox(dragState.value.startX, dragState.value.startY, endX, endY)
 
+    // Capture drag rect as origin for snap animation before clearing state
+    const originRect = { ...box }
+
     isDragging.value = false
     dragState.value = null
     dragHighlightRects.value = []
@@ -873,8 +818,8 @@ export function useOverlayInteraction(options: {
         (acc, { rect }) => ({
           left: Math.min(acc.left, rect.left),
           top: Math.min(acc.top, rect.top),
-          right: Math.max(acc.right, rect.right),
-          bottom: Math.max(acc.bottom, rect.bottom),
+          right: Math.max(acc.right, rect.left + rect.width),
+          bottom: Math.max(acc.bottom, rect.top + rect.height),
         }),
         { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity },
       )
@@ -886,6 +831,15 @@ export function useOverlayInteraction(options: {
       const suffix = finalElements.length > 5 ? ` +${finalElements.length - 5} more` : ''
 
       const firstElement = finalElements[0].element
+
+      // Set origin rect for snap animation — outlines will transition from
+      // drag rect position to actual element positions
+      if (originRectCleanupTimer) clearTimeout(originRectCleanupTimer)
+      selectionOriginRect.value = originRect
+      originRectCleanupTimer = setTimeout(() => {
+        selectionOriginRect.value = null
+      }, MEASURE_TRANSITION_MS + 20) // small buffer after transition
+
       onClickElement({
         x,
         y,
@@ -899,6 +853,14 @@ export function useOverlayInteraction(options: {
           height: mergedBounds.bottom - mergedBounds.top,
         },
         isMultiSelect: true,
+        elementBoundingBoxes: finalElements.map(({ rect }) => ({
+          x: rect.left,
+          y: rect.top + scrollY,
+          width: rect.width,
+          height: rect.height,
+        })),
+        multiSelectElements: finalElements.map(({ element }) => element),
+        targetElement: firstElement,
         ...buildElementMetadata(firstElement),
       })
     } else if (bounds.width > 20 && bounds.height > 20) {
@@ -965,6 +927,7 @@ export function useOverlayInteraction(options: {
     window.removeEventListener('mouseup', handleWindowMouseUp)
     window.removeEventListener('scroll', handleScroll)
     if (scrollTimer) clearTimeout(scrollTimer)
+    if (originRectCleanupTimer) clearTimeout(originRectCleanupTimer)
   })
 
   return {
@@ -972,6 +935,7 @@ export function useOverlayInteraction(options: {
     dragState,
     dragRectRef,
     dragHighlightRects,
+    selectionOriginRect,
     isScrolling,
     pendingMultiSelectElements,
     createMultiSelectPendingAnnotation,

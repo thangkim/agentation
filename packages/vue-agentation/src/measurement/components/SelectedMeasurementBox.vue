@@ -14,6 +14,8 @@ import styles from '../../styles/measurement-mode.module.scss'
 const props = defineProps<{
   measurement: InspectMeasurement
   edgeVisibility?: EdgeVisibility
+  /** When true, uses unified green selection style (matching default mode) */
+  multiSelect?: boolean
 }>()
 
 const rect = ref<Rect>(props.measurement.originRect ?? props.measurement.rect)
@@ -70,7 +72,7 @@ const tagStyle = computed<CSSProperties>(() => ({
 
 <template>
   <div style="pointer-events: none;">
-    <div :class="styles.measureBox" :style="boxStyle">
+    <div :class="[styles.measureBox, multiSelect && styles.selected]" :style="boxStyle">
       <div v-if="edges.top" :class="[styles.edgeLine, styles.top]" />
       <div v-if="edges.right" :class="[styles.edgeLine, styles.right]" />
       <div v-if="edges.bottom" :class="[styles.edgeLine, styles.bottom]" />

@@ -150,12 +150,7 @@ const getGuideLineStyle = (guide: Guide): CSSProperties => {
         top: `${activeRect.top}px`,
         width: `${activeRect.width}px`,
         height: `${activeRect.height}px`,
-      }">
-        <div :class="[styles.edgeLine, styles.top]" />
-        <div :class="[styles.edgeLine, styles.right]" />
-        <div :class="[styles.edgeLine, styles.bottom]" />
-        <div :class="[styles.edgeLine, styles.left]" />
-      </div>
+      }" />
       <MeasureTag :style="{
         left: `${activeRect.left + activeRect.width / 2}px`,
         top: `${activeRect.top + activeRect.height + MEASURE_LABEL_OFFSET}px`,
@@ -226,6 +221,7 @@ const getGuideLineStyle = (guide: Guide): CSSProperties => {
         :key="measurement.id"
         :measurement="measurement"
         :edge-visibility="selectedEdgeVisibility[index]"
+        :multi-select="displayedSelectedMeasurements.length > 1"
       />
     </template>
 

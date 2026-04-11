@@ -6,12 +6,17 @@
 // Colors derive from --agentation-color-accent via color-mix()
 
 .measureOverlay {
-  position: absolute;
+  position: fixed;
   inset: 0;
+  z-index: 99995;
   pointer-events: none;
   opacity: 0;
 
-  // Measurement mode tokens (derived from agentation accent)
+  // Selection tokens — unified with default mode (green)
+  --agm-select-stroke: color-mix(in srgb, var(--agentation-color-green) 60%, transparent);
+  --agm-select-fill: color-mix(in srgb, var(--agentation-color-green) 8%, transparent);
+
+  // Measurement tokens — accent for measurement-specific elements (hover, distances)
   --agm-stroke: color-mix(in srgb, var(--agentation-color-accent) 60%, transparent);
   --agm-fill: color-mix(in srgb, var(--agentation-color-accent) 8%, transparent);
   --agm-distance: var(--agentation-color-accent);
@@ -66,6 +71,15 @@
   position: absolute;
   pointer-events: none;
   background: var(--agm-fill);
+
+  // Marquee-selected boxes use unified green styling (matching default mode)
+  &.selected {
+    border: 2px dashed var(--agm-select-stroke);
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--agentation-color-green) 5%, transparent);
+
+    .edgeLine { display: none; }
+  }
 }
 
 .edgeLine {
@@ -181,12 +195,12 @@
 
 .dragRect {
   position: absolute;
-  background: var(--agm-fill);
+  border: 2px solid var(--agm-select-stroke);
+  border-radius: 4px;
+  background: var(--agm-select-fill);
   pointer-events: none;
-
-  .edgeLine {
-    background: var(--agm-stroke);
-  }
+  will-change: left, top, width, height;
+  contain: layout style;
 }
 
 // =============================================================================

@@ -288,17 +288,13 @@ const showEntranceAnimation = ref(false)
 
 // ─── Copy attention state (Phase 2) ─────────────────────────────────────────
 const needsCopyAttention = ref(false)
-let copyAttentionTimeout: ReturnType<typeof setTimeout> | null = null
 
 function triggerCopyAttention() {
   needsCopyAttention.value = true
-  if (copyAttentionTimeout) clearTimeout(copyAttentionTimeout)
-  copyAttentionTimeout = setTimeout(() => { needsCopyAttention.value = false }, 10000)
 }
 
 function clearCopyAttention() {
   needsCopyAttention.value = false
-  if (copyAttentionTimeout) { clearTimeout(copyAttentionTimeout); copyAttentionTimeout = null }
 }
 
 // Clear attention when annotations drop to 0
@@ -484,7 +480,6 @@ onMounted(() => {
 // Unmount safety — unfreeze the page
 onUnmounted(() => {
   unfreezeAll()
-  if (copyAttentionTimeout) clearTimeout(copyAttentionTimeout)
 })
 
 // ─── Keyboard shortcuts ──────────────────────────────────────────────────────
@@ -588,6 +583,7 @@ const {
   isDragging: overlayDragging,
   dragRectRef,
   dragHighlightRects,
+  selectionOriginRect,
   pendingMultiSelectElements,
   createMultiSelectPendingAnnotation,
   clearPendingMultiSelect,
@@ -722,6 +718,43 @@ function liveRect(el: HTMLElement | null | undefined): DOMRect | null {
 function elementRectStyle(el: HTMLElement): CSSProperties {
   const r = el.getBoundingClientRect()
   return { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` }
+}
+
+// originRect snap animation — outlines transition from drag rect to element positions
+const originAnimationPhase = ref<'origin' | 'target'>('target')
+let originAnimationFrame: number | null = null
+watch(selectionOriginRect, (val) => {
+  if (val) {
+    originAnimationPhase.value = 'origin'
+    if (originAnimationFrame) cancelAnimationFrame(originAnimationFrame)
+    originAnimationFrame = requestAnimationFrame(() => {
+      originAnimationPhase.value = 'target'
+      originAnimationFrame = null
+    })
+  }
+})
+const ORIGIN_TRANSITION_MS = 140
+function pendingMultiSelectStyle(el: HTMLElement): CSSProperties {
+  const origin = selectionOriginRect.value
+  if (origin && originAnimationPhase.value === 'origin') {
+    // Start at drag rect position
+    return {
+      left: `${origin.x}px`,
+      top: `${origin.y}px`,
+      width: `${origin.width}px`,
+      height: `${origin.height}px`,
+      transition: `left ${ORIGIN_TRANSITION_MS}ms ease, top ${ORIGIN_TRANSITION_MS}ms ease, width ${ORIGIN_TRANSITION_MS}ms ease, height ${ORIGIN_TRANSITION_MS}ms ease`,
+    }
+  }
+  const base = elementRectStyle(el)
+  if (origin) {
+    // Transitioning to target — keep transition property
+    return {
+      ...base,
+      transition: `left ${ORIGIN_TRANSITION_MS}ms ease, top ${ORIGIN_TRANSITION_MS}ms ease, width ${ORIGIN_TRANSITION_MS}ms ease, height ${ORIGIN_TRANSITION_MS}ms ease`,
+    }
+  }
+  return base
 }
 function multiSelectItemStyle(el: HTMLElement, totalCount: number): CSSProperties {
   const r = el.getBoundingClientRect()
@@ -1210,7 +1243,7 @@ onMounted(() => {
         </template>
         <template v-if="pendingAnnotation">
           <template v-if="pendingAnnotation.multiSelectElements?.length">
-            <div v-for="(el, idx) in pendingAnnotation.multiSelectElements.filter(isInDocument)" :key="`pending-multi-${idx}`" :class="[toolbarStyles.multiSelectOutline, actions.pendingExiting.value ? toolbarStyles.exit : toolbarStyles.enter]" :style="elementRectStyle(el)" />
+            <div v-for="(el, idx) in pendingAnnotation.multiSelectElements.filter(isInDocument)" :key="`pending-multi-${idx}`" :class="[toolbarStyles.multiSelectOutline, actions.pendingExiting.value ? toolbarStyles.exit : toolbarStyles.enter]" :style="pendingMultiSelectStyle(el)" />
           </template>
           <template v-else-if="liveRect(pendingAnnotation.targetElement)">
             <div :class="[toolbarStyles.singleSelectOutline, actions.pendingExiting.value ? toolbarStyles.exit : toolbarStyles.enter]" :style="{ ...elementRectStyle(pendingAnnotation.targetElement!), ...singleOutlineAccentStyle() }" />
