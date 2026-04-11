@@ -1,0 +1,272 @@
+// =============================================================================
+// Measurement Mode Styles — Uses agentation color system (NOT mesurer's ink/oklch)
+// =============================================================================
+
+// Following design-mode.module.scss pattern with --agm-* naming (measurement mode)
+// Colors derive from --agentation-color-accent via color-mix()
+
+.measureOverlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+
+  // Measurement mode tokens (derived from agentation accent)
+  --agm-stroke: color-mix(in srgb, var(--agentation-color-accent) 60%, transparent);
+  --agm-fill: color-mix(in srgb, var(--agentation-color-accent) 8%, transparent);
+  --agm-distance: var(--agentation-color-accent);
+  --agm-distance-border: color-mix(in srgb, var(--agentation-color-accent) 50%, transparent);
+  --agm-distance-dash: color-mix(in srgb, var(--agentation-color-accent) 50%, transparent);
+  --agm-tag-bg: rgba(0, 0, 0, 0.8);
+  --agm-tag-text: #fff;
+  --agm-guide-default: color-mix(in srgb, var(--agentation-color-accent) 50%, transparent);
+  --agm-guide-hover: color-mix(in srgb, var(--agentation-color-accent) 70%, transparent);
+  --agm-guide-active: var(--agentation-color-accent);
+  --agm-guide-preview: color-mix(in srgb, var(--agentation-color-accent) 30%, transparent);
+
+  &.active {
+    pointer-events: auto;
+    opacity: 1;
+    cursor: default;
+  }
+
+  &.guidesMode {
+    cursor: crosshair;
+
+    &.hoveringGuide,
+    &.draggingGuide {
+      cursor: default;
+    }
+  }
+}
+
+// =============================================================================
+// Measurement Tag (dimension label)
+// =============================================================================
+
+.measureTag {
+  position: absolute;
+  padding: 2px 4px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+  user-select: none;
+  pointer-events: none;
+  background: var(--agm-tag-bg);
+  color: var(--agm-tag-text);
+}
+
+// =============================================================================
+// Measurement Box (selected element highlight)
+// =============================================================================
+
+.measureBox {
+  position: absolute;
+  pointer-events: none;
+  background: var(--agm-fill);
+}
+
+.edgeLine {
+  position: absolute;
+  background: var(--agm-stroke);
+
+  &.top {
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 1px;
+  }
+
+  &.right {
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 1px;
+  }
+
+  &.bottom {
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 1px;
+  }
+
+  &.left {
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 1px;
+  }
+}
+
+// =============================================================================
+// Distance Lines
+// =============================================================================
+
+.distanceLine {
+  position: absolute;
+  background: var(--agm-distance);
+  pointer-events: none;
+
+  &.horizontal {
+    height: 1px;
+  }
+
+  &.vertical {
+    width: 1px;
+  }
+}
+
+.distanceConnector {
+  position: absolute;
+  pointer-events: none;
+
+  &.horizontal {
+    height: 0;
+    border-top: 1px dashed var(--agm-distance-dash);
+  }
+
+  &.vertical {
+    width: 0;
+    border-left: 1px dashed var(--agm-distance-dash);
+  }
+}
+
+.distanceRectOutline {
+  position: absolute;
+  border: 1px solid var(--agm-distance-border);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+// =============================================================================
+// Held Distance (clickable to remove)
+// =============================================================================
+
+.heldDistance {
+  pointer-events: auto;
+  cursor: pointer;
+
+  &:hover {
+    .distanceRectOutline {
+      border-color: var(--agm-distance);
+    }
+  }
+}
+
+// =============================================================================
+// Guide Lines
+// =============================================================================
+
+.guideHitbox {
+  position: absolute;
+  cursor: default;
+
+  &.vertical {
+    width: 14px;
+    height: 100%;
+    transform: translateX(-50%);
+  }
+
+  &.horizontal {
+    width: 100%;
+    height: 14px;
+    transform: translateY(-50%);
+  }
+}
+
+.guideLine {
+  position: absolute;
+  background: var(--agm-guide-default);
+  pointer-events: none;
+
+  &.vertical {
+    width: 1px;
+    height: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+
+  &.horizontal {
+    height: 1px;
+    width: 100%;
+    top: 50%;
+    transform: translateY(-50%);
+  }
+
+  &.hovered {
+    background: var(--agm-guide-hover);
+
+    &.vertical {
+      width: 2px;
+    }
+
+    &.horizontal {
+      height: 2px;
+    }
+  }
+
+  &.selected {
+    background: var(--agm-guide-active);
+
+    &.vertical {
+      width: 2px;
+    }
+
+    &.horizontal {
+      height: 2px;
+    }
+  }
+}
+
+.guidePreview {
+  position: absolute;
+  background: var(--agm-guide-preview);
+  pointer-events: none;
+
+  &.vertical {
+    width: 2px;
+    height: 100%;
+    transform: translateX(-50%);
+  }
+
+  &.horizontal {
+    height: 2px;
+    width: 100%;
+    transform: translateY(-50%);
+  }
+}
+
+// =============================================================================
+// Active Drag Selection Rect
+// =============================================================================
+
+.dragRect {
+  position: absolute;
+  background: var(--agm-fill);
+  pointer-events: none;
+
+  .edgeLine {
+    background: var(--agm-stroke);
+  }
+}
+
+// =============================================================================
+// Container Distance Lines (alt+hover no pair)
+// =============================================================================
+
+.containerLine {
+  position: absolute;
+  background: var(--agm-distance);
+  pointer-events: none;
+
+  &.horizontal {
+    height: 1px;
+  }
+
+  &.vertical {
+    width: 1px;
+  }
+}

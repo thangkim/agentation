@@ -1,52 +1,160 @@
 // =============================================================================
 // Measurement Mode Composable — Core orchestrator for handoff measurements
+// Ported from mesurer's hook architecture, adapted for Vue
 // =============================================================================
-//
-// Integrates with existing toolbar state. Manages measurement selection,
-// element clicking, guide creation, and distance calculation.
-//
 
-import { ref, computed, watch, onMounted } from 'vue'
-import type { Ref } from 'vue'
-import type { Measurement, MeasurementState } from '../types'
+import { ref, computed, watch, onMounted, toRef, type Ref } from 'vue'
+import type {
+  DistanceOverlay,
+  Guide,
+  InspectMeasurement,
+  Measurement,
+  MeasurementState,
+  Point,
+  Rect,
+  ToolMode,
+  GuidePreview,
+} from '../types'
 import { toExportFormat } from '../types'
-import { fromDOMRect } from '../utils/geometry'
+import { useMeasurementPointer } from './use-measurement-pointer'
+import { useMeasurementDerived } from './use-measurement-derived'
 import { calculateDistancesToGuides, calculateDistanceBetween } from '../utils/distances'
-import { useGuideState } from './use-guide-state'
-import { identifyElement } from '../../utils/element-identification'
 
 const STORAGE_KEY = 'agentation-measurements'
 
-export function useMeasurementMode(options: {
+export type UseMeasurementModeOptions = {
   isMeasurementMode: Ref<boolean>
   pathname: string
-}) {
+}
+
+export function useMeasurementMode(options: UseMeasurementModeOptions) {
   const { isMeasurementMode, pathname } = options
 
+  // ==========================================================================
+  // Core state refs (from mesurer's multiple hooks)
+  // ==========================================================================
+
+  // Tool toggles
+  const altPressed = ref(false)
+  const toolMode = ref<ToolMode>('select')
+  const guidesEnabled = computed(() => toolMode.value === 'guides')
+  const snapEnabled = ref(true)
+  const snapGuidesEnabled = ref(true)
+  const hoverHighlightEnabled = ref(true)
+  const guideOrientation = ref<'vertical' | 'horizontal'>('vertical')
+
+  // Drag state
+  const start = ref<Point | null>(null)
+  const end = ref<Point | null>(null)
+  const isDragging = ref(false)
+
+  // Measurement state
+  const activeMeasurement = ref<Measurement | null>(null)
   const measurements = ref<Measurement[]>([])
-  const selectedMeasurementId = ref<string | null>(null)
-  const hoveredElement = ref<HTMLElement | null>(null)
-  const hoveredRect = ref<DOMRect | null>(null)
+  const selectedMeasurement = ref<InspectMeasurement | null>(null)
+  const selectedMeasurements = ref<InspectMeasurement[]>([])
+  const hoverRect = ref<Rect | null>(null)
+  const heldDistances = ref<DistanceOverlay[]>([])
 
-  const guideState = useGuideState()
+  // Guide state
+  const guides = ref<Guide[]>([])
+  const draggingGuideId = ref<string | null>(null)
+  const selectedGuideIds = ref<string[]>([])
 
-  let measurementIdCounter = 0
+  // Local state
+  const selectionOriginRect = ref<Rect | null>(null)
+  const hoverPointer = ref<Point | null>(null)
+  const hoverElement = ref<HTMLElement | null>(null)
+  const selectedElement = ref<HTMLElement | null>(null)
+  const guidePreview = ref<GuidePreview | null>(null)
 
-  // Recalculate distances when measurements or guides change
+  // Refs
+  const overlayRef = ref<HTMLDivElement | null>(null)
+  const selectionRectRef = ref<Rect | null>(null)
+
+  // ==========================================================================
+  // Derived state (computed)
+  // ==========================================================================
+
+  const derived = useMeasurementDerived({
+    start,
+    end,
+    selectedMeasurements,
+    selectedMeasurement,
+    selectionOriginRect,
+    guides,
+    selectedGuideIds,
+    hoverPointer,
+    hoverRect,
+    hoverElement,
+    selectedElement,
+    altPressed,
+    guidesEnabled,
+    guidePreview,
+    displayedMeasurements: measurements,
+    hoverHighlightEnabled,
+  })
+
+  // ==========================================================================
+  // Pointer handling
+  // ==========================================================================
+
+  const pointer = useMeasurementPointer({
+    enabled: isMeasurementMode,
+    toolMode,
+    guidesEnabled,
+    snapEnabled,
+    snapGuidesEnabled,
+    altPressed,
+    guideOrientation,
+    hoverHighlightEnabled,
+    start,
+    end,
+    isDragging,
+    selectedMeasurements,
+    selectedMeasurement,
+    selectedGuideIds,
+    guides,
+    draggingGuideId,
+    optionPairOverlay: derived.optionPairOverlay,
+    overlayRef,
+    selectionRectRef,
+    guidePreview,
+    selectionOriginRect,
+    hoverRect,
+    hoverElement,
+    hoverPointer,
+    selectedElement,
+    heldDistances,
+    activeMeasurement,
+    measurements,
+  })
+
+  // ==========================================================================
+  // Legacy distance calculation (for export format compatibility)
+  // ==========================================================================
+
   const distances = computed(() => {
-    const result = []
+    const result: ReturnType<typeof calculateDistancesToGuides> = []
 
     // Distances between selected measurement and guides
-    const selected = measurements.value.find(m => m.id === selectedMeasurementId.value)
-    if (selected && guideState.guides.value.length > 0) {
-      result.push(...calculateDistancesToGuides(selected, guideState.guides.value))
+    const selected = derived.primarySelectedMeasurement.value
+    if (selected && guides.value.length > 0) {
+      // Create a compatible measurement object
+      const legacyMeasurement = {
+        id: selected.id,
+        rect: selected.rect,
+      } as any
+      result.push(...calculateDistancesToGuides(legacyMeasurement, guides.value))
     }
 
-    // Distances between selected and other measurements
-    if (selected) {
-      for (const other of measurements.value) {
+    // Distances between selected and other selected measurements
+    if (selected && selectedMeasurements.value.length > 1) {
+      for (const other of selectedMeasurements.value) {
         if (other.id === selected.id) continue
-        result.push(...calculateDistanceBetween(selected, other))
+        const a = { id: selected.id, rect: selected.rect } as any
+        const b = { id: other.id, rect: other.rect } as any
+        result.push(...calculateDistanceBetween(a, b))
       }
     }
 
@@ -54,64 +162,51 @@ export function useMeasurementMode(options: {
   })
 
   const state = computed<MeasurementState>(() => ({
-    measurements: measurements.value,
-    guides: guideState.guides.value,
+    measurements: selectedMeasurements.value,
+    guides: guides.value,
     distances: distances.value,
   }))
 
-  /** Click element to create/select measurement */
-  function selectElement(element: HTMLElement): void {
-    if (!isMeasurementMode.value) return
+  // ==========================================================================
+  // Actions
+  // ==========================================================================
 
-    const rect = element.getBoundingClientRect()
-    const { name, path } = identifyElement(element)
-
-    // Check if already measured — compare by element ref OR overlapping rect
-    const existing = measurements.value.find(m => {
-      if (m.elementRef === element) return true
-      // Fallback: check if rects match closely (same element re-found)
-      const tolerance = 2
-      return (
-        Math.abs(m.rect.left - rect.left) < tolerance &&
-        Math.abs(m.rect.top - rect.top) < tolerance &&
-        Math.abs(m.rect.width - rect.width) < tolerance &&
-        Math.abs(m.rect.height - rect.height) < tolerance
-      )
-    })
-    if (existing) {
-      selectedMeasurementId.value = existing.id
-      return
-    }
-
-    const measurement: Measurement = {
-      id: `meas-${++measurementIdCounter}`,
-      rect: fromDOMRect(rect),
-      elementRef: element,
-      elementType: element.tagName.toLowerCase(),
-      textContent: element.textContent?.trim().slice(0, 100) || undefined,
-      componentPath: path || undefined,
-      semanticRole: element.getAttribute('role') || undefined,
-      cssClasses: element.className
-        ? String(element.className).split(/\s+/).filter(Boolean).slice(0, 5)
-        : undefined,
-    }
-
-    measurements.value = [...measurements.value, measurement]
-    selectedMeasurementId.value = measurement.id
+  function removeHeldDistance(id: string) {
+    heldDistances.value = heldDistances.value.filter((d) => d.id !== id)
   }
 
-  function removeMeasurement(id: string): void {
-    measurements.value = measurements.value.filter(m => m.id !== id)
-    if (selectedMeasurementId.value === id) {
-      selectedMeasurementId.value = null
-    }
+  function removeSelectedGuides() {
+    if (selectedGuideIds.value.length === 0) return
+    guides.value = guides.value.filter(
+      (g) => !selectedGuideIds.value.includes(g.id)
+    )
+    selectedGuideIds.value = []
   }
 
-  function clearMeasurements(): void {
+  function clearAll() {
+    selectedMeasurements.value = []
+    selectedMeasurement.value = null
+    selectedElement.value = null
+    guides.value = []
+    selectedGuideIds.value = []
+    heldDistances.value = []
     measurements.value = []
-    selectedMeasurementId.value = null
-    guideState.clearGuides()
+    activeMeasurement.value = null
+    pointer.clearSelectionRect()
   }
+
+  function setToolMode(mode: ToolMode) {
+    toolMode.value = mode
+  }
+
+  function toggleGuideOrientation() {
+    guideOrientation.value =
+      guideOrientation.value === 'vertical' ? 'horizontal' : 'vertical'
+  }
+
+  // ==========================================================================
+  // Export
+  // ==========================================================================
 
   function getExportData(): string {
     const exported = toExportFormat(state.value, pathname)
@@ -144,16 +239,23 @@ export function useMeasurementMode(options: {
     return md
   }
 
-  // Persist to localStorage
+  // ==========================================================================
+  // Persistence
+  // ==========================================================================
+
   function save(): void {
     if (typeof window === 'undefined') return
     try {
       const data = {
-        measurements: measurements.value.map(({ elementRef, ...rest }) => rest),
-        guides: guideState.guides.value,
+        measurements: selectedMeasurements.value.map(
+          ({ elementRef, ...rest }) => rest
+        ),
+        guides: guides.value,
       }
       localStorage.setItem(`${STORAGE_KEY}-${pathname}`, JSON.stringify(data))
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
   }
 
   function load(): void {
@@ -162,36 +264,85 @@ export function useMeasurementMode(options: {
       const stored = localStorage.getItem(`${STORAGE_KEY}-${pathname}`)
       if (!stored) return
       const data = JSON.parse(stored)
-      if (data.measurements) measurements.value = data.measurements
-      if (data.guides) guideState.guides.value = data.guides
-    } catch { /* ignore */ }
+      if (data.measurements) selectedMeasurements.value = data.measurements
+      if (data.guides) guides.value = data.guides
+    } catch {
+      /* ignore */
+    }
   }
 
   // Auto-save on changes
-  watch([measurements, () => guideState.guides.value], () => save(), { deep: true })
+  watch(
+    [selectedMeasurements, guides],
+    () => save(),
+    { deep: true }
+  )
 
   onMounted(() => load())
 
   // Clear state when leaving measurement mode
   watch(isMeasurementMode, (active) => {
     if (!active) {
-      selectedMeasurementId.value = null
-      hoveredElement.value = null
-      hoveredRect.value = null
+      selectedMeasurement.value = null
+      hoverElement.value = null
+      hoverRect.value = null
+      guidePreview.value = null
+      start.value = null
+      end.value = null
+      isDragging.value = false
     }
   })
 
+  // ==========================================================================
+  // Return public API
+  // ==========================================================================
+
   return {
+    // State
+    altPressed,
+    toolMode,
+    guidesEnabled,
+    snapEnabled,
+    snapGuidesEnabled,
+    hoverHighlightEnabled,
+    guideOrientation,
+    start,
+    end,
+    isDragging,
+    activeMeasurement,
     measurements,
-    selectedMeasurementId,
-    hoveredElement,
-    hoveredRect,
+    selectedMeasurement,
+    selectedMeasurements,
+    hoverRect,
+    heldDistances,
+    guides,
+    draggingGuideId,
+    selectedGuideIds,
+    selectionOriginRect,
+    hoverPointer,
+    hoverElement,
+    selectedElement,
+    guidePreview,
+    overlayRef,
+    selectionRectRef,
+
+    // Derived
+    ...derived,
     distances,
     state,
-    ...guideState,
-    selectElement,
-    removeMeasurement,
-    clearMeasurements,
+
+    // Pointer handlers
+    handlePointerDown: pointer.handlePointerDown,
+    handlePointerMove: pointer.handlePointerMove,
+    handlePointerUp: pointer.handlePointerUp,
+    handlePointerLeave: pointer.handlePointerLeave,
+
+    // Actions
+    removeHeldDistance,
+    removeSelectedGuides,
+    clearAll,
+    setToolMode,
+    toggleGuideOrientation,
     getExportData,
     getExportMarkdown,
   }

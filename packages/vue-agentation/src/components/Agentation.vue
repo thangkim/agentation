@@ -38,8 +38,7 @@ import { useCopyHistory } from '../composables/use-copy-history'
 import { useEventIsolation } from '../composables/use-event-isolation'
 import { useUrlHandoff } from '../composables/use-url-handoff'
 import { useMeasurementMode } from '../measurement'
-import { default as MeasurementBox } from '../measurement/components/MeasurementBox.vue'
-import { default as DistanceOverlay } from '../measurement/components/DistanceOverlay.vue'
+import MeasurementOverlay from '../measurement/components/MeasurementOverlay.vue'
 import type { PendingAnnotation } from '../composables/use-annotations'
 import type { HoverInfo } from '../composables/use-overlay-interaction'
 import { useModifierTracking } from '../composables/use-modifier-tracking'
@@ -312,13 +311,16 @@ watch(() => actions.copied.value, (wasCopied) => {
   if (wasCopied) clearCopyAttention()
 })
 
-// ─── Measurement sub-mode: 'measure' (default) or 'guide' (click places guides)
-const measurementGuideSubMode = ref(false)
+// ─── Measurement sub-mode: synced with measurementMode.toolMode
+const measurementGuideSubMode = computed({
+  get: () => measurementMode.guidesEnabled.value,
+  set: (val: boolean) => measurementMode.setToolMode(val ? 'guides' : 'select'),
+})
 
 // ─── Measurement mode toggle ─────────────────────────────────────────────────
 function toggleMeasurementMode() {
   if (mode.value === 'measurement') {
-    measurementGuideSubMode.value = false
+    measurementMode.setToolMode('select')
     setMode('annotate')
   } else {
     // Close other modes first
@@ -365,10 +367,16 @@ const inspectedElement = ref<HTMLElement | null>(null)
 /** Exit measurement mode if active (called by all other mode toggles) */
 function exitMeasurementIfActive() {
   if (isMeasurementMode.value) {
-    measurementGuideSubMode.value = false
+    measurementMode.setToolMode('select')
     setMode('annotate')
   }
 }
+
+// MeasurementOverlay ref — wired to composable's overlayRef
+const measurementOverlayRef = ref<InstanceType<typeof MeasurementOverlay> | null>(null)
+watch(measurementOverlayRef, (el) => {
+  measurementMode.overlayRef.value = el?.$el ?? null
+})
 
 const showHistory = ref(false)
 
@@ -523,9 +531,11 @@ useKeyboardShortcuts({
   isMeasurementMode,
   toggleMeasurementMode,
   measurementGuideSubMode,
-  selectedMeasurementId: measurementMode.selectedMeasurementId,
-  removeMeasurement: measurementMode.removeMeasurement,
-  clearMeasurements: measurementMode.clearMeasurements,
+  measurementToolMode: measurementMode.toolMode,
+  setMeasurementToolMode: measurementMode.setToolMode,
+  toggleGuideOrientation: measurementMode.toggleGuideOrientation,
+  removeSelectedGuides: measurementMode.removeSelectedGuides,
+  clearMeasurements: measurementMode.clearAll,
 })
 
 // ─── Modifiers tracking for cmd+shift multi-select (React 2080-2123) ─────────
@@ -587,6 +597,7 @@ const {
     isActive.value &&
     !design.isDesignMode.value &&
     !draw.isDrawMode.value &&
+    !isMeasurementMode.value &&
     !pendingAnnotation.value &&
     !actions.editingAnnotation.value,
   isBlockingInteractions: () => isActive.value && settings.value.blockInteractions,
@@ -604,20 +615,7 @@ const {
   onHover: (info) => { hoverInfo.value = info },
   onHoverPosition: (x, y) => { hoverPosition.value = { x, y } },
   onClickElement: (pending) => {
-    // In measurement mode, route click to measurement system instead of annotation
-    if (isMeasurementMode.value) {
-      if (measurementGuideSubMode.value) {
-        // Guide sub-mode: click places guide at cursor position
-        // Default horizontal; hold Shift for vertical
-        const pos = hoverPosition.value
-        const orientation = pending.isMultiSelect ? 'vertical' as const : 'horizontal' as const
-        const position = orientation === 'vertical' ? pos.x : pos.y
-        measurementMode.addGuide(orientation, position)
-      } else if (pending.targetElement) {
-        measurementMode.selectElement(pending.targetElement)
-      }
-      return
-    }
+    // Measurement mode handles its own pointer events via MeasurementOverlay
     // Capture target for inspect — but clear on multi-select (not supported)
     if (pending.isMultiSelect) {
       inspectedElement.value = null
@@ -1308,63 +1306,39 @@ onMounted(() => {
         @clear-placement-annotation="design.clearPlacementAnnotation"
       />
 
-      <!-- Measurement mode — inside .overlay for dark/light theme context -->
-      <div
+      <!-- Measurement mode — full-viewport overlay with pointer handling -->
+      <MeasurementOverlay
         v-if="isMeasurementMode"
-        :class="[designStyles.overlay, !isDarkMode ? designStyles.light : '']"
-        style="pointer-events: none;"
-        data-feedback-toolbar
-      >
-        <!-- Measurement boxes -->
-        <MeasurementBox
-          v-for="m in measurementMode.measurements.value"
-          :key="m.id"
-          :measurement="m"
-          :is-selected="m.id === measurementMode.selectedMeasurementId.value"
-          @select="(id: string) => { measurementMode.selectedMeasurementId.value = id }"
-          @remove="measurementMode.removeMeasurement"
-        />
-
-        <!-- Guide lines — 1px visible, wider transparent hit area via box-shadow -->
-        <div
-          v-for="g in measurementMode.guides.value"
-          :key="g.id"
-          :style="{
-            position: 'fixed',
-            pointerEvents: 'auto',
-            ...(g.orientation === 'vertical'
-              ? { top: 0, bottom: 0, left: `${g.position}px`, width: '1px', background: 'rgba(255, 150, 0, 0.4)', cursor: 'col-resize' }
-              : { left: 0, right: 0, top: `${g.position}px`, height: '1px', background: 'rgba(255, 150, 0, 0.4)', cursor: 'row-resize' }),
-          }"
-          data-feedback-toolbar
-        >
-          <div
-            :style="{
-              position: 'absolute',
-              background: 'rgba(255, 150, 0, 0.85)',
-              border: 'none',
-              color: 'white',
-              width: '14px',
-              height: '14px',
-              borderRadius: '50%',
-              fontSize: '10px',
-              lineHeight: '1',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              ...(g.orientation === 'vertical'
-                ? { top: '8px', left: '-6px' }
-                : { left: '8px', top: '-6px' }),
-            }"
-            @mousedown.stop
-            @click.stop="measurementMode.removeGuide(g.id)"
-          >&times;</div>
-        </div>
-
-        <!-- Distance lines -->
-        <DistanceOverlay :distances="measurementMode.distances.value" />
-      </div>
+        ref="measurementOverlayRef"
+        :enabled="isMeasurementMode"
+        :tool-mode="measurementMode.toolMode.value"
+        :guides-enabled="measurementMode.guidesEnabled.value"
+        :alt-pressed="measurementMode.altPressed.value"
+        :is-dragging="measurementMode.isDragging.value"
+        :displayed-measurements="measurementMode.measurements.value"
+        :measurement-edge-visibility="measurementMode.measurementEdgeVisibility.value"
+        :active-rect="measurementMode.activeRect.value"
+        :active-width="measurementMode.activeWidth.value"
+        :active-height="measurementMode.activeHeight.value"
+        :hover-rect-to-show="measurementMode.hoverRectToShow.value"
+        :hover-edge-visibility="measurementMode.hoverEdgeVisibility.value"
+        :guide-preview="measurementMode.guidePreview.value"
+        :displayed-selected-measurements="measurementMode.displayedSelectedMeasurements.value"
+        :selected-edge-visibility="measurementMode.selectedEdgeVisibility.value"
+        :held-distances="measurementMode.heldDistances.value"
+        :option-pair-overlay="measurementMode.optionPairOverlay.value"
+        :guide-distance-overlay="measurementMode.guideDistanceOverlay.value"
+        :option-container-lines="measurementMode.optionContainerLines.value"
+        :guides="measurementMode.guides.value"
+        :hover-guide="measurementMode.hoverGuide.value"
+        :dragging-guide-id="measurementMode.draggingGuideId.value"
+        :selected-guide-ids="measurementMode.selectedGuideIds.value"
+        @pointerdown="measurementMode.handlePointerDown"
+        @pointermove="measurementMode.handlePointerMove"
+        @pointerup="measurementMode.handlePointerUp"
+        @pointerleave="measurementMode.handlePointerLeave"
+        @remove-held-distance="measurementMode.removeHeldDistance"
+      />
 
       <!-- Rearrange overlay (React 4118-4173) — alongside design overlay -->
       <RearrangeOverlay

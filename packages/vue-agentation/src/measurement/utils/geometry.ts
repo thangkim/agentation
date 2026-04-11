@@ -1,45 +1,103 @@
 // =============================================================================
-// Geometry Utilities — Rect math for measurement mode
+// Geometry Utilities — Ported from mesurer (REPLACES old geometry.ts)
 // =============================================================================
 
-import type { Rect } from '../types'
+import type { NormalizedRect, Point, Rect } from '../types'
 
-/** Get center point of a rect */
-export function rectCenter(rect: Rect): { x: number; y: number } {
-  return {
-    x: rect.left + rect.width / 2,
-    y: rect.top + rect.height / 2,
-  }
+export const getViewportSize = () => ({
+  width: typeof window === 'undefined' ? 1 : window.innerWidth || 1,
+  height: typeof window === 'undefined' ? 1 : window.innerHeight || 1,
+})
+
+export const normalizeRect = (
+  rect: Rect,
+  viewport = getViewportSize()
+): NormalizedRect => ({
+  left: rect.left / viewport.width,
+  top: rect.top / viewport.height,
+  width: rect.width / viewport.width,
+  height: rect.height / viewport.height,
+})
+
+export const denormalizeRect = (
+  rect: NormalizedRect,
+  viewport = getViewportSize()
+): Rect => ({
+  left: rect.left * viewport.width,
+  top: rect.top * viewport.height,
+  width: rect.width * viewport.width,
+  height: rect.height * viewport.height,
+})
+
+export const getRectFromPoints = (start: Point, end: Point): Rect => {
+  const left = Math.min(start.x, end.x)
+  const top = Math.min(start.y, end.y)
+  const width = Math.abs(start.x - end.x)
+  const height = Math.abs(start.y - end.y)
+  return { left, top, width, height }
 }
 
-/** Get edges of a rect */
-export function rectEdges(rect: Rect) {
-  return {
-    left: rect.left,
-    right: rect.left + rect.width,
-    top: rect.top,
-    bottom: rect.top + rect.height,
-  }
+export const clamp = (value: number, min: number, max: number) =>
+  Math.max(min, Math.min(max, value))
+
+export const rectsOverlap = (rectA: Rect, rectB: Rect) =>
+  rectA.left < rectB.left + rectB.width &&
+  rectA.left + rectA.width > rectB.left &&
+  rectA.top < rectB.top + rectB.height &&
+  rectA.top + rectA.height > rectB.top
+
+export const rectArea = (rect: Rect) => rect.width * rect.height
+
+export const intersectionArea = (rectA: Rect, rectB: Rect) => {
+  const x1 = Math.max(rectA.left, rectB.left)
+  const y1 = Math.max(rectA.top, rectB.top)
+  const x2 = Math.min(rectA.left + rectA.width, rectB.left + rectB.width)
+  const y2 = Math.min(rectA.top + rectA.height, rectB.top + rectB.height)
+  const width = Math.max(0, x2 - x1)
+  const height = Math.max(0, y2 - y1)
+  return width * height
 }
 
-/** Check if two rects overlap */
-export function rectsOverlap(a: Rect, b: Rect): boolean {
-  const ae = rectEdges(a)
-  const be = rectEdges(b)
-  return ae.left < be.right && ae.right > be.left && ae.top < be.bottom && ae.bottom > be.top
+export const rectAlmostEqual = (a: Rect, b: Rect, epsilon = 0.25) =>
+  Math.abs(a.left - b.left) < epsilon &&
+  Math.abs(a.top - b.top) < epsilon &&
+  Math.abs(a.width - b.width) < epsilon &&
+  Math.abs(a.height - b.height) < epsilon
+
+export const getDistanceToRect = (point: Point, rect: Rect) => {
+  const right = rect.left + rect.width
+  const bottom = rect.top + rect.height
+  const dx =
+    point.x < rect.left
+      ? rect.left - point.x
+      : point.x > right
+        ? point.x - right
+        : 0
+  const dy =
+    point.y < rect.top
+      ? rect.top - point.y
+      : point.y > bottom
+        ? point.y - bottom
+        : 0
+  return Math.hypot(dx, dy)
 }
 
-/** Normalize a rect from DOMRect */
-export function fromDOMRect(domRect: DOMRect): Rect {
-  return {
-    left: domRect.left,
-    top: domRect.top,
-    width: domRect.width,
-    height: domRect.height,
-  }
-}
+// Legacy helpers for backwards compatibility
+export const fromDOMRect = (domRect: DOMRect): Rect => ({
+  left: domRect.left,
+  top: domRect.top,
+  width: domRect.width,
+  height: domRect.height,
+})
 
-/** Clamp a value to a range */
-export function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max)
-}
+export const rectCenter = (rect: Rect): { x: number; y: number } => ({
+  x: rect.left + rect.width / 2,
+  y: rect.top + rect.height / 2,
+})
+
+export const rectEdges = (rect: Rect) => ({
+  left: rect.left,
+  right: rect.left + rect.width,
+  top: rect.top,
+  bottom: rect.top + rect.height,
+})

@@ -1,57 +1,89 @@
 <script setup lang="ts">
 // =============================================================================
-// MeasurementBox — Reuses DesignMode placement styling for consistency
+// MeasurementBox — Element highlight box (ported from mesurer)
 // =============================================================================
 
-import { computed } from 'vue'
-import type { Measurement } from '../types'
-import styles from '../../styles/design-mode.module.scss'
+import { ref, watch, onMounted, computed, type CSSProperties } from 'vue'
+import type { EdgeVisibility } from '../utils/edge-visibility'
+import type { Rect } from '../types'
+import { formatValue } from '../utils/helpers'
+import { MEASURE_LABEL_OFFSET, MEASURE_TRANSITION_MS } from '../utils/constants'
+import MeasureTag from './MeasureTag.vue'
+import styles from '../../styles/measurement-mode.module.scss'
+
+type MeasurementBoxMeasurement = {
+  rect: Rect
+  originRect?: Rect
+}
 
 const props = defineProps<{
-  measurement: Measurement
-  isSelected: boolean
+  measurement: MeasurementBoxMeasurement
+  edgeVisibility?: EdgeVisibility
 }>()
 
-defineEmits<{
-  select: [id: string]
-  remove: [id: string]
-}>()
+const rect = ref<Rect>(props.measurement.originRect ?? props.measurement.rect)
 
-const style = computed(() => ({
-  left: `${props.measurement.rect.left}px`,
-  top: `${props.measurement.rect.top}px`,
-  width: `${props.measurement.rect.width}px`,
-  height: `${props.measurement.rect.height}px`,
-  position: 'fixed' as const,
+watch(
+  () => props.measurement,
+  (newMeasurement) => {
+    if (!newMeasurement.originRect) {
+      rect.value = newMeasurement.rect
+      return
+    }
+    // Animate from origin to target
+    requestAnimationFrame(() => {
+      rect.value = newMeasurement.rect
+    })
+  },
+  { immediate: false }
+)
+
+onMounted(() => {
+  if (props.measurement.originRect) {
+    requestAnimationFrame(() => {
+      rect.value = props.measurement.rect
+    })
+  }
+})
+
+const edges = computed<EdgeVisibility>(() =>
+  props.edgeVisibility ?? { top: true, right: true, bottom: true, left: true }
+)
+
+const displayRect = computed(() =>
+  props.measurement.originRect ? rect.value : props.measurement.rect
+)
+
+const boxStyle = computed<CSSProperties>(() => ({
+  left: `${displayRect.value.left}px`,
+  top: `${displayRect.value.top}px`,
+  width: `${displayRect.value.width}px`,
+  height: `${displayRect.value.height}px`,
+  transition: props.measurement.originRect
+    ? `left ${MEASURE_TRANSITION_MS}ms ease, top ${MEASURE_TRANSITION_MS}ms ease, width ${MEASURE_TRANSITION_MS}ms ease, height ${MEASURE_TRANSITION_MS}ms ease`
+    : undefined,
 }))
 
-const label = computed(() => {
-  const dims = `${Math.round(props.measurement.rect.width)}×${Math.round(props.measurement.rect.height)}`
-  return `${props.measurement.elementType} · ${dims}`
-})
+const tagStyle = computed<CSSProperties>(() => ({
+  left: `${displayRect.value.left + displayRect.value.width / 2}px`,
+  top: `${displayRect.value.top + displayRect.value.height + MEASURE_LABEL_OFFSET}px`,
+  transform: 'translateX(-50%)',
+  transition: props.measurement.originRect
+    ? `left ${MEASURE_TRANSITION_MS}ms ease, top ${MEASURE_TRANSITION_MS}ms ease`
+    : undefined,
+}))
 </script>
 
 <template>
-  <div
-    :class="[styles.placement, isSelected ? styles.selected : '']"
-    :style="style"
-    data-feedback-toolbar
-    @mousedown.stop="$emit('select', measurement.id)"
-  >
-    <!-- Label — same as placement label -->
-    <span :class="styles.placementLabel">{{ label }}</span>
-
-    <!-- Component path annotation -->
-    <span
-      v-if="isSelected && measurement.componentPath"
-      :class="[styles.placementAnnotation, styles.annotationVisible]"
-    >{{ measurement.componentPath }}</span>
-
-    <!-- Delete button — same as placement delete -->
-    <div
-      :class="styles.deleteButton"
-      @mousedown.stop
-      @click.stop="$emit('remove', measurement.id)"
-    >✕</div>
+  <div style="pointer-events: none;">
+    <div :class="styles.measureBox" :style="boxStyle">
+      <div v-if="edges.top" :class="[styles.edgeLine, styles.top]" />
+      <div v-if="edges.right" :class="[styles.edgeLine, styles.right]" />
+      <div v-if="edges.bottom" :class="[styles.edgeLine, styles.bottom]" />
+      <div v-if="edges.left" :class="[styles.edgeLine, styles.left]" />
+    </div>
+    <MeasureTag :style="tagStyle">
+      {{ formatValue(displayRect.width) }} × {{ formatValue(displayRect.height) }}
+    </MeasureTag>
   </div>
 </template>
