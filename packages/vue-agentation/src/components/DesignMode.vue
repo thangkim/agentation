@@ -14,8 +14,8 @@ import {
   type DesignPlacement,
 } from '../utils/design-mode-types'
 import DesignSkeletons from './DesignSkeletons.vue'
+import AnnotationMarker from './AnnotationMarker.vue'
 import AnnotationPopup from './AnnotationPopup.vue'
-import PlacementAnnotationPopup from './PlacementAnnotationPopup.vue'
 import styles from '../styles/design-mode.module.scss'
 import { originalSetTimeout } from '../utils/freeze-animations'
 
@@ -503,12 +503,17 @@ const TEXT_PLACEHOLDERS: Partial<Record<ComponentType, string>> = {
   notification: 'Notification message', stat: 'Metric value', productCard: 'Product name',
 }
 
-function handleRightClick(e: MouseEvent, id: string) {
-  e.preventDefault()
+
+function openAnnotationPopup(id: string, x: number, y: number) {
   const p = props.placements.find(pl => pl.id === id)
   if (!p) return
   annotatingPlacement.value = p
-  annotationPopupPos.value = { x: e.clientX, y: e.clientY }
+  annotationPopupPos.value = { x, y }
+}
+
+function handleRightClick(e: MouseEvent, id: string) {
+  e.preventDefault()
+  openAnnotationPopup(id, e.clientX, e.clientY)
 }
 
 function handleAnnotationSave(text: string) {
@@ -625,13 +630,25 @@ function getAnnotationText(p: DesignPlacement): string {
       @contextmenu="(e: MouseEvent) => handleRightClick(e, p.id)"
     >
       <span :class="styles.placementLabel">{{ placementLabel(p) }}</span>
-      <!-- Annotation badge indicator -->
-      <span
+      <!-- Annotation marker on placement — uses existing AnnotationMarker component -->
+      <AnnotationMarker
         v-if="p.annotation?.text"
-        :class="styles.placementLabel"
-        :style="{ position: 'absolute', top: '2px', right: '22px', fontSize: '10px', opacity: 0.7 }"
-        title="Has annotation (right-click to edit)"
-      >💬</span>
+        variant="marker"
+        :annotation="{
+          id: `pa-${p.id}`,
+          x: 0, y: 0,
+          comment: p.annotation.text,
+          element: COMPONENT_MAP[p.type]?.label || p.type,
+          elementPath: '',
+          timestamp: p.annotation.timestamp,
+        }"
+        :global-index="placements.filter(pl => pl.annotation?.text).findIndex(pl => pl.id === p.id)"
+        :layer-index="0"
+        :layer-size="1"
+        :is-animated="true"
+        :style="{ position: 'absolute', top: '-11px', left: '-11px', zIndex: 15 }"
+        @marker-click="() => openAnnotationPopup(p.id, p.x + p.width / 2, p.y - getScrollY())"
+      />
       <span :class="[styles.placementAnnotation, p.text ? styles.annotationVisible : '']">{{ getAnnotationText(p) }}</span>
       <div :class="styles.placementContent">
         <DesignSkeletons :type="p.type" :width="p.width" :height="p.height" :text="p.text" />
@@ -718,13 +735,18 @@ function getAnnotationText(p: DesignPlacement): string {
     data-feedback-toolbar
   />
 
-  <!-- Placement annotation popup (right-click on placement) -->
-  <PlacementAnnotationPopup
+  <!-- Placement annotation popup (right-click or marker click) -->
+  <AnnotationPopup
     v-if="annotatingPlacement"
-    :placement="annotatingPlacement"
-    :position="annotationPopupPos"
-    @save="handleAnnotationSave"
+    :element="COMPONENT_MAP[annotatingPlacement.type]?.label || annotatingPlacement.type"
+    :initial-value="annotatingPlacement.annotation?.text ?? ''"
+    :submit-label="annotatingPlacement.annotation ? 'Update' : 'Add'"
+    :show-delete="!!annotatingPlacement.annotation"
+    placeholder="Describe the intent of this element..."
+    :style="{ left: `${annotationPopupPos.x}px`, top: `${annotationPopupPos.y}px` }"
+    data-annotation-popup
+    @submit="(text: string) => handleAnnotationSave(text)"
     @delete="handleAnnotationDelete"
-    @close="annotatingPlacement = null"
+    @cancel="annotatingPlacement = null"
   />
 </template>
