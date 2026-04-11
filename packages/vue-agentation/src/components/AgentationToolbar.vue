@@ -236,6 +236,7 @@ export interface AgentationToolbarProps {
   needsCopyAttention?: boolean
   isMeasurementMode?: boolean
   measurementGuideSubMode?: boolean
+  showHistory?: boolean
 }
 
 const props = defineProps<AgentationToolbarProps>()
@@ -263,6 +264,7 @@ const emit = defineEmits<{
   'history-delete': [id: string]
   'history-clear': []
   'toggle-measurement-mode': []
+  'toggle-history': []
 }>()
 
 // ─── Tooltip state ────────────────────────────────────────────────────────────
@@ -329,13 +331,8 @@ onMounted(() => {
   })
 })
 
-// ─── History dropdown state ──────────────────────────────────────────────────
-const showHistoryDropdown = ref(false)
+// ─── History dropdown ────────────────────────────────────────────────────────
 const historyCount = computed(() => props.copyHistory?.length ?? 0)
-
-function toggleHistoryDropdown() {
-  showHistoryDropdown.value = !showHistoryDropdown.value
-}
 
 const isNearBottom = computed(() => {
   // Matches React: toolbarNearBottom={!!toolbarPosition && toolbarPosition.y < 230}
@@ -540,9 +537,9 @@ function handleButton(action: () => void) {
           <button
             :class="styles.controlButton"
             :disabled="historyCount === 0"
-            :data-active="showHistoryDropdown"
+            :data-active="showHistory"
             data-history-button
-            @click.stop="handleButton(() => toggleHistoryDropdown())"
+            @click.stop="handleButton(() => emit('toggle-history'))"
           >
             <IconClockHistory :size="20" />
             <span v-if="historyCount > 0" :class="styles.buttonBadge">
@@ -656,12 +653,12 @@ function handleButton(action: () => void) {
       <CopyHistoryDropdown
         v-if="isActive"
         :history="copyHistory ?? []"
-        :is-visible="showHistoryDropdown"
+        :is-visible="showHistory ?? false"
         :toolbar-near-bottom="isNearBottom"
         @restore="(id) => { emit('history-restore', id) }"
         @delete="(id) => { emit('history-delete', id) }"
         @clear-all="emit('history-clear')"
-        @close="showHistoryDropdown = false"
+        @close="emit('toggle-history')"
       />
 
       <!-- Inspect / CSS property editor popover (filled from Agentation.vue via named slot) -->

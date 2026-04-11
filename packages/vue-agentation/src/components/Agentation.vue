@@ -370,16 +370,26 @@ function exitMeasurementIfActive() {
   }
 }
 
+const showHistory = ref(false)
+
 function handleToolbarToggleSettings() {
   showInspect.value = false
+  showHistory.value = false
   exitMeasurementIfActive()
   if (design.isDesignMode.value) design.closeDesignMode()
   if (draw.isDrawMode.value) draw.isDrawMode.value = false
   actions.showSettings.value = !actions.showSettings.value
 }
 
+function handleToolbarToggleHistory() {
+  actions.showSettings.value = false
+  showInspect.value = false
+  showHistory.value = !showHistory.value
+}
+
 function handleToolbarToggleInspect() {
   actions.showSettings.value = false
+  showHistory.value = false
   exitMeasurementIfActive()
   if (design.isDesignMode.value) design.closeDesignMode()
   if (draw.isDrawMode.value) draw.isDrawMode.value = false
@@ -1067,6 +1077,8 @@ onMounted(() => {
         :is-measurement-mode="isMeasurementMode"
         :measurement-guide-sub-mode="measurementGuideSubMode"
         @toggle-measurement-mode="toggleMeasurementMode"
+        :show-history="showHistory"
+        @toggle-history="handleToolbarToggleHistory"
         :copy-history="copyHistory.history.value"
         @history-restore="copyHistory.restoreFromHistory"
         @history-delete="copyHistory.deleteHistoryItem"

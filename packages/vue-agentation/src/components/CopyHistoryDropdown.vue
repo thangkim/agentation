@@ -100,7 +100,7 @@ const isEmpty = computed(() => props.history.length === 0)
             style="cursor: pointer; position: relative;"
             @click="handleRestore(item.id)"
           >
-            <span :class="styles.settingsLabel" style="color: rgba(255,255,255,0.85); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+            <span :class="styles.cycleButton" style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400;">
               {{ item.summary }}
             </span>
             <span :class="styles.settingsVersion" style="margin-left: 8px; flex-shrink: 0;">
