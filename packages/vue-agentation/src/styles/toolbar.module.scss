@@ -265,10 +265,10 @@
     height: 44px;
     border-radius: 1.5rem;
     padding: 0.375rem;
-    width: 335px; // +38px for inspect button + padding
+    width: 411px; // base 335 + 38 (measurement) + 38 (history)
 
     &.serverConnected {
-      width: 375px; // +38px for inspect button + padding
+      width: 451px; // base 375 + 38 (measurement) + 38 (history)
     }
   }
 }

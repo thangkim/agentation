@@ -235,6 +235,7 @@ export interface AgentationToolbarProps {
   copyHistory?: CopyHistoryItem[]
   needsCopyAttention?: boolean
   isMeasurementMode?: boolean
+  measurementGuideSubMode?: boolean
 }
 
 const props = defineProps<AgentationToolbarProps>()
@@ -493,7 +494,9 @@ function handleButton(action: () => void) {
             <IconRuler :size="20" />
           </button>
           <span :class="styles.buttonTooltip">
-            {{ isMeasurementMode ? 'Exit measure' : 'Measure' }}
+            {{ isMeasurementMode
+              ? (measurementGuideSubMode ? 'Guide mode (G to switch)' : 'Measure (G for guides)')
+              : 'Measure' }}
             <span :class="styles.shortcut">M</span>
           </span>
         </div>
@@ -549,16 +552,6 @@ function handleButton(action: () => void) {
           <span :class="styles.buttonTooltip">
             Copy history
           </span>
-          <CopyHistoryDropdown
-            :history="copyHistory ?? []"
-            :is-visible="showHistoryDropdown"
-            :is-dark-mode="isDarkMode"
-            :toolbar-near-bottom="isNearBottom"
-            @restore="(id) => { emit('history-restore', id) }"
-            @delete="(id) => { emit('history-delete', id) }"
-            @clear-all="emit('history-clear')"
-            @close="showHistoryDropdown = false"
-          />
         </div>
 
         <!-- Send (only visible when webhook configured and webhooks auto-send is off) -->
@@ -657,6 +650,18 @@ function handleButton(action: () => void) {
         @toggle-theme="emit('toggle-theme')"
         @hide-toolbar="emit('hide-toolbar')"
         @settings-page-change="(page) => emit('settings-page-change', page)"
+      />
+
+      <!-- Copy history panel -->
+      <CopyHistoryDropdown
+        v-if="isActive"
+        :history="copyHistory ?? []"
+        :is-visible="showHistoryDropdown"
+        :toolbar-near-bottom="isNearBottom"
+        @restore="(id) => { emit('history-restore', id) }"
+        @delete="(id) => { emit('history-delete', id) }"
+        @clear-all="emit('history-clear')"
+        @close="showHistoryDropdown = false"
       />
 
       <!-- Inspect / CSS property editor popover (filled from Agentation.vue via named slot) -->

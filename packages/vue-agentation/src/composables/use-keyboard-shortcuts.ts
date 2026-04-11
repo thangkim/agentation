@@ -49,6 +49,10 @@ export type KeyboardShortcutHandlers = {
   showInspect: Ref<boolean>
   isMeasurementMode: Ref<boolean>
   toggleMeasurementMode: () => void
+  measurementGuideSubMode: Ref<boolean>
+  selectedMeasurementId: Ref<string | null>
+  removeMeasurement: (id: string) => void
+  clearMeasurements: () => void
 }
 
 // ---------------------------------------------------------------------------
@@ -89,6 +93,10 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     showInspect,
     isMeasurementMode,
     toggleMeasurementMode,
+    measurementGuideSubMode,
+    selectedMeasurementId,
+    removeMeasurement,
+    clearMeasurements,
   } = handlers
 
   function handleKeyDown(e: KeyboardEvent) {
@@ -144,6 +152,17 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
       // 7. Deactivate toolbar
       if (isActive.value) {
         deactivate()
+      }
+      return
+    }
+
+    // -------------------------------------------------------------------------
+    // Backspace/Delete — remove selected measurement (when measurement mode)
+    // -------------------------------------------------------------------------
+    if ((e.key === 'Backspace' || e.key === 'Delete') && !isTyping && isMeasurementMode.value) {
+      if (selectedMeasurementId.value) {
+        e.preventDefault()
+        removeMeasurement(selectedMeasurementId.value)
       }
       return
     }
@@ -215,6 +234,13 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
       if (showSettings.value) setShowSettings(false)
       if (showInspect?.value) toggleInspect()
       toggleMeasurementMode()
+      return
+    }
+
+    // "G" — toggle guide sub-mode (only when measurement mode active)
+    if ((e.key === 'g' || e.key === 'G') && isMeasurementMode.value) {
+      e.preventDefault()
+      measurementGuideSubMode.value = !measurementGuideSubMode.value
       return
     }
 

@@ -37,7 +37,9 @@ import { useOrchestratorActions, isValidUrl } from '../composables/use-orchestra
 import { useCopyHistory } from '../composables/use-copy-history'
 import { useEventIsolation } from '../composables/use-event-isolation'
 import { useUrlHandoff } from '../composables/use-url-handoff'
-import { useMeasurementMode, MeasurementOverlay } from '../measurement'
+import { useMeasurementMode } from '../measurement'
+import { default as MeasurementBox } from '../measurement/components/MeasurementBox.vue'
+import { default as DistanceOverlay } from '../measurement/components/DistanceOverlay.vue'
 import type { PendingAnnotation } from '../composables/use-annotations'
 import type { HoverInfo } from '../composables/use-overlay-interaction'
 import { useModifierTracking } from '../composables/use-modifier-tracking'
@@ -310,9 +312,13 @@ watch(() => actions.copied.value, (wasCopied) => {
   if (wasCopied) clearCopyAttention()
 })
 
+// ─── Measurement sub-mode: 'measure' (default) or 'guide' (click places guides)
+const measurementGuideSubMode = ref(false)
+
 // ─── Measurement mode toggle ─────────────────────────────────────────────────
 function toggleMeasurementMode() {
   if (mode.value === 'measurement') {
+    measurementGuideSubMode.value = false
     setMode('annotate')
   } else {
     // Close other modes first
@@ -356,8 +362,17 @@ watch(() => actions.showSettings.value, (visible) => {
 const showInspect = ref(false)
 const inspectedElement = ref<HTMLElement | null>(null)
 
+/** Exit measurement mode if active (called by all other mode toggles) */
+function exitMeasurementIfActive() {
+  if (isMeasurementMode.value) {
+    measurementGuideSubMode.value = false
+    setMode('annotate')
+  }
+}
+
 function handleToolbarToggleSettings() {
   showInspect.value = false
+  exitMeasurementIfActive()
   if (design.isDesignMode.value) design.closeDesignMode()
   if (draw.isDrawMode.value) draw.isDrawMode.value = false
   actions.showSettings.value = !actions.showSettings.value
@@ -365,6 +380,7 @@ function handleToolbarToggleSettings() {
 
 function handleToolbarToggleInspect() {
   actions.showSettings.value = false
+  exitMeasurementIfActive()
   if (design.isDesignMode.value) design.closeDesignMode()
   if (draw.isDrawMode.value) draw.isDrawMode.value = false
   showInspect.value = !showInspect.value
@@ -496,6 +512,10 @@ useKeyboardShortcuts({
   showInspect,
   isMeasurementMode,
   toggleMeasurementMode,
+  measurementGuideSubMode,
+  selectedMeasurementId: measurementMode.selectedMeasurementId,
+  removeMeasurement: measurementMode.removeMeasurement,
+  clearMeasurements: measurementMode.clearMeasurements,
 })
 
 // ─── Modifiers tracking for cmd+shift multi-select (React 2080-2123) ─────────
@@ -560,9 +580,9 @@ const {
     !pendingAnnotation.value &&
     !actions.editingAnnotation.value,
   isBlockingInteractions: () => isActive.value && settings.value.blockInteractions,
-  hasPopup: () => !!pendingAnnotation.value || !!actions.editingAnnotation.value,
+  hasPopup: () => !isMeasurementMode.value && (!!pendingAnnotation.value || !!actions.editingAnnotation.value),
   onShakePopup: () => {
-    // Call exposed shake() on the active popup ref
+    if (isMeasurementMode.value) return // no popup shake in measurement mode
     pendingPopupRef.value?.shake?.()
     editingPopupRef.value?.shake?.()
   },
@@ -574,6 +594,20 @@ const {
   onHover: (info) => { hoverInfo.value = info },
   onHoverPosition: (x, y) => { hoverPosition.value = { x, y } },
   onClickElement: (pending) => {
+    // In measurement mode, route click to measurement system instead of annotation
+    if (isMeasurementMode.value) {
+      if (measurementGuideSubMode.value) {
+        // Guide sub-mode: click places guide at cursor position
+        // Default horizontal; hold Shift for vertical
+        const pos = hoverPosition.value
+        const orientation = pending.isMultiSelect ? 'vertical' as const : 'horizontal' as const
+        const position = orientation === 'vertical' ? pos.x : pos.y
+        measurementMode.addGuide(orientation, position)
+      } else if (pending.targetElement) {
+        measurementMode.selectElement(pending.targetElement)
+      }
+      return
+    }
     // Capture target for inspect — but clear on multi-select (not supported)
     if (pending.isMultiSelect) {
       inspectedElement.value = null
@@ -721,6 +755,7 @@ function handleMarkerClick(annotation: Annotation) {
 // ─── Toolbar event handlers ──────────────────────────────────────────────────
 
 function handleToolbarToggleDesignMode() {
+  exitMeasurementIfActive()
   if (draw.isDrawMode.value) draw.isDrawMode.value = false
   if (actions.showSettings.value) actions.showSettings.value = false
   showInspect.value = false
@@ -729,6 +764,7 @@ function handleToolbarToggleDesignMode() {
 }
 
 function handleToolbarToggleDrawMode() {
+  exitMeasurementIfActive()
   if (design.isDesignMode.value) design.closeDesignMode()
   if (actions.showSettings.value) actions.showSettings.value = false
   showInspect.value = false
@@ -1029,6 +1065,7 @@ onMounted(() => {
         :version="VERSION"
         :needs-copy-attention="needsCopyAttention"
         :is-measurement-mode="isMeasurementMode"
+        :measurement-guide-sub-mode="measurementGuideSubMode"
         @toggle-measurement-mode="toggleMeasurementMode"
         :copy-history="copyHistory.history.value"
         @history-restore="copyHistory.restoreFromHistory"
@@ -1062,20 +1099,7 @@ onMounted(() => {
         </template>
       </AgentationToolbar>
 
-      <!-- Measurement overlay (Phase 5-6) -->
-      <MeasurementOverlay
-        v-if="isMeasurementMode"
-        :measurements="measurementMode.measurements.value"
-        :selected-measurement-id="measurementMode.selectedMeasurementId.value"
-        :guides="measurementMode.guides.value"
-        :distances="measurementMode.distances.value"
-        :hovered-rect="measurementMode.hoveredRect.value"
-        @select-element="measurementMode.selectElement"
-        @select-measurement="(id) => { measurementMode.selectedMeasurementId.value = id }"
-        @remove-measurement="measurementMode.removeMeasurement"
-        @add-guide="measurementMode.addGuide"
-        @remove-guide="measurementMode.removeGuide"
-      />
+      <!-- Measurement boxes rendered at same level as DesignMode, not wrapped -->
 
       <!-- Markers layer (React 4183-4223) — rendered BEFORE overlay, flat sibling -->
       <div :class="toolbarStyles.markersLayer" data-feedback-toolbar>
@@ -1271,6 +1295,64 @@ onMounted(() => {
         @annotate-placement="design.annotatePlacement"
         @clear-placement-annotation="design.clearPlacementAnnotation"
       />
+
+      <!-- Measurement mode — inside .overlay for dark/light theme context -->
+      <div
+        v-if="isMeasurementMode"
+        :class="[designStyles.overlay, !isDarkMode ? designStyles.light : '']"
+        style="pointer-events: none;"
+        data-feedback-toolbar
+      >
+        <!-- Measurement boxes -->
+        <MeasurementBox
+          v-for="m in measurementMode.measurements.value"
+          :key="m.id"
+          :measurement="m"
+          :is-selected="m.id === measurementMode.selectedMeasurementId.value"
+          @select="(id: string) => { measurementMode.selectedMeasurementId.value = id }"
+          @remove="measurementMode.removeMeasurement"
+        />
+
+        <!-- Guide lines — 1px visible, wider transparent hit area via box-shadow -->
+        <div
+          v-for="g in measurementMode.guides.value"
+          :key="g.id"
+          :style="{
+            position: 'fixed',
+            pointerEvents: 'auto',
+            ...(g.orientation === 'vertical'
+              ? { top: 0, bottom: 0, left: `${g.position}px`, width: '1px', background: 'rgba(255, 150, 0, 0.4)', cursor: 'col-resize' }
+              : { left: 0, right: 0, top: `${g.position}px`, height: '1px', background: 'rgba(255, 150, 0, 0.4)', cursor: 'row-resize' }),
+          }"
+          data-feedback-toolbar
+        >
+          <div
+            :style="{
+              position: 'absolute',
+              background: 'rgba(255, 150, 0, 0.85)',
+              border: 'none',
+              color: 'white',
+              width: '14px',
+              height: '14px',
+              borderRadius: '50%',
+              fontSize: '10px',
+              lineHeight: '1',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              ...(g.orientation === 'vertical'
+                ? { top: '8px', left: '-6px' }
+                : { left: '8px', top: '-6px' }),
+            }"
+            @mousedown.stop
+            @click.stop="measurementMode.removeGuide(g.id)"
+          >&times;</div>
+        </div>
+
+        <!-- Distance lines -->
+        <DistanceOverlay :distances="measurementMode.distances.value" />
+      </div>
 
       <!-- Rearrange overlay (React 4118-4173) — alongside design overlay -->
       <RearrangeOverlay

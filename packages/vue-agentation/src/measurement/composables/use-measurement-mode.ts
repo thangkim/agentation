@@ -66,8 +66,18 @@ export function useMeasurementMode(options: {
     const rect = element.getBoundingClientRect()
     const { name, path } = identifyElement(element)
 
-    // Check if already measured
-    const existing = measurements.value.find(m => m.elementRef === element)
+    // Check if already measured — compare by element ref OR overlapping rect
+    const existing = measurements.value.find(m => {
+      if (m.elementRef === element) return true
+      // Fallback: check if rects match closely (same element re-found)
+      const tolerance = 2
+      return (
+        Math.abs(m.rect.left - rect.left) < tolerance &&
+        Math.abs(m.rect.top - rect.top) < tolerance &&
+        Math.abs(m.rect.width - rect.width) < tolerance &&
+        Math.abs(m.rect.height - rect.height) < tolerance
+      )
+    })
     if (existing) {
       selectedMeasurementId.value = existing.id
       return
