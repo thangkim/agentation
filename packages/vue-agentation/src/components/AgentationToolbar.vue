@@ -602,7 +602,6 @@ function handleButton(action: () => void) {
         <div v-if="isPinned('history')" :class="styles.buttonWrapper">
           <button
             :class="styles.controlButton"
-            :disabled="historyCount === 0"
             :data-active="showHistory"
             data-history-button
             @click.stop="handleButton(() => emit('toggle-history'))"
