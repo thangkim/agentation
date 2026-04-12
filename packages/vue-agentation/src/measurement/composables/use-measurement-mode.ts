@@ -102,6 +102,10 @@ export function useMeasurementMode(options: UseMeasurementModeOptions) {
   // Pointer handling
   // ==========================================================================
 
+  // Late-bound ref — history is created after pointer but the callback
+  // is only invoked at interaction time, so the reference is always valid.
+  let recordSnapshot: (() => void) | null = null
+
   const pointer = useMeasurementPointer({
     enabled: isMeasurementMode,
     toolMode,
@@ -131,6 +135,7 @@ export function useMeasurementMode(options: UseMeasurementModeOptions) {
     heldDistances,
     activeMeasurement,
     measurements,
+    recordSnapshot: () => recordSnapshot?.(),
   })
 
   // ==========================================================================
@@ -187,6 +192,9 @@ export function useMeasurementMode(options: UseMeasurementModeOptions) {
     selectionOriginRect,
     selectionRectRef,
   })
+
+  // Wire up the late-bound snapshot callback now that history exists
+  recordSnapshot = () => history.recordSnapshot()
 
   // ==========================================================================
   // Legacy distance calculation (for export format compatibility)

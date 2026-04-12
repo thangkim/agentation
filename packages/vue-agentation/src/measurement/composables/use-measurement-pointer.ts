@@ -56,6 +56,8 @@ export type UseMeasurementPointerOptions = {
   heldDistances: Ref<DistanceOverlay[]>
   activeMeasurement: Ref<Measurement | null>
   measurements: Ref<Measurement[]>
+  /** Record a history snapshot before state-mutating actions (undo support) */
+  recordSnapshot?: () => void
 }
 
 export function useMeasurementPointer(options: UseMeasurementPointerOptions) {
@@ -88,6 +90,7 @@ export function useMeasurementPointer(options: UseMeasurementPointerOptions) {
     heldDistances,
     activeMeasurement,
     measurements,
+    recordSnapshot,
   } = options
 
   const hoverFrameRef = ref<number | null>(null)
@@ -125,6 +128,7 @@ export function useMeasurementPointer(options: UseMeasurementPointerOptions) {
     guideDragHoldGuideIdRef.value = id
     guideDragHoldTimerRef.value = window.setTimeout(() => {
       if (guideDragHoldGuideIdRef.value === id) {
+        recordSnapshot?.() // Capture pre-drag state for undo
         draggingGuideId.value = id
       }
     }, GUIDE_DRAG_HOLD_MS)
@@ -193,6 +197,7 @@ export function useMeasurementPointer(options: UseMeasurementPointerOptions) {
         draggingGuideId: draggingGuideId.value,
       })
       const id = createId()
+      recordSnapshot?.()
       selectedGuideIds.value = []
       guides.value = [
         ...guides.value,
