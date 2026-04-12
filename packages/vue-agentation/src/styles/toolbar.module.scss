@@ -187,7 +187,7 @@
   position: fixed;
   bottom: 1.25rem;
   right: 1.25rem;
-  width: 375px; // inspect button + padding
+  width: var(--toolbar-expanded-width, 375px);
   z-index: 100000;
   font-family:
     system-ui,
@@ -265,10 +265,11 @@
     height: 44px;
     border-radius: 1.5rem;
     padding: 0.375rem;
-    width: 411px; // base 335 + 38 (measurement) + 38 (history)
+    width: var(--toolbar-expanded-width, 411px);
 
     &.serverConnected {
-      width: 451px; // base 375 + 38 (measurement) + 38 (history)
+      // Add one extra button slot (send button) to the computed width
+      width: calc(var(--toolbar-expanded-width, 411px) + 40px);
     }
   }
 }

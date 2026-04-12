@@ -5,13 +5,16 @@
 // Renders the main toolbar pill with collapse/expand toggle, control buttons,
 // tooltips (850ms hover delay), drag handle, and settings slide-out.
 
-import { ref, computed, onMounted, onUnmounted, h, defineComponent } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, h, defineComponent } from 'vue'
 import type { Annotation } from '../types'
 import type { ToolbarSettings } from './SettingsPanel.vue'
 import type { AnnotationHistoryItem } from '../utils/storage'
 import { isValidUrl } from '../composables/use-orchestrator-actions'
 import { detectAvailableMethod, resetDetectionCache } from '../utils/vue-detection'
+import { useToolbarPinning, TOOLBAR_ITEMS, type ToolbarItemId } from '../composables/use-toolbar-pinning'
 import styles from '../styles/toolbar.module.scss'
+import settingsPanelStyles from '../styles/settings-panel.module.scss'
+import switchStyles from '../styles/switch.module.scss'
 import SettingsPanel from './SettingsPanel.vue'
 import AnnotationHistoryDropdown from './AnnotationHistoryDropdown.vue'
 
@@ -203,6 +206,17 @@ const IconRuler = defineComponent({
   },
 })
 
+const IconMoreHorizontal = defineComponent({
+  props: { size: { type: Number, default: 24 } },
+  setup(props) {
+    return () => h('svg', { width: props.size, height: props.size, viewBox: '0 0 24 24', fill: 'none' }, [
+      h('circle', { cx: 5, cy: 12, r: 1.5, fill: 'currentColor' }),
+      h('circle', { cx: 12, cy: 12, r: 1.5, fill: 'currentColor' }),
+      h('circle', { cx: 19, cy: 12, r: 1.5, fill: 'currentColor' }),
+    ])
+  },
+})
+
 // ─── Props ────────────────────────────────────────────────────────────────────
 
 export interface AgentationToolbarProps {
@@ -321,6 +335,63 @@ onUnmounted(() => {
   tooltipTimers.forEach(clearTimeout)
 })
 
+// ─── Toolbar pinning ─────────────────────────────────────────────────────────
+
+const { isPinned, togglePin, expandedWidth, items: pinnedItemDefs } = useToolbarPinning()
+
+// "More" popover state
+const showMore = ref(false)
+const morePopoverRef = ref<HTMLElement | null>(null)
+
+// Measurement shortcuts popover state
+const showMeasureShortcuts = ref(false)
+const measureShortcutsRef = ref<HTMLElement | null>(null)
+
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent)
+const modKey = isMac ? '⌘' : 'Ctrl+'
+const altKey = isMac ? '⌥' : 'Alt'
+
+const MEASURE_SHORTCUTS = [
+  { label: 'Toggle guide mode', shortcut: 'G' },
+  { label: 'Horizontal guide', shortcut: 'H' },
+  { label: 'Vertical guide', shortcut: 'V' },
+  { label: 'Hold to peek', shortcut: altKey },
+  { label: 'Select all guides', shortcut: `${modKey}A` },
+  { label: 'Delete selected', shortcut: isMac ? '⌫' : 'Del' },
+  { label: 'Undo', shortcut: `${modKey}Z` },
+  { label: 'Redo', shortcut: `${modKey}${isMac ? '⇧' : 'Shift+'}Z` },
+] as const
+
+// "S" key toggles shortcuts popover when in measurement mode
+// Uses capture phase to intercept before the global "S → send" handler
+function handleMeasureShortcutKey(e: KeyboardEvent) {
+  if (!props.isMeasurementMode) return
+  const target = e.target as HTMLElement
+  if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return
+  if (e.metaKey || e.ctrlKey) return
+  if (e.key === 's' || e.key === 'S') {
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    showMeasureShortcuts.value = !showMeasureShortcuts.value
+  }
+}
+
+onMounted(() => document.addEventListener('keydown', handleMeasureShortcutKey, true))
+onUnmounted(() => document.removeEventListener('keydown', handleMeasureShortcutKey, true))
+
+function handleClickOutsidePopovers(e: MouseEvent) {
+  const target = e.target as HTMLElement
+  if (showMore.value && morePopoverRef.value && !morePopoverRef.value.contains(target)) {
+    if (!target.closest('[data-more-button]')) showMore.value = false
+  }
+  if (showMeasureShortcuts.value && measureShortcutsRef.value && !measureShortcutsRef.value.contains(target)) {
+    if (!target.closest('[data-measure-shortcuts-button]')) showMeasureShortcuts.value = false
+  }
+}
+
+onMounted(() => document.addEventListener('pointerdown', handleClickOutsidePopovers, true))
+onUnmounted(() => document.removeEventListener('pointerdown', handleClickOutsidePopovers, true))
+
 // ─── Computed helpers ─────────────────────────────────────────────────────────
 
 const hasAnnotations = computed(() => props.annotations.length > 0)
@@ -397,7 +468,7 @@ function handleButton(action: () => void) {
     :class="styles.toolbar"
     data-feedback-toolbar
     data-agentation-toolbar
-    :style="toolbarStyle"
+    :style="[toolbarStyle, { '--toolbar-expanded-width': expandedWidth + 'px' }]"
   >
     <!-- Morphing pill container -->
     <div
@@ -438,7 +509,7 @@ function handleButton(action: () => void) {
         @mouseleave="onControlsLeave"
       >
         <!-- Inspect (CSS property editor) -->
-        <div :class="[styles.buttonWrapper, isNearLeftEdge ? styles.buttonWrapperAlignLeft : '']">
+        <div v-if="isPinned('inspect')" :class="[styles.buttonWrapper, isNearLeftEdge ? styles.buttonWrapperAlignLeft : '']">
           <button
             :class="styles.controlButton"
             :data-active="showInspect"
@@ -454,7 +525,7 @@ function handleButton(action: () => void) {
         </div>
 
         <!-- Pause/Resume animations -->
-        <div :class="styles.buttonWrapper">
+        <div v-if="isPinned('freeze')" :class="styles.buttonWrapper">
           <button
             :class="styles.controlButton"
             :data-active="isFrozen"
@@ -469,7 +540,7 @@ function handleButton(action: () => void) {
         </div>
 
         <!-- Layout mode -->
-        <div :class="styles.buttonWrapper">
+        <div v-if="isPinned('design')" :class="styles.buttonWrapper">
           <button
             :class="styles.controlButton"
             :data-active="isDesignMode"
@@ -484,24 +555,31 @@ function handleButton(action: () => void) {
         </div>
 
         <!-- Measurement mode -->
-        <div :class="styles.buttonWrapper">
+        <div v-if="isPinned('measurement')" :class="styles.buttonWrapper">
           <button
             :class="styles.controlButton"
             :data-active="isMeasurementMode"
-            @click.stop="handleButton(() => emit('toggle-measurement-mode'))"
+            data-measure-shortcuts-button
+            @click.stop="handleButton(() => {
+              if (isMeasurementMode) {
+                showMeasureShortcuts = !showMeasureShortcuts
+              } else {
+                emit('toggle-measurement-mode')
+              }
+            })"
           >
             <IconRuler :size="20" />
           </button>
           <span :class="styles.buttonTooltip">
             {{ isMeasurementMode
-              ? (measurementGuideSubMode ? 'Guide mode (G to switch)' : 'Measure (G for guides)')
+              ? (measurementGuideSubMode ? 'Guide mode (G to switch)' : 'Measure (S for shortcuts)')
               : 'Measure' }}
             <span :class="styles.shortcut">M</span>
           </span>
         </div>
 
         <!-- Show/Hide markers -->
-        <div :class="styles.buttonWrapper">
+        <div v-if="isPinned('markers')" :class="styles.buttonWrapper">
           <button
             :class="styles.controlButton"
             :disabled="!hasAnnotations || isDesignMode"
@@ -516,7 +594,7 @@ function handleButton(action: () => void) {
         </div>
 
         <!-- Copy -->
-        <div :class="styles.buttonWrapper">
+        <div v-if="isPinned('copy')" :class="styles.buttonWrapper">
           <button
             :class="[styles.controlButton, copied ? styles.statusShowing : '']"
             :disabled="isDesignMode && blankCanvas
@@ -535,7 +613,7 @@ function handleButton(action: () => void) {
         </div>
 
         <!-- History -->
-        <div :class="styles.buttonWrapper">
+        <div v-if="isPinned('history')" :class="styles.buttonWrapper">
           <button
             :class="styles.controlButton"
             :disabled="historyCount === 0"
@@ -580,7 +658,7 @@ function handleButton(action: () => void) {
         </div>
 
         <!-- Clear all -->
-        <div :class="styles.buttonWrapper">
+        <div v-if="isPinned('clear')" :class="styles.buttonWrapper">
           <button
             :class="styles.controlButton"
             :disabled="!hasAnnotations && (drawStrokeCount ?? 0) === 0 && (designPlacementCount ?? 0) === 0 && (rearrangeSectionCount ?? 0) === 0"
@@ -596,7 +674,7 @@ function handleButton(action: () => void) {
         </div>
 
         <!-- Settings -->
-        <div :class="styles.buttonWrapper">
+        <div v-if="isPinned('settings')" :class="styles.buttonWrapper">
           <button
             :class="styles.controlButton"
             @click.stop="handleButton(() => emit('toggle-settings'))"
@@ -610,6 +688,19 @@ function handleButton(action: () => void) {
             :title="connectionStatus === 'connected' ? 'MCP Connected' : 'MCP Connecting...'"
           />
           <span :class="styles.buttonTooltip">Settings</span>
+        </div>
+
+        <!-- More (toolbar customization) -->
+        <div :class="styles.buttonWrapper">
+          <button
+            :class="styles.controlButton"
+            :data-active="showMore"
+            data-more-button
+            @click.stop="handleButton(() => { showMore = !showMore })"
+          >
+            <IconMoreHorizontal :size="20" />
+          </button>
+          <span :class="styles.buttonTooltip">More</span>
         </div>
 
         <!-- Divider -->
@@ -664,6 +755,92 @@ function handleButton(action: () => void) {
         @clear-all="emit('history-clear')"
         @close="emit('toggle-history')"
       />
+
+      <!-- More popover — toolbar item pin toggles -->
+      <div
+        v-if="isActive"
+        ref="morePopoverRef"
+        :class="[settingsPanelStyles.settingsPanel, showMore ? settingsPanelStyles.enter : settingsPanelStyles.exit]"
+        :style="isNearBottom ? { bottom: 'auto', top: 'calc(100% + 0.5rem)' } : undefined"
+        data-agentation-root
+      >
+        <div :class="settingsPanelStyles.settingsPanelContainer">
+          <div :class="settingsPanelStyles.settingsPage">
+            <!-- Header -->
+            <div :class="settingsPanelStyles.settingsHeader">
+              <span :class="settingsPanelStyles.settingsBrand">Toolbar items</span>
+            </div>
+            <div :class="settingsPanelStyles.divider" />
+
+            <!-- Item list -->
+            <div :class="settingsPanelStyles.settingsSection">
+              <div
+                v-for="item in pinnedItemDefs"
+                :key="item.id"
+                :class="settingsPanelStyles.settingsRow"
+                style="min-height: 28px; cursor: default;"
+              >
+                <!-- Label + shortcut -->
+                <span
+                  :class="settingsPanelStyles.settingsLabel"
+                  style="flex: 1; min-width: 0; font-size: 12px;"
+                >
+                  {{ item.label }}
+                  <span v-if="item.shortcut" style="margin-left: 4px; opacity: 0.5;">{{ item.shortcut }}</span>
+                </span>
+
+                <!-- Pin toggle — reuses the switch SCSS module -->
+                <div :class="switchStyles.switchContainer">
+                  <input
+                    type="checkbox"
+                    :class="switchStyles.switchInput"
+                    :checked="isPinned(item.id)"
+                    @change="togglePin(item.id)"
+                  />
+                  <div :class="switchStyles.switchThumb" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Measurement shortcuts popover -->
+      <div
+        v-if="isActive && isMeasurementMode"
+        ref="measureShortcutsRef"
+        :class="[settingsPanelStyles.settingsPanel, showMeasureShortcuts ? settingsPanelStyles.enter : settingsPanelStyles.exit]"
+        :style="isNearBottom ? { bottom: 'auto', top: 'calc(100% + 0.5rem)' } : undefined"
+        data-agentation-root
+      >
+        <div :class="settingsPanelStyles.settingsPanelContainer">
+          <div :class="settingsPanelStyles.settingsPage">
+            <div :class="settingsPanelStyles.settingsHeader">
+              <span :class="settingsPanelStyles.settingsBrand">Measurement shortcuts</span>
+            </div>
+            <div :class="settingsPanelStyles.divider" />
+
+            <div :class="settingsPanelStyles.settingsSection">
+              <div
+                v-for="(item, idx) in MEASURE_SHORTCUTS"
+                :key="idx"
+                :class="settingsPanelStyles.settingsRow"
+                style="min-height: 24px; cursor: default;"
+              >
+                <span
+                  :class="settingsPanelStyles.settingsLabel"
+                  style="flex: 1; min-width: 0; font-size: 12px;"
+                >
+                  {{ item.label }}
+                </span>
+                <span style="flex-shrink: 0; font-size: 11px; opacity: 0.5; font-family: system-ui, sans-serif;">
+                  {{ item.shortcut }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <!-- Inspect / CSS property editor popover (filled from Agentation.vue via named slot) -->
       <slot name="inspect-panel" :toolbar-near-bottom="isNearBottom" />
