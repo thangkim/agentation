@@ -3,43 +3,46 @@
 // =============================================================================
 //
 // Prevents HDS floating-ui (HDropdown, HSelect, HPopper) from closing when
-// the user interacts with agentation toolbar in default annotation mode.
-//
-// Only active when toolbar is visible (isActive) and NOT in an overlay mode
-// (design/draw/measurement). Overlay modes have their own overlays that
-// capture events — they don't need document-level isolation.
+// the user interacts with the agentation toolbar.
 //
 // HDS DismissibleLayer dismiss triggers:
 //   1. `pointerdown` on document (capture phase)
 //   2. `blur` on HSelect trigger element
 //   3. `focusin` on document (bubble phase)
 //
-// We intercept all three in capture phase on document (registered at
-// onMounted, before HDS's handlers which use setTimeout(0)):
-//   pointerdown → stopImmediatePropagation on agentation elements
-//   blur        → stopImmediatePropagation when focus moves TO agentation
-//   focusin     → stopImmediatePropagation when focus arrives AT agentation
+// Interception (capture phase, registered at onMounted — before HDS's
+// setTimeout(0) handlers):
+//
+//   pointerdown → always block on toolbar/popup/marker elements
+//   blur        → block when focus moves TO any agentation element
+//   focusin     → block when focus arrives AT any agentation element
+//
+// Overlay elements (MeasurementOverlay, DesignMode) have data-feedback-toolbar
+// but NOT data-agentation-toolbar — their pointerdown is left alone so guide
+// creation, dragging, etc. work normally.
 //
 
-import { computed, onMounted, onUnmounted } from 'vue'
+import { onMounted, onUnmounted } from 'vue'
 import type { Ref } from 'vue'
 import { closestCrossingShadow } from '../utils/element-identification'
 
-export function useEventIsolation(options: {
+export function useEventIsolation(_options: {
   isActive: Ref<boolean>
   isDesignMode: Ref<boolean>
   isDrawMode: Ref<boolean>
   isMeasurementMode: Ref<boolean>
 }) {
-  const { isDesignMode, isDrawMode, isMeasurementMode, isActive } = options
+  /** Toolbar + popups + markers — UI chrome that should never trigger HDS dismiss */
+  function isToolbarElement(el: Element | null): boolean {
+    if (!el) return false
+    return !!(
+      closestCrossingShadow(el, '[data-agentation-toolbar]') ||
+      closestCrossingShadow(el, '[data-annotation-popup]') ||
+      closestCrossingShadow(el, '[data-annotation-marker]')
+    )
+  }
 
-  const isOverlayMode = computed(() =>
-    isDesignMode.value || isDrawMode.value || isMeasurementMode.value,
-  )
-
-  /** True when isolation should be active: toolbar visible, no overlay mode */
-  const shouldIsolate = computed(() => isActive.value && !isOverlayMode.value)
-
+  /** Any agentation element — broader check for focus-related isolation */
   function isAgentationElement(el: Element | null): boolean {
     if (!el) return false
     return !!(
@@ -51,22 +54,23 @@ export function useEventIsolation(options: {
     )
   }
 
+  // Block HDS pointerdown dismiss — only for toolbar/popup/marker clicks.
+  // Overlay elements (measurement, design) are NOT blocked.
   function onPointerDown(e: PointerEvent): void {
-    if (!shouldIsolate.value) return
-    if (isAgentationElement(e.target as Element)) {
+    if (isToolbarElement(e.target as Element)) {
       e.stopImmediatePropagation()
     }
   }
 
+  // Block blur when focus moves TO any agentation element (prevents HSelect close)
   function onBlur(e: FocusEvent): void {
-    if (!shouldIsolate.value) return
     if (isAgentationElement(e.relatedTarget as Element)) {
       e.stopImmediatePropagation()
     }
   }
 
+  // Block focusin when agentation element receives focus (prevents DismissibleLayer dismiss)
   function onFocusIn(e: FocusEvent): void {
-    if (!shouldIsolate.value) return
     if (isAgentationElement(e.target as Element)) {
       e.stopImmediatePropagation()
     }
