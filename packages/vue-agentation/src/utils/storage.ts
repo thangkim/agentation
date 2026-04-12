@@ -285,46 +285,62 @@ export function clearSessionId(pathname: string): void {
 }
 
 // =============================================================================
-// Copy History Storage
+// Annotation History Storage
 // =============================================================================
 
-const HISTORY_KEY = 'agentation-copy-history'
+const HISTORY_KEY = 'agentation-annotation-history'
+const LEGACY_HISTORY_KEY = 'agentation-copy-history'
 const MAX_HISTORY_ITEMS = 10
-const HISTORY_SCHEMA_VERSION = 1
+const HISTORY_SCHEMA_VERSION = 3
 
-export type CopyHistoryItem = {
+/** Serializable annotation snapshot — strips non-serializable fields */
+export type AnnotationSnapshot = Omit<Annotation, 'targetElement'>
+
+export type AnnotationHistoryItem = {
   id: string
   timestamp: number
   pathname: string
   summary: string
-  fullOutput: string
+  /** Full markdown output — only present if entry was created via copy */
+  fullOutput?: string
   annotationCount: number
-  placementCount: number
-  hasRearrange: boolean
+  /** Snapshot of all annotations at the time the entry was created */
+  annotations: AnnotationSnapshot[]
 }
 
-type CopyHistoryStore = {
+type AnnotationHistoryStore = {
   version: number
-  items: CopyHistoryItem[]
+  items: AnnotationHistoryItem[]
 }
 
-function migrateHistory(raw: unknown): CopyHistoryStore {
-  // Handle legacy array format (pre-version) or missing version
+function migrateHistory(raw: unknown): AnnotationHistoryStore {
   if (Array.isArray(raw)) {
-    return { version: HISTORY_SCHEMA_VERSION, items: raw }
+    return { version: HISTORY_SCHEMA_VERSION, items: migrateItems(raw) }
   }
-  const store = raw as Partial<CopyHistoryStore>
-  if (!store.version || store.version < HISTORY_SCHEMA_VERSION) {
-    // Future migrations go here
-    return { version: HISTORY_SCHEMA_VERSION, items: store.items ?? [] }
-  }
-  return { version: HISTORY_SCHEMA_VERSION, items: store.items ?? [] }
+  const store = raw as Partial<AnnotationHistoryStore>
+  const items = migrateItems(store.items ?? [])
+  return { version: HISTORY_SCHEMA_VERSION, items }
 }
 
-export function loadCopyHistory(): CopyHistoryItem[] {
+/** Migrate legacy items — ensure annotations field, drop removed fields */
+function migrateItems(items: any[]): AnnotationHistoryItem[] {
+  return items.map(item => ({
+    id: item.id,
+    timestamp: item.timestamp,
+    pathname: item.pathname ?? '',
+    summary: item.summary ?? '',
+    fullOutput: item.fullOutput || undefined,
+    annotationCount: item.annotationCount ?? item.annotations?.length ?? 0,
+    annotations: item.annotations ?? [],
+  }))
+}
+
+export function loadAnnotationHistory(): AnnotationHistoryItem[] {
   if (typeof window === 'undefined') return []
   try {
+    // Try new key first, fall back to legacy key
     const stored = localStorage.getItem(HISTORY_KEY)
+      ?? localStorage.getItem(LEGACY_HISTORY_KEY)
     if (!stored) return []
     const parsed = JSON.parse(stored)
     return migrateHistory(parsed).items
@@ -333,35 +349,52 @@ export function loadCopyHistory(): CopyHistoryItem[] {
   }
 }
 
-export function saveCopyHistoryItem(item: CopyHistoryItem): void {
+export function saveAnnotationHistoryItem(item: AnnotationHistoryItem): void {
   if (typeof window === 'undefined') return
   try {
-    const items = loadCopyHistory()
+    const items = loadAnnotationHistory()
     items.unshift(item)
-    // FIFO eviction at max
     const trimmed = items.slice(0, MAX_HISTORY_ITEMS)
-    const store: CopyHistoryStore = { version: HISTORY_SCHEMA_VERSION, items: trimmed }
+    const store: AnnotationHistoryStore = { version: HISTORY_SCHEMA_VERSION, items: trimmed }
     localStorage.setItem(HISTORY_KEY, JSON.stringify(store))
   } catch {
     // localStorage might be full or disabled
   }
 }
 
-export function deleteCopyHistoryItem(id: string): void {
+export function updateAnnotationHistoryItem(
+  id: string,
+  patch: Partial<Omit<AnnotationHistoryItem, 'id'>>,
+): void {
   if (typeof window === 'undefined') return
   try {
-    const items = loadCopyHistory().filter(i => i.id !== id)
-    const store: CopyHistoryStore = { version: HISTORY_SCHEMA_VERSION, items }
+    const items = loadAnnotationHistory()
+    const idx = items.findIndex(i => i.id === id)
+    if (idx === -1) return
+    items[idx] = { ...items[idx], ...patch }
+    const store: AnnotationHistoryStore = { version: HISTORY_SCHEMA_VERSION, items }
     localStorage.setItem(HISTORY_KEY, JSON.stringify(store))
   } catch {
     // ignore
   }
 }
 
-export function clearCopyHistory(): void {
+export function deleteAnnotationHistoryItem(id: string): void {
+  if (typeof window === 'undefined') return
+  try {
+    const items = loadAnnotationHistory().filter(i => i.id !== id)
+    const store: AnnotationHistoryStore = { version: HISTORY_SCHEMA_VERSION, items }
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(store))
+  } catch {
+    // ignore
+  }
+}
+
+export function clearAnnotationHistory(): void {
   if (typeof window === 'undefined') return
   try {
     localStorage.removeItem(HISTORY_KEY)
+    localStorage.removeItem(LEGACY_HISTORY_KEY)
   } catch {
     // ignore
   }

@@ -8,12 +8,12 @@
 import { ref, computed, onMounted, onUnmounted, h, defineComponent } from 'vue'
 import type { Annotation } from '../types'
 import type { ToolbarSettings } from './SettingsPanel.vue'
-import type { CopyHistoryItem } from '../utils/storage'
+import type { AnnotationHistoryItem } from '../utils/storage'
 import { isValidUrl } from '../composables/use-orchestrator-actions'
 import { detectAvailableMethod, resetDetectionCache } from '../utils/vue-detection'
 import styles from '../styles/toolbar.module.scss'
 import SettingsPanel from './SettingsPanel.vue'
-import CopyHistoryDropdown from './CopyHistoryDropdown.vue'
+import AnnotationHistoryDropdown from './AnnotationHistoryDropdown.vue'
 
 // ─── Icon components — exact port from React icons.tsx with CSS module classes ─
 
@@ -232,11 +232,12 @@ export interface AgentationToolbarProps {
   blankCanvas?: boolean
   drawStrokeCount?: number
   version?: string
-  copyHistory?: CopyHistoryItem[]
+  annotationHistory?: AnnotationHistoryItem[]
   needsCopyAttention?: boolean
   isMeasurementMode?: boolean
   measurementGuideSubMode?: boolean
   showHistory?: boolean
+  annotationCount?: number
 }
 
 const props = defineProps<AgentationToolbarProps>()
@@ -260,6 +261,7 @@ const emit = defineEmits<{
   'toggle-theme': []
   'hide-toolbar': []
   'settings-page-change': [page: 'main' | 'automations']
+  'history-copy': [id: string]
   'history-restore': [id: string]
   'history-delete': [id: string]
   'history-clear': []
@@ -332,7 +334,7 @@ onMounted(() => {
 })
 
 // ─── History dropdown ────────────────────────────────────────────────────────
-const historyCount = computed(() => props.copyHistory?.length ?? 0)
+const historyCount = computed(() => props.annotationHistory?.length ?? 0)
 
 const isNearBottom = computed(() => {
   // Matches React: toolbarNearBottom={!!toolbarPosition && toolbarPosition.y < 230}
@@ -649,12 +651,14 @@ function handleButton(action: () => void) {
         @settings-page-change="(page) => emit('settings-page-change', page)"
       />
 
-      <!-- Copy history panel -->
-      <CopyHistoryDropdown
+      <!-- Annotation history panel -->
+      <AnnotationHistoryDropdown
         v-if="isActive"
-        :history="copyHistory ?? []"
+        :history="annotationHistory ?? []"
         :is-visible="showHistory ?? false"
         :toolbar-near-bottom="isNearBottom"
+        :current-annotation-count="annotationCount ?? 0"
+        @copy="(id) => { emit('history-copy', id) }"
         @restore="(id) => { emit('history-restore', id) }"
         @delete="(id) => { emit('history-delete', id) }"
         @clear-all="emit('history-clear')"

@@ -34,7 +34,7 @@ import { useDrawMode } from '../composables/use-draw-mode'
 import { useScrollTracking } from '../composables/use-scroll-tracking'
 import { useCursorOverride } from '../composables/use-cursor-override'
 import { useOrchestratorActions, isValidUrl } from '../composables/use-orchestrator-actions'
-import { useCopyHistory } from '../composables/use-copy-history'
+import { useAnnotationHistory } from '../composables/use-annotation-history'
 import { useEventIsolation } from '../composables/use-event-isolation'
 import { useMeasurementMode } from '../measurement'
 import MeasurementOverlay from '../measurement/components/MeasurementOverlay.vue'
@@ -154,8 +154,8 @@ const design = useDesignMode({ pathname, isActive })
 // Draw mode
 const draw = useDrawMode()
 
-// Copy history
-const copyHistory = useCopyHistory()
+// Annotation history
+const annotationHistory = useAnnotationHistory()
 
 // Measurement mode (Phase 5-6)
 const isMeasurementMode = computed(() => mode.value === 'measurement')
@@ -251,19 +251,29 @@ const actions = useOrchestratorActions({
   webhookUrl: props.webhookUrl,
   copyToClipboard: props.copyToClipboard,
   pathname,
-  onAnnotationAdd: (a) => { triggerCopyAttention(); emit('annotation-add', a) },
-  onAnnotationDelete: (a) => { revertCssChanges([a]); emit('annotation-delete', a) },
-  onAnnotationUpdate: (a) => emit('annotation-update', a),
-  onAnnotationsClear: (list) => { revertCssChanges(list); emit('annotations-clear', list) },
+  onAnnotationAdd: (a) => {
+    triggerCopyAttention()
+    emit('annotation-add', a)
+    annotationHistory.syncEntry(annotations.value, pathname)
+  },
+  onAnnotationDelete: (a) => {
+    revertCssChanges([a])
+    emit('annotation-delete', a)
+    annotationHistory.syncEntry(annotations.value, pathname)
+  },
+  onAnnotationUpdate: (a) => {
+    emit('annotation-update', a)
+    annotationHistory.syncEntry(annotations.value, pathname)
+  },
+  onAnnotationsClear: (list) => {
+    revertCssChanges(list)
+    emit('annotations-clear', list)
+    annotationHistory.sealEntry()
+  },
   onCopy: (md) => emit('copy', md),
   onSubmit: (output, list) => emit('submit', output, list),
   onCopyRecorded: (output) => {
-    copyHistory.recordCopy(output, {
-      pathname,
-      annotations: annotations.value,
-      placements: design.designPlacements.value,
-      hasRearrange: !!design.rearrangeState.value,
-    })
+    annotationHistory.attachCopyOutput(output)
   },
   closeDesignMode: design.closeDesignMode,
   clearStrokes: draw.clearStrokes,
@@ -386,6 +396,16 @@ function handleToolbarToggleHistory() {
   actions.showSettings.value = false
   showInspect.value = false
   showHistory.value = !showHistory.value
+}
+
+/** Restore annotations from a history snapshot — replaces current annotations */
+function handleHistoryRestore(id: string) {
+  const snapshot = annotationHistory.getHistoryAnnotations(id)
+  if (!snapshot || snapshot.length === 0) return
+  annotationHistory.sealEntry()
+  annotationStore.replaceAnnotations(snapshot as Annotation[])
+  // Point currentEntryId to the restored entry so further edits update it
+  annotationHistory.currentEntryId.value = id
 }
 
 function handleToolbarToggleInspect() {
@@ -1107,10 +1127,12 @@ onMounted(() => {
         @toggle-measurement-mode="toggleMeasurementMode"
         :show-history="showHistory"
         @toggle-history="handleToolbarToggleHistory"
-        :copy-history="copyHistory.history.value"
-        @history-restore="copyHistory.restoreFromHistory"
-        @history-delete="copyHistory.deleteHistoryItem"
-        @history-clear="copyHistory.clearHistory"
+        :annotation-history="annotationHistory.history.value"
+        :annotation-count="annotations.length"
+        @history-copy="annotationHistory.copyFromHistory"
+        @history-restore="handleHistoryRestore"
+        @history-delete="annotationHistory.deleteHistoryItem"
+        @history-clear="annotationHistory.clearHistory"
       >
         <!-- Layout Mode Palette (React 3852-3984) — must be inside toolbar for CSS positioning -->
         <DesignPalette
