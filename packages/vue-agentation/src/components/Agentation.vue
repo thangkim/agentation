@@ -36,7 +36,6 @@ import { useCursorOverride } from '../composables/use-cursor-override'
 import { useOrchestratorActions, isValidUrl } from '../composables/use-orchestrator-actions'
 import { useCopyHistory } from '../composables/use-copy-history'
 import { useEventIsolation } from '../composables/use-event-isolation'
-import { useUrlHandoff } from '../composables/use-url-handoff'
 import { useMeasurementMode } from '../measurement'
 import MeasurementOverlay from '../measurement/components/MeasurementOverlay.vue'
 import type { PendingAnnotation } from '../composables/use-annotations'
@@ -173,8 +172,6 @@ const measurementMode = useMeasurementMode({
   pathname,
 })
 
-// URL handoff — ?handoff=true auto-activates measurement mode
-useUrlHandoff({ mode, setMode })
 
 // Blank canvas state (React 444-479)
 const canvasReady = ref(false)
