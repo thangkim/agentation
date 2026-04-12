@@ -6,7 +6,7 @@
 // Uses identical container/layout classes for consistent design.
 // Each history item has separate Copy (clipboard) and Restore (annotations) buttons.
 
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed } from 'vue'
 import type { AnnotationHistoryItem } from '../utils/storage'
 import styles from '../styles/settings-panel.module.scss'
 import iconStyles from '../styles/icon-transitions.module.scss'
@@ -70,18 +70,6 @@ function formatRelativeTime(timestamp: number): string {
 
 const dropdownRef = ref<HTMLElement | null>(null)
 
-function handleClickOutside(e: MouseEvent) {
-  if (!props.isVisible) return
-  const target = e.target as HTMLElement
-  if (dropdownRef.value && !dropdownRef.value.contains(target)) {
-    if (target.closest('[data-history-button]')) return
-    emit('close')
-  }
-}
-
-onMounted(() => document.addEventListener('pointerdown', handleClickOutside, true))
-onUnmounted(() => document.removeEventListener('pointerdown', handleClickOutside, true))
-
 const isEmpty = computed(() => props.history.length === 0)
 </script>
 
@@ -144,7 +132,7 @@ const isEmpty = computed(() => props.history.length === 0)
 
               <!-- Copy to clipboard — exact same animated icon as toolbar -->
               <button
-                v-if="item.fullOutput"
+                v-if="item.annotations.length > 0"
                 style="flex-shrink: 0; display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: none; border-radius: 5px; background: transparent; color: rgba(255,255,255,0.4); cursor: pointer; transition: background 0.15s, color 0.15s;"
                 title="Copy to clipboard"
                 @click.stop="handleCopy(item.id)"

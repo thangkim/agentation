@@ -301,8 +301,6 @@ export type AnnotationHistoryItem = {
   timestamp: number
   pathname: string
   summary: string
-  /** Full markdown output — only present if entry was created via copy */
-  fullOutput?: string
   annotationCount: number
   /** Snapshot of all annotations at the time the entry was created */
   annotations: AnnotationSnapshot[]
@@ -329,7 +327,6 @@ function migrateItems(items: any[]): AnnotationHistoryItem[] {
     timestamp: item.timestamp,
     pathname: item.pathname ?? '',
     summary: item.summary ?? '',
-    fullOutput: item.fullOutput || undefined,
     annotationCount: item.annotationCount ?? item.annotations?.length ?? 0,
     annotations: item.annotations ?? [],
   }))

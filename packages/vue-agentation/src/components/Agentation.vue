@@ -272,9 +272,7 @@ const actions = useOrchestratorActions({
   },
   onCopy: (md) => emit('copy', md),
   onSubmit: (output, list) => emit('submit', output, list),
-  onCopyRecorded: (output) => {
-    annotationHistory.attachCopyOutput(output)
-  },
+  onCopyRecorded: () => {},
   closeDesignMode: design.closeDesignMode,
   clearStrokes: draw.clearStrokes,
   resetStashes: design.resetStashes,
@@ -382,10 +380,20 @@ watch(measurementOverlayRef, (el) => {
 })
 
 const showHistory = ref(false)
+const showMore = ref(false)
+const showMeasureShortcuts = ref(false)
+
+/** Close all toolbar popovers except the one being toggled */
+function closeOtherPopovers(except?: 'settings' | 'history' | 'inspect' | 'more' | 'measure-shortcuts') {
+  if (except !== 'settings') actions.showSettings.value = false
+  if (except !== 'history') showHistory.value = false
+  if (except !== 'inspect') showInspect.value = false
+  if (except !== 'more') showMore.value = false
+  if (except !== 'measure-shortcuts') showMeasureShortcuts.value = false
+}
 
 function handleToolbarToggleSettings() {
-  showInspect.value = false
-  showHistory.value = false
+  closeOtherPopovers('settings')
   exitMeasurementIfActive()
   if (design.isDesignMode.value) design.closeDesignMode()
   if (draw.isDrawMode.value) draw.isDrawMode.value = false
@@ -393,9 +401,18 @@ function handleToolbarToggleSettings() {
 }
 
 function handleToolbarToggleHistory() {
-  actions.showSettings.value = false
-  showInspect.value = false
+  closeOtherPopovers('history')
   showHistory.value = !showHistory.value
+}
+
+function handleToolbarToggleMore() {
+  closeOtherPopovers('more')
+  showMore.value = !showMore.value
+}
+
+function handleToolbarToggleMeasureShortcuts() {
+  closeOtherPopovers('measure-shortcuts')
+  showMeasureShortcuts.value = !showMeasureShortcuts.value
 }
 
 /** Restore annotations from a history snapshot — replaces current annotations */
@@ -404,13 +421,11 @@ function handleHistoryRestore(id: string) {
   if (!snapshot || snapshot.length === 0) return
   annotationHistory.sealEntry()
   annotationStore.replaceAnnotations(snapshot as Annotation[])
-  // Point currentEntryId to the restored entry so further edits update it
   annotationHistory.currentEntryId.value = id
 }
 
 function handleToolbarToggleInspect() {
-  actions.showSettings.value = false
-  showHistory.value = false
+  closeOtherPopovers('inspect')
   exitMeasurementIfActive()
   if (design.isDesignMode.value) design.closeDesignMode()
   if (draw.isDrawMode.value) draw.isDrawMode.value = false
@@ -586,12 +601,12 @@ const hoverPosition = ref({ x: 0, y: 0 })
 
 // When annotation is cancelled/submitted, clear inspected element back to empty state
 watch(() => actions.editingAnnotation.value, (val, oldVal) => {
-  if (!val && oldVal && showInspect.value) {
+  if (!val && oldVal) {
     inspectedElement.value = null
   }
 })
 watch(pendingAnnotation, (val, oldVal) => {
-  if (!val && oldVal && showInspect.value) {
+  if (!val && oldVal) {
     inspectedElement.value = null
   }
 })
@@ -815,8 +830,7 @@ function handleMarkerClick(annotation: Annotation) {
 function handleToolbarToggleDesignMode() {
   exitMeasurementIfActive()
   if (draw.isDrawMode.value) draw.isDrawMode.value = false
-  if (actions.showSettings.value) actions.showSettings.value = false
-  showInspect.value = false
+  closeOtherPopovers()
   if (pendingAnnotation.value) actions.cancelAnnotation()
   design.toggleDesignMode()
 }
@@ -824,8 +838,7 @@ function handleToolbarToggleDesignMode() {
 function handleToolbarToggleDrawMode() {
   exitMeasurementIfActive()
   if (design.isDesignMode.value) design.closeDesignMode()
-  if (actions.showSettings.value) actions.showSettings.value = false
-  showInspect.value = false
+  closeOtherPopovers()
   draw.isDrawMode.value = !draw.isDrawMode.value
 }
 
@@ -1126,7 +1139,11 @@ onMounted(() => {
         :measurement-guide-sub-mode="measurementGuideSubMode"
         @toggle-measurement-mode="toggleMeasurementMode"
         :show-history="showHistory"
+        :show-more="showMore"
+        :show-measure-shortcuts="showMeasureShortcuts"
         @toggle-history="handleToolbarToggleHistory"
+        @toggle-more="handleToolbarToggleMore"
+        @toggle-measure-shortcuts="handleToolbarToggleMeasureShortcuts"
         :annotation-history="annotationHistory.history.value"
         :annotation-count="annotations.length"
         @history-copy="annotationHistory.copyFromHistory"

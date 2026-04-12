@@ -17,8 +17,7 @@ import {
   type AnnotationHistoryItem,
   type AnnotationSnapshot,
 } from '../utils/storage'
-
-const MAX_OUTPUT_SIZE = 20_000
+import { generateOutput, type OutputDetailLevel } from '../utils/generate-output'
 
 export function useAnnotationHistory() {
   const history = ref<AnnotationHistoryItem[]>([])
@@ -86,22 +85,18 @@ export function useAnnotationHistory() {
     currentEntryId.value = null
   }
 
-  /** Attach fullOutput to the current entry (call on copy) */
-  function attachCopyOutput(output: string): void {
-    if (!currentEntryId.value) return
-    const truncated = output.length > MAX_OUTPUT_SIZE
-      ? output.slice(0, MAX_OUTPUT_SIZE) + '\n\n[truncated]'
-      : output
-    updateAnnotationHistoryItem(currentEntryId.value, { fullOutput: truncated })
-    history.value = loadAnnotationHistory()
-  }
-
-  /** Copy historical output to clipboard */
-  async function copyFromHistory(id: string): Promise<boolean> {
+  /** Generate output from history annotations and copy to clipboard */
+  async function copyFromHistory(id: string, detailLevel: OutputDetailLevel = 'standard'): Promise<boolean> {
     const item = history.value.find(h => h.id === id)
-    if (!item?.fullOutput) return false
+    if (!item?.annotations?.length) return false
+    const output = generateOutput(
+      item.annotations as Annotation[],
+      item.pathname,
+      detailLevel,
+    )
+    if (!output) return false
     try {
-      await navigator.clipboard.writeText(item.fullOutput)
+      await navigator.clipboard.writeText(output)
       return true
     } catch {
       return false
@@ -131,7 +126,6 @@ export function useAnnotationHistory() {
     currentEntryId,
     syncEntry,
     sealEntry,
-    attachCopyOutput,
     copyFromHistory,
     getHistoryAnnotations,
     deleteHistoryItem,

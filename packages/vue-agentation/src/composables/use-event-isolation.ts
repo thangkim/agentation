@@ -2,12 +2,23 @@
 // Event Isolation Composable
 // =============================================================================
 //
-// Prevents HDS floating-ui components (HSelect, HDropdown) from closing when
-// agentation overlay is active. Uses capture-phase event interception to stop
-// pointer/click events from reaching HDS handlers.
+// Prevents HDS floating-ui (HDropdown, HSelect, HPopper) from closing when
+// the user interacts with agentation UI.
 //
-// [RED-TEAM] Uses closestCrossingShadow for shadow DOM support.
-// [RED-TEAM] Isolates in ALL active modes (annotate, design, draw), not just annotate.
+// HDS has two dismiss mechanisms:
+//   1. DismissibleLayer: `pointerdown` capture on document → detects outside clicks
+//   2. HSelect trigger: `blur` on trigger element → closes menu on focus loss
+//   3. DismissibleLayer: `focusin` bubble on document → detects focus leaving layer
+//
+// Our interception points (all in capture phase on document, registered at
+// onMounted so they fire BEFORE HDS's handlers which use setTimeout(0)):
+//
+//   pointerdown → stopImmediatePropagation for agentation elements (blocks #1)
+//   blur        → stopImmediatePropagation when focus moves TO agentation (blocks #2)
+//   focusin     → stopImmediatePropagation when focus moves TO agentation (blocks #3)
+//
+// Note: agentation internal popovers (More menu, history dropdown) use
+// mousedown (not pointerdown) for outside-click detection — unaffected.
 //
 
 import { computed, onMounted, onUnmounted } from 'vue'
@@ -20,16 +31,14 @@ export function useEventIsolation(options: {
   isDrawMode: Ref<boolean>
   isMeasurementMode: Ref<boolean>
 }) {
-  const { isActive, isDesignMode, isDrawMode, isMeasurementMode } = options
+  const { isDesignMode, isDrawMode, isMeasurementMode, isActive } = options
 
-  // Only isolate during modes that have active overlays (not just toolbar being open).
-  // This prevents breaking third-party widgets when user is simply browsing with toolbar visible.
-  const shouldIsolate = computed(() =>
-    isActive.value && (isDesignMode.value || isDrawMode.value || isMeasurementMode.value),
+  const isOverlayMode = computed(() =>
+    isDesignMode.value || isDrawMode.value || isMeasurementMode.value,
   )
 
-  /** Check if an element belongs to agentation UI (should pass events through) */
-  function isAgentationElement(el: Element): boolean {
+  function isAgentationElement(el: Element | null): boolean {
+    if (!el) return false
     return !!(
       closestCrossingShadow(el, '[data-feedback-toolbar]') ||
       closestCrossingShadow(el, '[data-agentation-root]') ||
@@ -39,36 +48,64 @@ export function useEventIsolation(options: {
     )
   }
 
-  function handleCapturePointerDown(e: PointerEvent): void {
-    if (!shouldIsolate.value) return
+  // ── pointerdown (capture) ─────────────────────────────────────────────────
+  // Blocks HDS DismissibleLayer's pointerdown capture handler.
+  function onPointerDown(e: PointerEvent): void {
     const target = e.target as Element
-    if (isAgentationElement(target)) return
-    e.stopPropagation()
+    if (!target) return
+
+    if (isAgentationElement(target)) {
+      e.stopImmediatePropagation()
+      return
+    }
+
+    if (isActive.value && isOverlayMode.value) {
+      e.stopImmediatePropagation()
+    }
   }
 
-  function handleCaptureClick(e: MouseEvent): void {
-    if (!shouldIsolate.value) return
-    const target = e.target as Element
-    if (isAgentationElement(target)) return
-    e.stopPropagation()
+  // ── blur (capture) ────────────────────────────────────────────────────────
+  // Blocks HSelect's blur handler (which calls setMenuOpen(false)).
+  // blur doesn't bubble but DOES go through capture phase on document.
+  // We block it when focus is moving TO an agentation element.
+  function onBlur(e: FocusEvent): void {
+    const goingTo = e.relatedTarget as Element | null
+    if (isAgentationElement(goingTo)) {
+      e.stopImmediatePropagation()
+    }
   }
 
-  function handleCaptureMouseDown(e: MouseEvent): void {
-    if (!shouldIsolate.value) return
+  // ── focusin (capture) ─────────────────────────────────────────────────────
+  // Blocks HDS DismissibleLayer's focusin bubble handler (focus dismiss).
+  // We block it when an agentation element is receiving focus.
+  function onFocusIn(e: FocusEvent): void {
+    if (isAgentationElement(e.target as Element)) {
+      e.stopImmediatePropagation()
+    }
+  }
+
+  // ── mousedown / click (capture) ───────────────────────────────────────────
+  // During overlay sub-modes, stop page interactions from reaching handlers.
+  function onOverlayEvent(e: MouseEvent): void {
+    if (!isActive.value || !isOverlayMode.value) return
     const target = e.target as Element
     if (isAgentationElement(target)) return
     e.stopPropagation()
   }
 
   onMounted(() => {
-    document.addEventListener('pointerdown', handleCapturePointerDown, true)
-    document.addEventListener('click', handleCaptureClick, true)
-    document.addEventListener('mousedown', handleCaptureMouseDown, true)
+    document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('blur', onBlur, true)
+    document.addEventListener('focusin', onFocusIn, true)
+    document.addEventListener('mousedown', onOverlayEvent, true)
+    document.addEventListener('click', onOverlayEvent, true)
   })
 
   onUnmounted(() => {
-    document.removeEventListener('pointerdown', handleCapturePointerDown, true)
-    document.removeEventListener('click', handleCaptureClick, true)
-    document.removeEventListener('mousedown', handleCaptureMouseDown, true)
+    document.removeEventListener('pointerdown', onPointerDown, true)
+    document.removeEventListener('blur', onBlur, true)
+    document.removeEventListener('focusin', onFocusIn, true)
+    document.removeEventListener('mousedown', onOverlayEvent, true)
+    document.removeEventListener('click', onOverlayEvent, true)
   })
 }

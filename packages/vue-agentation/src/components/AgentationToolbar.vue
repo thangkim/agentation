@@ -251,6 +251,8 @@ export interface AgentationToolbarProps {
   isMeasurementMode?: boolean
   measurementGuideSubMode?: boolean
   showHistory?: boolean
+  showMore?: boolean
+  showMeasureShortcuts?: boolean
   annotationCount?: number
 }
 
@@ -281,6 +283,8 @@ const emit = defineEmits<{
   'history-clear': []
   'toggle-measurement-mode': []
   'toggle-history': []
+  'toggle-more': []
+  'toggle-measure-shortcuts': []
 }>()
 
 // ─── Tooltip state ────────────────────────────────────────────────────────────
@@ -339,12 +343,8 @@ onUnmounted(() => {
 
 const { isPinned, togglePin, expandedWidth, items: pinnedItemDefs } = useToolbarPinning()
 
-// "More" popover state
-const showMore = ref(false)
+// Template refs for popover containers (state owned by Agentation.vue)
 const morePopoverRef = ref<HTMLElement | null>(null)
-
-// Measurement shortcuts popover state
-const showMeasureShortcuts = ref(false)
 const measureShortcutsRef = ref<HTMLElement | null>(null)
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent)
@@ -363,7 +363,6 @@ const MEASURE_SHORTCUTS = [
 ] as const
 
 // "S" key toggles shortcuts popover when in measurement mode
-// Uses capture phase to intercept before the global "S → send" handler
 function handleMeasureShortcutKey(e: KeyboardEvent) {
   if (!props.isMeasurementMode) return
   const target = e.target as HTMLElement
@@ -372,25 +371,12 @@ function handleMeasureShortcutKey(e: KeyboardEvent) {
   if (e.key === 's' || e.key === 'S') {
     e.preventDefault()
     e.stopImmediatePropagation()
-    showMeasureShortcuts.value = !showMeasureShortcuts.value
+    emit('toggle-measure-shortcuts')
   }
 }
 
 onMounted(() => document.addEventListener('keydown', handleMeasureShortcutKey, true))
 onUnmounted(() => document.removeEventListener('keydown', handleMeasureShortcutKey, true))
-
-function handleClickOutsidePopovers(e: MouseEvent) {
-  const target = e.target as HTMLElement
-  if (showMore.value && morePopoverRef.value && !morePopoverRef.value.contains(target)) {
-    if (!target.closest('[data-more-button]')) showMore.value = false
-  }
-  if (showMeasureShortcuts.value && measureShortcutsRef.value && !measureShortcutsRef.value.contains(target)) {
-    if (!target.closest('[data-measure-shortcuts-button]')) showMeasureShortcuts.value = false
-  }
-}
-
-onMounted(() => document.addEventListener('pointerdown', handleClickOutsidePopovers, true))
-onUnmounted(() => document.removeEventListener('pointerdown', handleClickOutsidePopovers, true))
 
 // ─── Computed helpers ─────────────────────────────────────────────────────────
 
@@ -562,7 +548,7 @@ function handleButton(action: () => void) {
             data-measure-shortcuts-button
             @click.stop="handleButton(() => {
               if (isMeasurementMode) {
-                showMeasureShortcuts = !showMeasureShortcuts
+                emit('toggle-measure-shortcuts')
               } else {
                 emit('toggle-measurement-mode')
               }
@@ -696,7 +682,7 @@ function handleButton(action: () => void) {
             :class="styles.controlButton"
             :data-active="showMore"
             data-more-button
-            @click.stop="handleButton(() => { showMore = !showMore })"
+            @click.stop="handleButton(() => emit('toggle-more'))"
           >
             <IconMoreHorizontal :size="20" />
           </button>
