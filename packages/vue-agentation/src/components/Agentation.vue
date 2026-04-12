@@ -383,20 +383,20 @@ const showHistory = ref(false)
 const showMore = ref(false)
 const showMeasureShortcuts = ref(false)
 
-/** Close all toolbar popovers except the one being toggled */
-function closeOtherPopovers(except?: 'settings' | 'history' | 'inspect' | 'more' | 'measure-shortcuts') {
+/** Close all toolbar popovers and overlay modes except the one being toggled */
+function closeOtherPopovers(except?: string) {
   if (except !== 'settings') actions.showSettings.value = false
   if (except !== 'history') showHistory.value = false
   if (except !== 'inspect') showInspect.value = false
   if (except !== 'more') showMore.value = false
   if (except !== 'measure-shortcuts') showMeasureShortcuts.value = false
+  if (except !== 'design' && design.isDesignMode.value) design.closeDesignMode()
+  if (except !== 'draw' && draw.isDrawMode.value) draw.isDrawMode.value = false
+  if (except !== 'measurement') exitMeasurementIfActive()
 }
 
 function handleToolbarToggleSettings() {
   closeOtherPopovers('settings')
-  exitMeasurementIfActive()
-  if (design.isDesignMode.value) design.closeDesignMode()
-  if (draw.isDrawMode.value) draw.isDrawMode.value = false
   actions.showSettings.value = !actions.showSettings.value
 }
 
@@ -411,7 +411,11 @@ function handleToolbarToggleMore() {
 }
 
 function handleToolbarToggleMeasureShortcuts() {
-  closeOtherPopovers('measure-shortcuts')
+  // Only close other popovers, keep measurement mode alive (shortcuts is a sub-popover)
+  actions.showSettings.value = false
+  showHistory.value = false
+  showInspect.value = false
+  showMore.value = false
   showMeasureShortcuts.value = !showMeasureShortcuts.value
 }
 
@@ -426,9 +430,6 @@ function handleHistoryRestore(id: string) {
 
 function handleToolbarToggleInspect() {
   closeOtherPopovers('inspect')
-  exitMeasurementIfActive()
-  if (design.isDesignMode.value) design.closeDesignMode()
-  if (draw.isDrawMode.value) draw.isDrawMode.value = false
   showInspect.value = !showInspect.value
 }
 
@@ -828,17 +829,13 @@ function handleMarkerClick(annotation: Annotation) {
 // ─── Toolbar event handlers ──────────────────────────────────────────────────
 
 function handleToolbarToggleDesignMode() {
-  exitMeasurementIfActive()
-  if (draw.isDrawMode.value) draw.isDrawMode.value = false
-  closeOtherPopovers()
+  closeOtherPopovers('design')
   if (pendingAnnotation.value) actions.cancelAnnotation()
   design.toggleDesignMode()
 }
 
 function handleToolbarToggleDrawMode() {
-  exitMeasurementIfActive()
-  if (design.isDesignMode.value) design.closeDesignMode()
-  closeOtherPopovers()
+  closeOtherPopovers('draw')
   draw.isDrawMode.value = !draw.isDrawMode.value
 }
 

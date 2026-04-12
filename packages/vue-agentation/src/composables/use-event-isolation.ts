@@ -3,22 +3,22 @@
 // =============================================================================
 //
 // Prevents HDS floating-ui (HDropdown, HSelect, HPopper) from closing when
-// the user interacts with agentation UI.
+// the user interacts with agentation toolbar in default annotation mode.
 //
-// HDS has two dismiss mechanisms:
-//   1. DismissibleLayer: `pointerdown` capture on document → detects outside clicks
-//   2. HSelect trigger: `blur` on trigger element → closes menu on focus loss
-//   3. DismissibleLayer: `focusin` bubble on document → detects focus leaving layer
+// Only active when toolbar is visible (isActive) and NOT in an overlay mode
+// (design/draw/measurement). Overlay modes have their own overlays that
+// capture events — they don't need document-level isolation.
 //
-// Our interception points (all in capture phase on document, registered at
-// onMounted so they fire BEFORE HDS's handlers which use setTimeout(0)):
+// HDS DismissibleLayer dismiss triggers:
+//   1. `pointerdown` on document (capture phase)
+//   2. `blur` on HSelect trigger element
+//   3. `focusin` on document (bubble phase)
 //
-//   pointerdown → stopImmediatePropagation for agentation elements (blocks #1)
-//   blur        → stopImmediatePropagation when focus moves TO agentation (blocks #2)
-//   focusin     → stopImmediatePropagation when focus moves TO agentation (blocks #3)
-//
-// Note: agentation internal popovers (More menu, history dropdown) use
-// mousedown (not pointerdown) for outside-click detection — unaffected.
+// We intercept all three in capture phase on document (registered at
+// onMounted, before HDS's handlers which use setTimeout(0)):
+//   pointerdown → stopImmediatePropagation on agentation elements
+//   blur        → stopImmediatePropagation when focus moves TO agentation
+//   focusin     → stopImmediatePropagation when focus arrives AT agentation
 //
 
 import { computed, onMounted, onUnmounted } from 'vue'
@@ -37,6 +37,9 @@ export function useEventIsolation(options: {
     isDesignMode.value || isDrawMode.value || isMeasurementMode.value,
   )
 
+  /** True when isolation should be active: toolbar visible, no overlay mode */
+  const shouldIsolate = computed(() => isActive.value && !isOverlayMode.value)
+
   function isAgentationElement(el: Element | null): boolean {
     if (!el) return false
     return !!(
@@ -48,64 +51,36 @@ export function useEventIsolation(options: {
     )
   }
 
-  // ── pointerdown (capture) ─────────────────────────────────────────────────
-  // Blocks HDS DismissibleLayer's pointerdown capture handler.
   function onPointerDown(e: PointerEvent): void {
-    const target = e.target as Element
-    if (!target) return
-
-    if (isAgentationElement(target)) {
-      e.stopImmediatePropagation()
-      return
-    }
-
-    if (isActive.value && isOverlayMode.value) {
-      e.stopImmediatePropagation()
-    }
-  }
-
-  // ── blur (capture) ────────────────────────────────────────────────────────
-  // Blocks HSelect's blur handler (which calls setMenuOpen(false)).
-  // blur doesn't bubble but DOES go through capture phase on document.
-  // We block it when focus is moving TO an agentation element.
-  function onBlur(e: FocusEvent): void {
-    const goingTo = e.relatedTarget as Element | null
-    if (isAgentationElement(goingTo)) {
-      e.stopImmediatePropagation()
-    }
-  }
-
-  // ── focusin (capture) ─────────────────────────────────────────────────────
-  // Blocks HDS DismissibleLayer's focusin bubble handler (focus dismiss).
-  // We block it when an agentation element is receiving focus.
-  function onFocusIn(e: FocusEvent): void {
+    if (!shouldIsolate.value) return
     if (isAgentationElement(e.target as Element)) {
       e.stopImmediatePropagation()
     }
   }
 
-  // ── mousedown / click (capture) ───────────────────────────────────────────
-  // During overlay sub-modes, stop page interactions from reaching handlers.
-  function onOverlayEvent(e: MouseEvent): void {
-    if (!isActive.value || !isOverlayMode.value) return
-    const target = e.target as Element
-    if (isAgentationElement(target)) return
-    e.stopPropagation()
+  function onBlur(e: FocusEvent): void {
+    if (!shouldIsolate.value) return
+    if (isAgentationElement(e.relatedTarget as Element)) {
+      e.stopImmediatePropagation()
+    }
+  }
+
+  function onFocusIn(e: FocusEvent): void {
+    if (!shouldIsolate.value) return
+    if (isAgentationElement(e.target as Element)) {
+      e.stopImmediatePropagation()
+    }
   }
 
   onMounted(() => {
     document.addEventListener('pointerdown', onPointerDown, true)
     document.addEventListener('blur', onBlur, true)
     document.addEventListener('focusin', onFocusIn, true)
-    document.addEventListener('mousedown', onOverlayEvent, true)
-    document.addEventListener('click', onOverlayEvent, true)
   })
 
   onUnmounted(() => {
     document.removeEventListener('pointerdown', onPointerDown, true)
     document.removeEventListener('blur', onBlur, true)
     document.removeEventListener('focusin', onFocusIn, true)
-    document.removeEventListener('mousedown', onOverlayEvent, true)
-    document.removeEventListener('click', onOverlayEvent, true)
   })
 }
