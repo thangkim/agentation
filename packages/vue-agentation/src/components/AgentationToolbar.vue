@@ -613,7 +613,7 @@ function handleButton(action: () => void) {
             </span>
           </button>
           <span :class="styles.buttonTooltip">
-            Copy history
+            Annotation history
           </span>
         </div>
 

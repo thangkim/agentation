@@ -39,7 +39,7 @@ export const TOOLBAR_ITEMS: ToolbarItemDef[] = [
   { id: 'measurement', label: 'Measure',           shortcut: 'M', defaultPinned: false },
   { id: 'markers',     label: 'Show/hide markers', shortcut: 'H', defaultPinned: false },
   { id: 'copy',        label: 'Copy feedback',     shortcut: 'C', defaultPinned: true },
-  { id: 'history',     label: 'Copy history',      shortcut: '',  defaultPinned: true },
+  { id: 'history',     label: 'Annotation history', shortcut: '',  defaultPinned: true },
   { id: 'clear',       label: 'Clear all',         shortcut: 'X', defaultPinned: true },
   { id: 'settings',    label: 'Settings',          shortcut: '',  defaultPinned: true },
 ]
