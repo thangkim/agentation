@@ -7,7 +7,11 @@ import {
   type DesignPlacement,
   type RearrangeState,
 } from '../../utils/design-mode-types'
-import designStyles from '../../styles/design-mode.module.scss'
+/* Global class names for the drag-preview element injected into document.body.
+   Rules live in DesignPalette.vue's non-scoped <style> block.
+   Prefixed with ag- to avoid host-page collisions. */
+const AG_DRAG_PREVIEW = 'ag-drag-preview'
+const AG_DRAG_PREVIEW_WIREFRAME = 'ag-drag-preview-wireframe'
 
 export interface UseDesignPaletteActionsOptions {
   pathname: string
@@ -81,7 +85,7 @@ export function useDesignPaletteActions(opts: UseDesignPaletteActionsOptions) {
       if (!didDrag && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
         didDrag = true
         preview = document.createElement('div')
-        preview.className = `${designStyles.dragPreview}${opts.blankCanvas.value ? ` ${designStyles.dragPreviewWireframe}` : ''}`
+        preview.className = `${AG_DRAG_PREVIEW}${opts.blankCanvas.value ? ` ${AG_DRAG_PREVIEW_WIREFRAME}` : ''}`
         document.body.appendChild(preview)
       }
 

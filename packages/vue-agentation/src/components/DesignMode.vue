@@ -16,7 +16,6 @@ import {
 import DesignSkeletons from './DesignSkeletons.vue'
 import AnnotationMarker from './AnnotationMarker.vue'
 import AnnotationPopup from './AnnotationPopup.vue'
-import styles from '../styles/design-mode.module.scss'
 import { originalSetTimeout } from '../utils/freeze-animations'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -243,7 +242,7 @@ function handleOverlayMouseDown(e: MouseEvent) {
   if (e.button !== 0) return
   if (props.passthrough) return
   const target = e.target as HTMLElement
-  if (target.closest(`.${styles.placement}`)) return
+  if (target.closest('.dm-placement')) return
 
   e.preventDefault()
   e.stopPropagation()
@@ -343,7 +342,7 @@ function handleOverlayMouseDown(e: MouseEvent) {
 function handlePlacementMouseDown(e: MouseEvent, id: string) {
   if (e.button !== 0) return
   const target = e.target as HTMLElement
-  if (target.closest(`.${styles.handle}`) || target.closest(`.${styles.deleteButton}`)) return
+  if (target.closest('.dm-handle') || target.closest('.dm-delete-button')) return
 
   e.preventDefault(); e.stopPropagation()
 
@@ -591,6 +590,15 @@ function getAnnotationText(p: DesignPlacement): string {
   if (p.text) { lastAnnotationTextMap.set(p.id, p.text); return p.text }
   return lastAnnotationTextMap.get(p.id) || ''
 }
+
+/* Helper: map handle direction to its CSS class name */
+function handleDirClass(dir: HandleDir): string {
+  const map: Record<HandleDir, string> = {
+    nw: 'dm-handle-nw', n: 'dm-handle-n', ne: 'dm-handle-ne', e: 'dm-handle-e',
+    se: 'dm-handle-se', s: 'dm-handle-s', sw: 'dm-handle-sw', w: 'dm-handle-w',
+  }
+  return map[dir]
+}
 </script>
 
 <template>
@@ -598,12 +606,12 @@ function getAnnotationText(p: DesignPlacement): string {
   <div
     ref="overlayRef"
     :class="[
-      styles.overlay,
-      !isDarkMode ? styles.light : '',
-      activeComponent ? styles.placing : '',
-      passthrough ? styles.passthrough : '',
-      exiting ? styles.overlayExiting : '',
-      wireframe ? styles.wireframe : '',
+      'dm-overlay',
+      !isDarkMode ? 'dm-light' : '',
+      activeComponent ? 'dm-placing' : '',
+      passthrough ? 'dm-passthrough' : '',
+      exiting ? 'dm-overlay-exiting' : '',
+      wireframe ? 'dm-wireframe' : '',
     ]"
     data-feedback-toolbar
     @mousedown="handleOverlayMouseDown"
@@ -614,9 +622,9 @@ function getAnnotationText(p: DesignPlacement): string {
       :key="p.id"
       :data-design-placement="p.id"
       :class="[
-        styles.placement,
-        selectedIds.has(p.id) ? styles.selected : '',
-        exitingIds.has(p.id) ? styles.exiting : '',
+        'dm-placement',
+        selectedIds.has(p.id) ? 'dm-selected' : '',
+        exitingIds.has(p.id) ? 'dm-exiting' : '',
       ]"
       :style="{
         left: `${p.x}px`,
@@ -629,7 +637,7 @@ function getAnnotationText(p: DesignPlacement): string {
       @dblclick="() => handleDoubleClick(p.id)"
       @contextmenu="(e: MouseEvent) => handleRightClick(e, p.id)"
     >
-      <span :class="styles.placementLabel">{{ placementLabel(p) }}</span>
+      <span class="dm-placement-label">{{ placementLabel(p) }}</span>
       <!-- Annotation marker on placement — uses existing AnnotationMarker component -->
       <AnnotationMarker
         v-if="p.annotation?.text"
@@ -649,14 +657,14 @@ function getAnnotationText(p: DesignPlacement): string {
         :style="{ position: 'absolute', top: '-11px', left: '-11px', zIndex: 15 }"
         @marker-click="() => openAnnotationPopup(p.id, p.x + p.width / 2, p.y - getScrollY())"
       />
-      <span :class="[styles.placementAnnotation, p.text ? styles.annotationVisible : '']">{{ getAnnotationText(p) }}</span>
-      <div :class="styles.placementContent">
+      <span :class="['dm-placement-annotation', p.text ? 'dm-annotation-visible' : '']">{{ getAnnotationText(p) }}</span>
+      <div class="dm-placement-content">
         <DesignSkeletons :type="p.type" :width="p.width" :height="p.height" :text="p.text" />
       </div>
 
       <!-- Delete button -->
       <div
-        :class="styles.deleteButton"
+        class="dm-delete-button"
         @mousedown.stop
         @click="() => handleDelete(p.id)"
       >✕</div>
@@ -665,20 +673,20 @@ function getAnnotationText(p: DesignPlacement): string {
       <div
         v-for="dir in cornerHandles"
         :key="dir"
-        :class="[styles.handle, (styles as any)[`handle${dir.charAt(0).toUpperCase()}${dir.slice(1)}`]]"
+        :class="['dm-handle', handleDirClass(dir)]"
         @mousedown="(e: MouseEvent) => handleResizeMouseDown(e, p.id, dir)"
       />
       <!-- Edge resize bars -->
-      <div :class="[styles.edgeHandle, styles.edgeN]" @mousedown="(e: MouseEvent) => handleResizeMouseDown(e, p.id, 'n')">
+      <div class="dm-edge-handle dm-edge-n" @mousedown="(e: MouseEvent) => handleResizeMouseDown(e, p.id, 'n')">
         <svg width="8" height="6" viewBox="0 0 8 6" fill="none"><path d="M4 0.5L1 4.5h6z" :fill="arrowColor"/></svg>
       </div>
-      <div :class="[styles.edgeHandle, styles.edgeE]" @mousedown="(e: MouseEvent) => handleResizeMouseDown(e, p.id, 'e')">
+      <div class="dm-edge-handle dm-edge-e" @mousedown="(e: MouseEvent) => handleResizeMouseDown(e, p.id, 'e')">
         <svg width="6" height="8" viewBox="0 0 6 8" fill="none"><path d="M5.5 4L1.5 1v6z" :fill="arrowColor"/></svg>
       </div>
-      <div :class="[styles.edgeHandle, styles.edgeS]" @mousedown="(e: MouseEvent) => handleResizeMouseDown(e, p.id, 's')">
+      <div class="dm-edge-handle dm-edge-s" @mousedown="(e: MouseEvent) => handleResizeMouseDown(e, p.id, 's')">
         <svg width="8" height="6" viewBox="0 0 8 6" fill="none"><path d="M4 5.5L1 1.5h6z" :fill="arrowColor"/></svg>
       </div>
-      <div :class="[styles.edgeHandle, styles.edgeW]" @mousedown="(e: MouseEvent) => handleResizeMouseDown(e, p.id, 'w')">
+      <div class="dm-edge-handle dm-edge-w" @mousedown="(e: MouseEvent) => handleResizeMouseDown(e, p.id, 'w')">
         <svg width="6" height="8" viewBox="0 0 6 8" fill="none"><path d="M0.5 4L4.5 1v6z" :fill="arrowColor"/></svg>
       </div>
     </div>
@@ -703,7 +711,7 @@ function getAnnotationText(p: DesignPlacement): string {
   <!-- Draw box (drag-to-place preview) -->
   <div
     v-if="drawBox"
-    :class="styles.drawBox"
+    class="dm-draw-box"
     :style="{ left: `${drawBox.x}px`, top: `${drawBox.y}px`, width: `${drawBox.w}px`, height: `${drawBox.h}px` }"
     data-feedback-toolbar
   />
@@ -711,7 +719,7 @@ function getAnnotationText(p: DesignPlacement): string {
   <!-- Select box -->
   <div
     v-if="selectBox"
-    :class="styles.selectBox"
+    class="dm-select-box"
     :style="{ left: `${selectBox.x}px`, top: `${selectBox.y}px`, width: `${selectBox.w}px`, height: `${selectBox.h}px` }"
     data-feedback-toolbar
   />
@@ -719,7 +727,7 @@ function getAnnotationText(p: DesignPlacement): string {
   <!-- Size indicator -->
   <div
     v-if="sizeIndicator"
-    :class="styles.sizeIndicator"
+    class="dm-size-indicator"
     :style="{ left: `${sizeIndicator.x}px`, top: `${sizeIndicator.y}px` }"
     data-feedback-toolbar
   >{{ sizeIndicator.text }}</div>
@@ -728,7 +736,7 @@ function getAnnotationText(p: DesignPlacement): string {
   <div
     v-for="(g, i) in guides"
     :key="`${g.axis}-${g.pos}-${i}`"
-    :class="styles.guideLine"
+    class="dm-guide-line"
     :style="g.axis === 'x'
       ? { position: 'fixed', left: `${g.pos}px`, top: 0, width: '1px', bottom: 0 }
       : { position: 'fixed', left: 0, top: `${g.pos - getScrollY()}px`, right: 0, height: '1px' }"
@@ -750,3 +758,432 @@ function getAnnotationText(p: DesignPlacement): string {
     @cancel="annotatingPlacement = null"
   />
 </template>
+
+<style scoped>
+/* Protect stroke-based SVG icons from host page CSS overrides */
+svg[fill="none"] {
+  fill: none !important;
+}
+
+/* =============================================================================
+   Overlay
+   ============================================================================= */
+
+.dm-overlay-exiting {
+  opacity: 0 !important;
+  transition: opacity 0.25s ease !important;
+  pointer-events: none !important;
+}
+
+.dm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 99995;
+  pointer-events: auto;
+  cursor: default;
+  animation: dm-overlay-fade-in 0.15s ease;
+
+  --agd-stroke: rgba(59, 130, 246, 0.35);
+  --agd-fill: rgba(59, 130, 246, 0.06);
+  --agd-bar: rgba(59, 130, 246, 0.18);
+  --agd-bar-strong: rgba(59, 130, 246, 0.28);
+  --agd-text-3: rgba(255, 255, 255, 0.6);
+  --agd-surface: #fff;
+
+  &.dm-light {
+    --agd-surface: #fff;
+  }
+
+  &:not(.dm-light) {
+    --agd-surface: #141414;
+  }
+
+  &.dm-wireframe {
+    --agd-stroke: rgba(249, 115, 22, 0.35);
+    --agd-fill: rgba(249, 115, 22, 0.06);
+    --agd-bar: rgba(249, 115, 22, 0.18);
+    --agd-bar-strong: rgba(249, 115, 22, 0.28);
+  }
+
+  &.dm-placing {
+    cursor: crosshair;
+  }
+
+  &.dm-passthrough {
+    pointer-events: none;
+  }
+}
+
+/* =============================================================================
+   Placed Component
+   ============================================================================= */
+
+.dm-placement {
+  position: absolute;
+  border: 1.5px dashed rgba(59, 130, 246, 0.4);
+  border-radius: 6px;
+  background: rgba(59, 130, 246, 0.08);
+  cursor: grab;
+  transition: box-shadow 0.15s, border-color 0.15s, opacity 0.15s ease, transform 0.15s ease;
+  user-select: none;
+  pointer-events: auto;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  animation: dm-placement-enter 0.25s cubic-bezier(0.34, 1.2, 0.64, 1);
+
+  &:active {
+    cursor: grabbing;
+  }
+
+  &:hover {
+    border-color: rgba(59, 130, 246, 0.5);
+    background: rgba(59, 130, 246, 0.1);
+    box-shadow: 0 2px 8px rgba(59, 130, 246, 0.12);
+  }
+
+  &.dm-selected {
+    border-color: #3c82f7;
+    border-style: solid;
+    background: rgba(59, 130, 246, 0.1);
+    box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.15), 0 2px 8px rgba(59, 130, 246, 0.15);
+
+    &:hover {
+      box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.15), 0 2px 8px rgba(59, 130, 246, 0.15);
+    }
+  }
+
+  .dm-wireframe & {
+    border-color: rgba(249, 115, 22, 0.4);
+    background: rgba(249, 115, 22, 0.08);
+
+    &:hover {
+      border-color: rgba(249, 115, 22, 0.5);
+      background: rgba(249, 115, 22, 0.1);
+      box-shadow: 0 2px 8px rgba(249, 115, 22, 0.12);
+    }
+
+    &.dm-selected {
+      border-color: #f97316;
+      background: rgba(249, 115, 22, 0.1);
+      box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.15), 0 2px 8px rgba(249, 115, 22, 0.15);
+
+      &:hover {
+        box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.15), 0 2px 8px rgba(249, 115, 22, 0.15);
+      }
+    }
+  }
+
+  &.dm-dragging {
+    opacity: 0.85;
+    z-index: 50;
+  }
+
+  &.dm-exiting {
+    opacity: 0;
+    transform: scale(0.97);
+    pointer-events: none;
+    animation: none;
+    transition: opacity 0.2s ease, transform 0.2s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+}
+
+.dm-placement-content {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.dm-placement-label {
+  position: absolute;
+  top: -18px;
+  left: 0;
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(59, 130, 246, 0.7);
+  white-space: nowrap;
+  pointer-events: none;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  text-shadow: 0 0 4px rgba(255, 255, 255, 0.8), 0 0 8px rgba(255, 255, 255, 0.5);
+
+  .dm-selected & {
+    color: #3c82f7;
+  }
+
+  .dm-wireframe & {
+    color: rgba(249, 115, 22, 0.7);
+  }
+
+  .dm-wireframe .dm-selected & {
+    color: #f97316;
+  }
+}
+
+.dm-placement-annotation {
+  position: absolute;
+  bottom: -18px;
+  left: 0;
+  right: 0;
+  font-weight: 450;
+  color: rgba(0, 0, 0, 0.5);
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  text-shadow: 0 0 4px rgba(255, 255, 255, 0.9), 0 0 8px rgba(255, 255, 255, 0.6);
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+
+  &.dm-annotation-visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* =============================================================================
+   Resize Handles (corner dots)
+   ============================================================================= */
+
+.dm-handle {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  background: #fff;
+  border: 1.5px solid #3c82f7;
+  border-radius: 2px;
+  z-index: 12;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.12);
+  opacity: 0;
+  transform: scale(0.3);
+  pointer-events: none;
+  will-change: opacity, transform;
+  transition: opacity 0.2s ease-out, transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  .dm-placement:hover &,
+  .dm-placement:active &,
+  .dm-selected & {
+    opacity: 1;
+    transform: scale(1);
+    pointer-events: auto;
+  }
+
+  .dm-wireframe & {
+    border-color: #f97316;
+  }
+}
+
+.dm-handle-nw { top: -4px; left: -4px; cursor: nw-resize; }
+.dm-handle-ne { top: -4px; right: -4px; cursor: ne-resize; }
+.dm-handle-se { bottom: -4px; right: -4px; cursor: se-resize; }
+.dm-handle-sw { bottom: -4px; left: -4px; cursor: sw-resize; }
+
+/* Hide midpoint dot handles (replaced by edge bars) */
+.dm-handle-n, .dm-handle-e, .dm-handle-s, .dm-handle-w { opacity: 0 !important; pointer-events: none !important; }
+
+/* =============================================================================
+   Edge Resize Bars (wide hit areas + arrow indicators)
+   ============================================================================= */
+
+.dm-edge-handle {
+  position: absolute;
+  z-index: 11;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  /* Pill indicator */
+  &::after {
+    content: "";
+    position: absolute;
+    border-radius: 4px;
+    background: #3c82f7;
+
+    .dm-wireframe & {
+      background: #f97316;
+    }
+    opacity: 0;
+    transition: opacity 0.1s ease, transform 0.1s ease;
+    transform: scale(0.8);
+  }
+
+  &:hover::after {
+    opacity: 0.85;
+    transform: scale(1);
+  }
+
+  /* Arrow icon */
+  svg {
+    position: relative;
+    z-index: 1;
+    opacity: 0;
+    transition: opacity 0.1s ease;
+    filter: drop-shadow(0 0 2px var(--agd-surface));
+  }
+
+  &:hover svg {
+    opacity: 1;
+  }
+}
+
+/* Horizontal edges (top/bottom) — full width, 12px tall */
+.dm-edge-n, .dm-edge-s {
+  left: 12px;
+  right: 12px;
+  height: 12px;
+  cursor: n-resize;
+
+  &::after {
+    width: 24px;
+    height: 4px;
+  }
+}
+
+.dm-edge-n { top: -6px; }
+.dm-edge-s { bottom: -6px; cursor: s-resize; }
+
+/* Vertical edges (left/right) — full height, 12px wide */
+.dm-edge-e, .dm-edge-w {
+  top: 12px;
+  bottom: 12px;
+  width: 12px;
+  cursor: e-resize;
+
+  &::after {
+    width: 4px;
+    height: 24px;
+  }
+}
+
+.dm-edge-e { right: -6px; }
+.dm-edge-w { left: -6px; cursor: w-resize; }
+
+/* =============================================================================
+   Delete Button
+   ============================================================================= */
+
+.dm-delete-button {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  color: rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  line-height: 1;
+  z-index: 15;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.8);
+  will-change: opacity, transform;
+  transition: opacity 0.2s ease-out, transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.12s ease, color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+
+  .dm-placement:hover &,
+  .dm-selected & {
+    opacity: 1;
+    transform: scale(1);
+    pointer-events: auto;
+  }
+
+  &:hover {
+    background: #ef4444;
+    color: #fff;
+    border-color: #ef4444;
+    box-shadow: 0 1px 4px rgba(239, 68, 68, 0.3);
+    transform: scale(1.1);
+  }
+
+  .dm-overlay:not(.dm-light) & {
+    background: rgba(40, 40, 40, 0.9);
+    border-color: rgba(255, 255, 255, 0.1);
+    color: rgba(255, 255, 255, 0.5);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+
+    &:hover {
+      background: #ef4444;
+      color: #fff;
+      border-color: #ef4444;
+    }
+  }
+}
+
+/* =============================================================================
+   Draw Box (drag-to-place preview)
+   ============================================================================= */
+
+.dm-draw-box {
+  position: fixed;
+  pointer-events: none;
+  z-index: 99996;
+  border: 2px solid #3c82f7;
+  border-radius: 6px;
+  background: rgba(59, 130, 246, 0.15);
+}
+
+/* =============================================================================
+   Selection Box
+   ============================================================================= */
+
+.dm-select-box {
+  position: fixed;
+  pointer-events: none;
+  z-index: 99996;
+  border: 1px dashed #3c82f7;
+  background: rgba(59, 130, 246, 0.08);
+  border-radius: 2px;
+}
+
+/* =============================================================================
+   Size Indicator
+   ============================================================================= */
+
+.dm-size-indicator {
+  position: fixed;
+  pointer-events: none;
+  z-index: 100001;
+  font-size: 10px;
+  color: #fff;
+  background: #3c82f7;
+  padding: 2px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+  font-weight: 500;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+/* =============================================================================
+   Smart Alignment Guides
+   ============================================================================= */
+
+.dm-guide-line {
+  pointer-events: none;
+  z-index: 100001;
+  background: #f0f;
+  opacity: 0.5;
+}
+
+/* =============================================================================
+   Animations
+   ============================================================================= */
+
+@keyframes dm-placement-enter {
+  from { opacity: 0; transform: scale(0.85); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes dm-overlay-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+</style>

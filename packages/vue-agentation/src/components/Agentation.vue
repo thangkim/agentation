@@ -12,6 +12,8 @@
  *
  * Originally ported line-by-line from React source: page-toolbar-css/index.tsx.
  */
+import '../styles/tokens.css'
+
 import {
   onMounted, onUnmounted, provide, ref, computed, watch,
 } from 'vue'
@@ -448,6 +450,37 @@ onUnmounted(() => {
   unfreezeAll()
 })
 
+// ─── Escape closes any open toolbar panel ────────────────────────────────────
+// Centralized handler so a single Esc dismisses whichever AgentationPanel is
+// currently open (settings, history, more, measure shortcuts, inspect) and the
+// design palette. Capture phase + stopPropagation when we close something so
+// other Escape handlers (cancel pending annotation, exit design mode) only run
+// when no panel was open.
+function closeAnyOpenPanel(): boolean {
+  let closed = false
+  if (actions.showSettings.value) { actions.showSettings.value = false; closed = true }
+  if (popovers.showHistory.value) { popovers.showHistory.value = false; closed = true }
+  if (popovers.showMore.value) { popovers.showMore.value = false; closed = true }
+  if (popovers.showMeasureShortcuts.value) {
+    popovers.showMeasureShortcuts.value = false
+    closed = true
+  }
+  if (popovers.showInspect.value) { popovers.showInspect.value = false; closed = true }
+  return closed
+}
+
+onMounted(() => {
+  const onKeydown = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape') return
+    if (closeAnyOpenPanel()) {
+      e.preventDefault()
+      e.stopPropagation()
+    }
+  }
+  window.addEventListener('keydown', onKeydown, true)
+  onUnmounted(() => window.removeEventListener('keydown', onKeydown, true))
+})
+
 // ─── Keyboard shortcuts ──────────────────────────────────────────────────────
 
 const pendingMultiSelectCount = ref(0)
@@ -775,6 +808,7 @@ const { portalRef } = usePortalEventIsolation()
         :show-history="popovers.showHistory.value"
         :show-more="popovers.showMore.value"
         :show-measure-shortcuts="popovers.showMeasureShortcuts.value"
+        :show-palette="design.isDesignMode.value && isActive"
         @toggle-history="popovers.toggleHistory"
         @toggle-more="popovers.toggleMore"
         @toggle-measure-shortcuts="popovers.toggleMeasureShortcuts"
@@ -785,26 +819,28 @@ const { portalRef } = usePortalEventIsolation()
         @history-delete="annotationHistory.deleteHistoryItem"
         @history-clear="annotationHistory.clearHistory"
       >
-        <!-- Layout Mode Palette — must be inside toolbar for CSS positioning -->
-        <DesignPalette
-          :visible="design.isDesignMode.value && isActive"
-          :active-type="design.activeDesignComponent.value"
-          :is-dark-mode="isDarkMode"
-          :toolbar-near-bottom="isToolbarNearBottom"
-          :section-count="design.rearrangeState.value?.sections.length ?? 0"
-          :placement-count="design.designPlacements.value.length"
-          :blank-canvas="design.blankCanvas.value"
-          :wireframe-purpose="design.wireframePurpose.value"
-          :on-detect-sections="palette.detectSections"
-          @select="(type) => {
-            design.activeDesignComponent.value =
-              design.activeDesignComponent.value === type ? null : type
-          }"
-          @clear-placements="palette.clearDesignPlacements"
-          @update:blank-canvas="(on) => design.toggleBlankCanvas(on)"
-          @update:wireframe-purpose="(p) => { design.wireframePurpose.value = p }"
-          @drag-start="palette.paletteDragStart"
-        />
+        <!-- Layout Mode Palette — content for the toolbar's shared dropdown
+             shell. Routed via the toolbar's named #palette slot so it lives
+             inside the same AgentationPanel as settings/history/more/measure. -->
+        <template #palette>
+          <DesignPalette
+            :active-type="design.activeDesignComponent.value"
+            :is-dark-mode="isDarkMode"
+            :section-count="design.rearrangeState.value?.sections.length ?? 0"
+            :placement-count="design.designPlacements.value.length"
+            :blank-canvas="design.blankCanvas.value"
+            :wireframe-purpose="design.wireframePurpose.value"
+            :on-detect-sections="palette.detectSections"
+            @select="(type) => {
+              design.activeDesignComponent.value =
+                design.activeDesignComponent.value === type ? null : type
+            }"
+            @clear-placements="palette.clearDesignPlacements"
+            @update:blank-canvas="(on) => design.toggleBlankCanvas(on)"
+            @update:wireframe-purpose="(p) => { design.wireframePurpose.value = p }"
+            @drag-start="palette.paletteDragStart"
+          />
+        </template>
 
         <!-- Inspect panel slot — forwarded from Agentation's own #inspect-panel slot -->
         <template #inspect-panel>

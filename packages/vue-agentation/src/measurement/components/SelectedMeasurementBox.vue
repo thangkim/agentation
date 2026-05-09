@@ -9,7 +9,6 @@ import type { InspectMeasurement, Rect } from '../types'
 import { formatValue } from '../utils/helpers'
 import { MEASURE_LABEL_OFFSET, MEASURE_TRANSITION_MS } from '../utils/constants'
 import MeasureTag from './MeasureTag.vue'
-import styles from '../../styles/measurement-mode.module.scss'
 
 const props = defineProps<{
   measurement: InspectMeasurement
@@ -72,14 +71,66 @@ const tagStyle = computed<CSSProperties>(() => ({
 
 <template>
   <div style="pointer-events: none;">
-    <div :class="[styles.measureBox, multiSelect && styles.selected]" :style="boxStyle">
-      <div v-if="edges.top" :class="[styles.edgeLine, styles.top]" />
-      <div v-if="edges.right" :class="[styles.edgeLine, styles.right]" />
-      <div v-if="edges.bottom" :class="[styles.edgeLine, styles.bottom]" />
-      <div v-if="edges.left" :class="[styles.edgeLine, styles.left]" />
+    <div :class="['measure-box', multiSelect && 'selected']" :style="boxStyle">
+      <div v-if="edges.top" class="edge-line top" />
+      <div v-if="edges.right" class="edge-line right" />
+      <div v-if="edges.bottom" class="edge-line bottom" />
+      <div v-if="edges.left" class="edge-line left" />
     </div>
     <MeasureTag :style="tagStyle">
       {{ formatValue(displayRect.width) }} × {{ formatValue(displayRect.height) }}
     </MeasureTag>
   </div>
 </template>
+
+<style scoped>
+.measure-box {
+  position: absolute;
+  pointer-events: none;
+  background: var(--agm-fill);
+
+  /* Marquee-selected boxes use unified green styling (matching default mode) */
+  &.selected {
+    border: 2px dashed var(--agm-select-stroke);
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--agentation-color-green) 5%, transparent);
+
+    .edge-line {
+      display: none;
+    }
+  }
+}
+
+.edge-line {
+  position: absolute;
+  background: var(--agm-stroke);
+
+  &.top {
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 1px;
+  }
+
+  &.right {
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 1px;
+  }
+
+  &.bottom {
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 1px;
+  }
+
+  &.left {
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 1px;
+  }
+}
+</style>

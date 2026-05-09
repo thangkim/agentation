@@ -27,7 +27,6 @@ import MeasureTag from './MeasureTag.vue'
 import MeasurementBox from './MeasurementBox.vue'
 import SelectedMeasurementBox from './SelectedMeasurementBox.vue'
 import DistanceOverlayItem from './DistanceOverlayItem.vue'
-import styles from '../../styles/measurement-mode.module.scss'
 
 const props = defineProps<{
   enabled: boolean
@@ -66,11 +65,11 @@ const emit = defineEmits<{
 }>()
 
 const overlayClass = computed(() => [
-  styles.measureOverlay,
-  props.enabled && props.toolMode !== 'none' ? styles.active : '',
-  props.guidesEnabled ? styles.guidesMode : '',
-  props.hoverGuide || props.draggingGuideId ? styles.hoveringGuide : '',
-  props.draggingGuideId ? styles.draggingGuide : '',
+  'measure-overlay',
+  props.enabled && props.toolMode !== 'none' ? 'active' : '',
+  props.guidesEnabled ? 'guides-mode' : '',
+  props.hoverGuide || props.draggingGuideId ? 'hovering-guide' : '',
+  props.draggingGuideId ? 'dragging-guide' : '',
 ])
 
 const getGuideColor = (guide: Guide) => {
@@ -145,7 +144,7 @@ const getGuideLineStyle = (guide: Guide): CSSProperties => {
 
     <!-- Active drag selection rect -->
     <template v-if="!guidesEnabled && activeRect && isDragging">
-      <div :class="styles.dragRect" :style="{
+      <div class="drag-rect" :style="{
         left: `${activeRect.left}px`,
         top: `${activeRect.top}px`,
         width: `${activeRect.width}px`,
@@ -162,23 +161,23 @@ const getGuideLineStyle = (guide: Guide): CSSProperties => {
 
     <!-- Hover rect -->
     <template v-if="!guidesEnabled && hoverRectToShow">
-      <div :class="styles.measureBox" :style="{
+      <div class="measure-box" :style="{
         left: `${hoverRectToShow.left}px`,
         top: `${hoverRectToShow.top}px`,
         width: `${hoverRectToShow.width}px`,
         height: `${hoverRectToShow.height}px`,
       }">
-        <div v-if="hoverEdgeVisibility?.top" :class="[styles.edgeLine, styles.top]" />
-        <div v-if="hoverEdgeVisibility?.right" :class="[styles.edgeLine, styles.right]" />
-        <div v-if="hoverEdgeVisibility?.bottom" :class="[styles.edgeLine, styles.bottom]" />
-        <div v-if="hoverEdgeVisibility?.left" :class="[styles.edgeLine, styles.left]" />
+        <div v-if="hoverEdgeVisibility?.top" class="edge-line top" />
+        <div v-if="hoverEdgeVisibility?.right" class="edge-line right" />
+        <div v-if="hoverEdgeVisibility?.bottom" class="edge-line bottom" />
+        <div v-if="hoverEdgeVisibility?.left" class="edge-line left" />
       </div>
     </template>
 
     <!-- Guide preview (positioned like mesurer: hitbox-sized container + inner line) -->
     <template v-if="guidesEnabled && guidePreview">
       <div
-        :class="styles.guidePreview"
+        class="guide-preview"
         :style="guidePreview.orientation === 'vertical'
           ? {
               left: `${guidePreview.position - GUIDE_HITBOX_SIZE / 2}px`,
@@ -252,7 +251,7 @@ const getGuideLineStyle = (guide: Guide): CSSProperties => {
       <!-- Top line -->
       <template v-if="optionContainerLines.top.value > 0">
         <div
-          :class="[styles.containerLine, styles.vertical]"
+          class="container-line vertical"
           :style="{
             top: `${optionContainerLines.top.y1}px`,
             height: `${optionContainerLines.top.y2 - optionContainerLines.top.y1}px`,
@@ -271,7 +270,7 @@ const getGuideLineStyle = (guide: Guide): CSSProperties => {
       <!-- Bottom line -->
       <template v-if="optionContainerLines.bottom.value > 0">
         <div
-          :class="[styles.containerLine, styles.vertical]"
+          class="container-line vertical"
           :style="{
             top: `${optionContainerLines.bottom.y1}px`,
             height: `${optionContainerLines.bottom.y2 - optionContainerLines.bottom.y1}px`,
@@ -290,7 +289,7 @@ const getGuideLineStyle = (guide: Guide): CSSProperties => {
       <!-- Left line -->
       <template v-if="optionContainerLines.left.value > 0">
         <div
-          :class="[styles.containerLine, styles.horizontal]"
+          class="container-line horizontal"
           :style="{
             left: `${optionContainerLines.left.x1}px`,
             width: `${optionContainerLines.left.x2 - optionContainerLines.left.x1}px`,
@@ -309,7 +308,7 @@ const getGuideLineStyle = (guide: Guide): CSSProperties => {
       <!-- Right line -->
       <template v-if="optionContainerLines.right.value > 0">
         <div
-          :class="[styles.containerLine, styles.horizontal]"
+          class="container-line horizontal"
           :style="{
             left: `${optionContainerLines.right.x1}px`,
             width: `${optionContainerLines.right.x2 - optionContainerLines.right.x1}px`,
@@ -330,16 +329,147 @@ const getGuideLineStyle = (guide: Guide): CSSProperties => {
     <div
       v-for="guide in guides"
       :key="guide.id"
-      :class="styles.guideHitbox"
+      class="guide-hitbox"
       :style="getGuideHitboxStyle(guide)"
       @pointerdown="(e) => emit('guide-pointerdown', guide, e)"
       @pointerup="(e) => emit('guide-pointerup', guide, e)"
       @pointercancel="(e) => emit('guide-pointerup', guide, e)"
     >
       <div
-        :class="styles.guideLine"
+        class="guide-line"
         :style="getGuideLineStyle(guide)"
       />
     </div>
   </div>
 </template>
+
+<style scoped>
+/* =============================================================================
+   Measurement overlay root — owns all --agm-* token declarations.
+   Custom properties cascade to child components via DOM inheritance even
+   through scoped style data-attributes.
+   ============================================================================= */
+.measure-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 99995;
+  pointer-events: none;
+  opacity: 0;
+
+  /* Selection tokens — unified with default mode (green) */
+  --agm-select-stroke: color-mix(in srgb, var(--agentation-color-green) 60%, transparent);
+  --agm-select-fill: color-mix(in srgb, var(--agentation-color-green) 8%, transparent);
+
+  /* Measurement tokens — accent for measurement-specific elements (hover, distances) */
+  --agm-stroke: color-mix(in srgb, var(--agentation-color-accent) 60%, transparent);
+  --agm-fill: color-mix(in srgb, var(--agentation-color-accent) 8%, transparent);
+  --agm-distance: var(--agentation-color-accent);
+  --agm-distance-border: color-mix(in srgb, var(--agentation-color-accent) 50%, transparent);
+  --agm-distance-dash: color-mix(in srgb, var(--agentation-color-accent) 50%, transparent);
+  --agm-tag-bg: rgba(0, 0, 0, 0.8);
+  --agm-tag-text: #fff;
+  --agm-guide-default: var(--agentation-color-red);
+  --agm-guide-hover: var(--agentation-color-red);
+  --agm-guide-active: var(--agentation-color-red);
+  --agm-guide-preview: color-mix(in srgb, var(--agentation-color-red) 50%, transparent);
+
+  &.active {
+    pointer-events: auto;
+    opacity: 1;
+    cursor: default;
+  }
+
+  &.guides-mode {
+    cursor: crosshair;
+
+    &.hovering-guide,
+    &.dragging-guide {
+      cursor: default;
+    }
+  }
+}
+
+/* Hover rect / inline measure-box used directly in this overlay */
+.measure-box {
+  position: absolute;
+  pointer-events: none;
+  background: var(--agm-fill);
+}
+
+.edge-line {
+  position: absolute;
+  background: var(--agm-stroke);
+
+  &.top {
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 1px;
+  }
+
+  &.right {
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 1px;
+  }
+
+  &.bottom {
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 1px;
+  }
+
+  &.left {
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 1px;
+  }
+}
+
+/* Active drag selection rect */
+.drag-rect {
+  position: absolute;
+  border: 2px solid var(--agm-select-stroke);
+  border-radius: 4px;
+  background: var(--agm-select-fill);
+  pointer-events: none;
+  will-change: left, top, width, height;
+  contain: layout style;
+}
+
+/* Guide preview */
+.guide-preview {
+  position: absolute;
+  pointer-events: none;
+}
+
+/* Guide hitbox (pointer-events enabled for interaction) */
+.guide-hitbox {
+  position: absolute;
+  cursor: default;
+}
+
+/* Guide line (visual only, pointer-events disabled) */
+.guide-line {
+  position: absolute;
+  pointer-events: none;
+}
+
+/* Container distance lines (alt+hover no pair) */
+.container-line {
+  position: absolute;
+  background: var(--agm-distance);
+  pointer-events: none;
+
+  &.horizontal {
+    height: 1px;
+  }
+
+  &.vertical {
+    width: 1px;
+  }
+}
+</style>

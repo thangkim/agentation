@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // =============================================================================
-// SettingsPanel — Vue 3 SFC port of React settings-panel/index.tsx
+// SettingsPanel — content for the settings dropdown.
+// Chrome + open/close animation come from AgentationPanel; this component
+// renders only the inner layout (Main + Automations pages side-by-side).
 // =============================================================================
 
 import { OUTPUT_DETAIL_OPTIONS } from '../utils/generate-output'
-import styles from '../styles/settings-panel.module.scss'
 import SettingsPanelMain from './settings-panel/SettingsPanelMain.vue'
 import SettingsPanelAutomations from './settings-panel/SettingsPanelAutomations.vue'
 
@@ -31,8 +32,6 @@ export type SettingsPanelProps = {
   isDevMode: boolean
   connectionStatus: ConnectionStatus
   endpoint?: string
-  isVisible: boolean
-  toolbarNearBottom: boolean
   settingsPage: 'main' | 'automations'
   version?: string
 }
@@ -83,37 +82,37 @@ function cycleOutputDetail() {
 </script>
 
 <template>
-  <div
-    :class="[styles.settingsPanel, isVisible ? styles.enter : styles.exit]"
-    :style="toolbarNearBottom ? { bottom: 'auto', top: 'calc(100% + 0.5rem)' } : undefined"
-    data-agentation-settings-panel
-  >
-    <div :class="styles.settingsPanelContainer">
-      <!-- Main page -->
-      <SettingsPanelMain
-        :settings="settings"
-        :is-dark-mode="isDarkMode"
-        :is-dev-mode="isDevMode"
-        :settings-page="settingsPage"
-        :endpoint="endpoint"
-        :connection-status="connectionStatus"
-        :version="version"
-        @settings-change="onSettingsChange"
-        @toggle-theme="onToggleTheme"
-        @settings-page-change="onSettingsPageChange"
-        @hide-toolbar="onHideToolbar"
-        @cycle-output-detail="cycleOutputDetail"
-      />
-
-      <!-- Automations page -->
-      <SettingsPanelAutomations
-        :settings="settings"
-        :settings-page="settingsPage"
-        :connection-status="connectionStatus"
-        :endpoint="endpoint"
-        @settings-change="onSettingsChange"
-        @settings-page-change="onSettingsPageChange"
-      />
-    </div>
+  <div class="settings-panel-container" data-agentation-settings-panel>
+    <SettingsPanelMain
+      :settings="settings"
+      :is-dark-mode="isDarkMode"
+      :is-dev-mode="isDevMode"
+      :settings-page="settingsPage"
+      :endpoint="endpoint"
+      :connection-status="connectionStatus"
+      :version="version"
+      @settings-change="onSettingsChange"
+      @toggle-theme="onToggleTheme"
+      @settings-page-change="onSettingsPageChange"
+      @hide-toolbar="onHideToolbar"
+      @cycle-output-detail="cycleOutputDetail"
+    />
+    <SettingsPanelAutomations
+      :settings="settings"
+      :settings-page="settingsPage"
+      :connection-status="connectionStatus"
+      :endpoint="endpoint"
+      @settings-change="onSettingsChange"
+      @settings-page-change="onSettingsPageChange"
+    />
   </div>
 </template>
+
+<style scoped>
+.settings-panel-container {
+  overflow: visible;
+  position: relative;
+  display: flex;
+  padding: 0 var(--ag-space-4);
+}
+</style>

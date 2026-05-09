@@ -11,10 +11,9 @@ import { ref, computed, watch, onMounted, onUnmounted, type CSSProperties } from
 import type { DetectedSection, RearrangeState } from '../utils/design-mode-types'
 import { captureElement } from '../utils/design-mode-section-detection'
 import AnnotationPopup from './AnnotationPopup.vue'
-import styles from '../styles/design-mode.module.scss'
 import { originalSetTimeout } from '../utils/freeze-animations'
 
-// ─── Constants ───────────────────────────────────────────────────────────────
+/* ─── Constants ─────────────────────────────────────────────────────────────── */
 
 const SECTION_COLOR = { bg: 'rgba(59, 130, 246, 0.08)', border: 'rgba(59, 130, 246, 0.5)', pill: '#3b82f6' }
 type HandleDir = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
@@ -26,7 +25,7 @@ const SNAP_THRESHOLD = 5
 type Guide = { axis: 'x' | 'y'; pos: number }
 type SnapRect = { x: number; y: number; width: number; height: number }
 
-// ─── Props / Emits ───────────────────────────────────────────────────────────
+/* ─── Props / Emits ─────────────────────────────────────────────────────────── */
 
 const props = withDefaults(defineProps<{
   rearrangeState: RearrangeState
@@ -48,7 +47,7 @@ const emit = defineEmits<{
   'drag-end': [dx: number, dy: number, committed: boolean]
 }>()
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
+/* ─── Helpers ─────────────────────────────────────────────────────────────── */
 
 const SKIP_TAGS = new Set(['script', 'style', 'noscript', 'link', 'meta', 'br', 'hr'])
 
@@ -130,7 +129,7 @@ function isResized(s: DetectedSection): boolean {
   return Math.abs(o.width - c.width) > 1 || Math.abs(o.height - c.height) > 1
 }
 
-// ─── State ───────────────────────────────────────────────────────────────────
+/* ─── State ─────────────────────────────────────────────────────────────────── */
 
 const selectedIds = ref<Set<string>>(new Set())
 const exitingAll = ref(false)
@@ -142,7 +141,7 @@ const sizeIndicator = ref<{ x: number; y: number; text: string } | null>(null)
 const snapGuides = ref<Guide[]>([])
 const scrollY = ref(0)
 
-// Delay showing outlines when sections are pre-moved (React lines 227-238)
+/* Delay showing outlines when sections are pre-moved (React lines 227-238) */
 const outlinesReady = ref(
   !props.rearrangeState.sections.some(s => isMoved(s) || isResized(s))
 )
@@ -154,7 +153,7 @@ const firstActionMap = new Map<string, 'move' | 'resize'>()
 const lastNoteTextMap = new Map<string, string>()
 const capturedSelectors = new Set<string>()
 
-// ─── Computed ────────────────────────────────────────────────────────────────
+/* ─── Computed ──────────────────────────────────────────────────────────────── */
 
 const sections = computed(() => props.rearrangeState.sections)
 
@@ -192,7 +191,7 @@ const editPopupStyle = computed((): CSSProperties => {
   return { left: `${popupLeft}px`, top: `${Math.max(80, window.innerHeight / 2 - 80)}px` }
 })
 
-// ─── Signals ─────────────────────────────────────────────────────────────────
+/* ─── Signals ────────────────────────────────────────────────────────────────── */
 
 let lastClearSignal = props.clearSignal
 watch(() => props.clearSignal, (val) => {
@@ -209,13 +208,13 @@ watch(() => props.deselectSignal, (val) => {
 
 watch(() => props.blankCanvas, (bc) => { if (bc) selectedIds.value = new Set() })
 
-// Sync captured selectors
+/* Sync captured selectors */
 watch(sections, (secs) => {
   capturedSelectors.clear()
   for (const s of secs) capturedSelectors.add(s.selector)
 }, { immediate: true })
 
-// Track first action for badge ordering
+/* Track first action for badge ordering */
 watch(sections, (secs) => {
   for (const s of secs) {
     if (!firstActionMap.has(s.id)) {
@@ -228,16 +227,16 @@ watch(sections, (secs) => {
   }
 }, { immediate: true })
 
-// ─── Scroll tracking ────────────────────────────────────────────────────────
+/* ─── Scroll tracking ────────────────────────────────────────────────────────── */
 
 function handleScroll() { scrollY.value = window.scrollY }
 onMounted(() => {
   handleScroll()
   window.addEventListener('scroll', handleScroll, { passive: true })
   window.addEventListener('resize', handleScroll, { passive: true })
-  // Prevent text selection
+  /* Prevent text selection */
   document.body.style.userSelect = 'none'
-  // Delay showing outlines when sections are pre-moved (React lines 227-238)
+  /* Delay showing outlines when sections are pre-moved (React lines 227-238) */
   if (!outlinesReady.value) {
     originalSetTimeout(() => { outlinesReady.value = true }, 380)
   }
@@ -248,7 +247,7 @@ onUnmounted(() => {
   document.body.style.userSelect = ''
 })
 
-// ─── Hover highlight ─────────────────────────────────────────────────────────
+/* ─── Hover highlight ────────────────────────────────────────────────────────── */
 
 function handleMouseMove(e: MouseEvent) {
   if (interactionType) { hoverHighlight.value = null; return }
@@ -271,7 +270,7 @@ function handleMouseMove(e: MouseEvent) {
 onMounted(() => document.addEventListener('mousemove', handleMouseMove, { passive: true }))
 onUnmounted(() => document.removeEventListener('mousemove', handleMouseMove))
 
-// ─── Mousedown: capture new elements or select existing ──────────────────────
+/* ─── Mousedown: capture new elements or select existing ──────────────────────── */
 
 function handlePageMouseDown(e: MouseEvent) {
   if (interactionType || e.button !== 0) return
@@ -302,7 +301,7 @@ function handlePageMouseDown(e: MouseEvent) {
     emit('selection-change', newIds, isShift)
     hoverHighlight.value = null
 
-    // Immediate drag
+    /* Immediate drag */
     const startX = e.clientX, startY = e.clientY
     const startPos = { x: section.currentRect.x, y: section.currentRect.y }
     let moved = false, lastDx = 0, lastDy = 0
@@ -359,7 +358,7 @@ function handlePageMouseDown(e: MouseEvent) {
 onMounted(() => document.addEventListener('mousedown', handlePageMouseDown, true))
 onUnmounted(() => document.removeEventListener('mousedown', handlePageMouseDown, true))
 
-// ─── Keyboard: delete, nudge, escape ─────────────────────────────────────────
+/* ─── Keyboard: delete, nudge, escape ──────────────────────────────────────── */
 
 function handleKeyDown(e: KeyboardEvent) {
   const t = e.target as HTMLElement
@@ -407,12 +406,12 @@ function handleKeyDown(e: KeyboardEvent) {
 onMounted(() => document.addEventListener('keydown', handleKeyDown))
 onUnmounted(() => document.removeEventListener('keydown', handleKeyDown))
 
-// ─── Outline click: select + drag ────────────────────────────────────────────
+/* ─── Outline click: select + drag ──────────────────────────────────────────── */
 
 function handleOutlineMouseDown(e: MouseEvent, id: string) {
   if (e.button !== 0) return
   const target = e.target as HTMLElement
-  if (target.closest(`.${styles.handle}`) || target.closest(`.${styles.deleteButton}`)) return
+  if (target.closest('.ro-handle') || target.closest('.ro-delete-button')) return
   e.preventDefault(); e.stopPropagation()
 
   let newSelected: Set<string>
@@ -428,7 +427,7 @@ function handleOutlineMouseDown(e: MouseEvent, id: string) {
   selectedIds.value = newSelected
   if (changed) emit('selection-change', newSelected, !!(e.shiftKey || e.metaKey || e.ctrlKey))
 
-  // Start drag
+  /* Start drag */
   const startX = e.clientX, startY = e.clientY
   const startPositions = new Map<string, { x: number; y: number }>()
   for (const s of sections.value) {
@@ -473,11 +472,10 @@ function handleOutlineMouseDown(e: MouseEvent, id: string) {
       if (outlineEl) outlineEl.style.transform = ''
     }
     if (moved) {
-      // Snap-back for micro-nudge drags (<5px total travel) — matches React lines 584-612
+      /* Snap-back for micro-nudge drags (<5px total travel) — matches React lines 584-612 */
       const totalDx = ev.clientX - startX
       const totalDy = ev.clientY - startY
       if (Math.abs(totalDx) < 5 && Math.abs(totalDy) < 5) {
-        // Revert to pre-drag positions
         emit('change', {
           ...props.rearrangeState,
           sections: sections.value.map(s => {
@@ -505,7 +503,7 @@ function handleOutlineMouseDown(e: MouseEvent, id: string) {
   window.addEventListener('mousemove', onMove); window.addEventListener('mouseup', onUp)
 }
 
-// ─── Resize ──────────────────────────────────────────────────────────────────
+/* ─── Resize ──────────────────────────────────────────────────────────────────── */
 
 function handleResizeMouseDown(e: MouseEvent, id: string, dir: HandleDir) {
   e.preventDefault(); e.stopPropagation()
@@ -562,7 +560,7 @@ function handleResizeMouseDown(e: MouseEvent, id: string, dir: HandleDir) {
   window.addEventListener('mousemove', onMove); window.addEventListener('mouseup', onUp)
 }
 
-// ─── Delete ──────────────────────────────────────────────────────────────────
+/* ─── Delete ──────────────────────────────────────────────────────────────────── */
 
 function handleDelete(id: string) {
   exitingIds.value = new Set([...exitingIds.value, id])
@@ -577,7 +575,7 @@ function handleDelete(id: string) {
   }, 180)
 }
 
-// ─── Double-click: edit note ─────────────────────────────────────────────────
+/* ─── Double-click: edit note ───────────────────────────────────────────────── */
 
 function handleDoubleClick(id: string) {
   const s = sections.value.find(sec => sec.id === id)
@@ -603,7 +601,7 @@ function submitEdit(text: string) {
 
 watch(() => props.exiting, (ex) => { if (ex && editingId.value) dismissEdit() })
 
-// ─── Template helpers ────────────────────────────────────────────────────────
+/* ─── Template helpers ──────────────────────────────────────────────────────── */
 
 function sectionScreenY(s: DetectedSection): number {
   return s.isFixed ? s.currentRect.y : s.currentRect.y - scrollY.value
@@ -614,11 +612,16 @@ function getNoteText(s: DetectedSection): string {
   return lastNoteTextMap.get(s.id) || ''
 }
 
-function handleCls(dir: HandleDir): string {
-  return (styles as Record<string, string>)[`handle${dir.charAt(0).toUpperCase()}${dir.slice(1)}`] ?? ''
+/* Map handle direction → CSS class name */
+function handleDirClass(dir: HandleDir): string {
+  const map: Record<HandleDir, string> = {
+    nw: 'ro-handle-nw', n: 'ro-handle-n', ne: 'ro-handle-ne', e: 'ro-handle-e',
+    se: 'ro-handle-se', s: 'ro-handle-s', sw: 'ro-handle-sw', w: 'ro-handle-w',
+  }
+  return map[dir]
 }
 
-// ─── Connector data ──────────────────────────────────────────────────────────
+/* ─── Connector data ──────────────────────────────────────────────────────────── */
 
 const connectorSections = computed(() => {
   if (props.blankCanvas) return []
@@ -629,7 +632,7 @@ const connectorSections = computed(() => {
   return result
 })
 
-// Connector geometry — quadratic bezier with perpendicular offset (React lines 958-977)
+/* Connector geometry — quadratic bezier with perpendicular offset (React lines 958-977) */
 function connectorGeometry(conn: { id: string; orig: SnapRect; target: SnapRect; isFixed?: boolean }) {
   const ox = conn.orig.x + conn.orig.width / 2
   const oy = (conn.isFixed ? conn.orig.y : conn.orig.y - scrollY.value) + conn.orig.height / 2
@@ -653,16 +656,16 @@ function connectorGeometry(conn: { id: string; orig: SnapRect; target: SnapRect;
   <!-- Rearrange overlay -->
   <div
     :class="[
-      styles.rearrangeOverlay,
-      !isDarkMode ? styles.light : '',
-      exiting ? styles.overlayExiting : '',
+      'ro-rearrange-overlay',
+      !isDarkMode ? 'ro-light' : '',
+      exiting ? 'ro-overlay-exiting' : '',
     ]"
     data-feedback-toolbar
   >
     <!-- Hover highlight -->
     <div
       v-if="hoverHighlight"
-      :class="styles.hoverHighlight"
+      class="ro-hover-highlight"
       :style="{ left: `${hoverHighlight.x}px`, top: `${hoverHighlight.y}px`, width: `${hoverHighlight.w}px`, height: `${hoverHighlight.h}px` }"
     />
 
@@ -671,7 +674,7 @@ function connectorGeometry(conn: { id: string; orig: SnapRect; target: SnapRect;
       v-for="section in unchangedSections"
       :key="section.id"
       :data-rearrange-section="section.id"
-      :class="[styles.sectionOutline, selectedIds.has(section.id) ? styles.selected : '', (exitingAll || exiting || exitingIds.has(section.id)) ? styles.exiting : '']"
+      :class="['ro-section-outline', selectedIds.has(section.id) ? 'ro-selected' : '', (exitingAll || exiting || exitingIds.has(section.id)) ? 'ro-exiting' : '']"
       :style="{
         left: `${section.currentRect.x}px`, top: `${sectionScreenY(section)}px`,
         width: `${section.currentRect.width}px`, height: `${section.currentRect.height}px`,
@@ -680,11 +683,11 @@ function connectorGeometry(conn: { id: string; orig: SnapRect; target: SnapRect;
       @mousedown="(e: MouseEvent) => handleOutlineMouseDown(e, section.id)"
       @dblclick="() => handleDoubleClick(section.id)"
     >
-      <span :class="styles.sectionLabel" :style="{ backgroundColor: SECTION_COLOR.pill }">{{ section.label }}</span>
-      <span :class="[styles.sectionAnnotation, section.note ? styles.annotationVisible : '']">{{ getNoteText(section) }}</span>
-      <span :class="styles.sectionDimensions">{{ Math.round(section.currentRect.width) }} × {{ Math.round(section.currentRect.height) }}</span>
-      <div :class="styles.deleteButton" @mousedown.stop @click="() => handleDelete(section.id)">✕</div>
-      <div v-for="dir in HANDLES" :key="dir" :class="[styles.handle, handleCls(dir)]" @mousedown="(e: MouseEvent) => handleResizeMouseDown(e, section.id, dir)" />
+      <span class="ro-section-label" :style="{ backgroundColor: SECTION_COLOR.pill }">{{ section.label }}</span>
+      <span :class="['ro-section-annotation', section.note ? 'ro-annotation-visible' : '']">{{ getNoteText(section) }}</span>
+      <span class="ro-section-dimensions">{{ Math.round(section.currentRect.width) }} × {{ Math.round(section.currentRect.height) }}</span>
+      <div class="ro-delete-button" @mousedown.stop @click="() => handleDelete(section.id)">✕</div>
+      <div v-for="dir in HANDLES" :key="dir" :class="['ro-handle', handleDirClass(dir)]" @mousedown="(e: MouseEvent) => handleResizeMouseDown(e, section.id, dir)" />
     </div>
 
     <!-- Changed sections (ghost outlines) — delayed show when pre-moved on mount -->
@@ -692,7 +695,7 @@ function connectorGeometry(conn: { id: string; orig: SnapRect; target: SnapRect;
       v-for="section in (outlinesReady ? changedSections : [])"
       :key="section.id"
       :data-rearrange-section="section.id"
-      :class="[styles.ghostOutline, selectedIds.has(section.id) ? styles.selected : '', (exitingAll || exiting || exitingIds.has(section.id)) ? styles.exiting : '']"
+      :class="['ro-ghost-outline', selectedIds.has(section.id) ? 'ro-selected' : '', (exitingAll || exiting || exitingIds.has(section.id)) ? 'ro-exiting' : '']"
       :style="{
         left: `${section.currentRect.x}px`, top: `${sectionScreenY(section)}px`,
         width: `${section.currentRect.width}px`, height: `${section.currentRect.height}px`,
@@ -700,12 +703,12 @@ function connectorGeometry(conn: { id: string; orig: SnapRect; target: SnapRect;
       @mousedown="(e: MouseEvent) => handleOutlineMouseDown(e, section.id)"
       @dblclick="() => handleDoubleClick(section.id)"
     >
-      <span :class="styles.sectionLabel" :style="{ backgroundColor: SECTION_COLOR.pill }">{{ section.label }}</span>
-      <span :class="[styles.sectionAnnotation, section.note ? styles.annotationVisible : '']">{{ getNoteText(section) }}</span>
-      <span :class="styles.sectionDimensions">{{ Math.round(section.currentRect.width) }} × {{ Math.round(section.currentRect.height) }}</span>
-      <div :class="styles.deleteButton" @mousedown.stop @click="() => handleDelete(section.id)">✕</div>
-      <div v-for="dir in HANDLES" :key="dir" :class="[styles.handle, handleCls(dir)]" @mousedown="(e: MouseEvent) => handleResizeMouseDown(e, section.id, dir)" />
-      <span :class="styles.ghostBadge">
+      <span class="ro-section-label" :style="{ backgroundColor: SECTION_COLOR.pill }">{{ section.label }}</span>
+      <span :class="['ro-section-annotation', section.note ? 'ro-annotation-visible' : '']">{{ getNoteText(section) }}</span>
+      <span class="ro-section-dimensions">{{ Math.round(section.currentRect.width) }} × {{ Math.round(section.currentRect.height) }}</span>
+      <div class="ro-delete-button" @mousedown.stop @click="() => handleDelete(section.id)">✕</div>
+      <div v-for="dir in HANDLES" :key="dir" :class="['ro-handle', handleDirClass(dir)]" @mousedown="(e: MouseEvent) => handleResizeMouseDown(e, section.id, dir)" />
+      <span class="ro-ghost-badge">
         {{ (() => {
           const m = isMoved(section), r = isResized(section)
           if (m && r) {
@@ -720,19 +723,19 @@ function connectorGeometry(conn: { id: string; orig: SnapRect; target: SnapRect;
   </div>
 
   <!-- Connector lines SVG (React rearrange.tsx lines 931-1002) -->
-  <svg v-if="connectorSections.length > 0" :class="[styles.connectorSvg, (exitingAll || exiting) ? styles.connectorExiting : '']">
+  <svg v-if="connectorSections.length > 0" :class="['ro-connector-svg', (exitingAll || exiting) ? 'ro-connector-exiting' : '']">
     <template v-for="conn in connectorSections" :key="`conn-${conn.id}`">
-      <g v-if="connectorGeometry(conn)" :class="exitingIds.has(conn.id) ? styles.connectorExiting : ''">
+      <g v-if="connectorGeometry(conn)" :class="exitingIds.has(conn.id) ? 'ro-connector-exiting' : ''">
         <path
-          :class="styles.connectorLine"
+          class="ro-connector-line"
           :d="`M ${connectorGeometry(conn)!.ox} ${connectorGeometry(conn)!.oy} Q ${connectorGeometry(conn)!.cpx} ${connectorGeometry(conn)!.cpy} ${connectorGeometry(conn)!.cx} ${connectorGeometry(conn)!.cy}`"
           fill="none"
           stroke="rgba(59, 130, 246, 0.45)"
           stroke-width="1.5"
           :opacity="connectorGeometry(conn)!.baseOpacity * connectorGeometry(conn)!.proximityScale"
         />
-        <circle :class="styles.connectorDot" :cx="connectorGeometry(conn)!.ox" :cy="connectorGeometry(conn)!.oy" :r="4 * connectorGeometry(conn)!.proximityScale" fill="rgba(59, 130, 246, 0.8)" stroke="#fff" stroke-width="1.5" :opacity="connectorGeometry(conn)!.dotBaseOpacity * connectorGeometry(conn)!.proximityScale" filter="url(#connDotShadow)" />
-        <circle :class="styles.connectorDot" :cx="connectorGeometry(conn)!.cx" :cy="connectorGeometry(conn)!.cy" :r="4 * connectorGeometry(conn)!.proximityScale" fill="rgba(59, 130, 246, 0.8)" stroke="#fff" stroke-width="1.5" :opacity="connectorGeometry(conn)!.dotBaseOpacity * connectorGeometry(conn)!.proximityScale" filter="url(#connDotShadow)" />
+        <circle class="ro-connector-dot" :cx="connectorGeometry(conn)!.ox" :cy="connectorGeometry(conn)!.oy" :r="4 * connectorGeometry(conn)!.proximityScale" fill="rgba(59, 130, 246, 0.8)" stroke="#fff" stroke-width="1.5" :opacity="connectorGeometry(conn)!.dotBaseOpacity * connectorGeometry(conn)!.proximityScale" filter="url(#connDotShadow)" />
+        <circle class="ro-connector-dot" :cx="connectorGeometry(conn)!.cx" :cy="connectorGeometry(conn)!.cy" :r="4 * connectorGeometry(conn)!.proximityScale" fill="rgba(59, 130, 246, 0.8)" stroke="#fff" stroke-width="1.5" :opacity="connectorGeometry(conn)!.dotBaseOpacity * connectorGeometry(conn)!.proximityScale" filter="url(#connDotShadow)" />
       </g>
     </template>
     <defs>
@@ -757,7 +760,7 @@ function connectorGeometry(conn: { id: string; orig: SnapRect; target: SnapRect;
   />
 
   <!-- Size indicator -->
-  <div v-if="sizeIndicator" :class="styles.sizeIndicator" :style="{ left: `${sizeIndicator.x}px`, top: `${sizeIndicator.y}px` }" data-feedback-toolbar>
+  <div v-if="sizeIndicator" class="ro-size-indicator" :style="{ left: `${sizeIndicator.x}px`, top: `${sizeIndicator.y}px` }" data-feedback-toolbar>
     {{ sizeIndicator.text }}
   </div>
 
@@ -765,9 +768,487 @@ function connectorGeometry(conn: { id: string; orig: SnapRect; target: SnapRect;
   <div
     v-for="(g, i) in snapGuides"
     :key="`${g.axis}-${g.pos}-${i}`"
-    :class="styles.guideLine"
+    class="ro-guide-line"
     :style="g.axis === 'x'
       ? { position: 'fixed', left: `${g.pos}px`, top: 0, width: '1px', height: '100vh' }
       : { position: 'fixed', left: 0, top: `${g.pos - scrollY}px`, width: '100vw', height: '1px' }"
   />
 </template>
+
+<style scoped>
+/* =============================================================================
+   Overlay
+   ============================================================================= */
+
+.ro-overlay-exiting {
+  opacity: 0 !important;
+  transition: opacity 0.25s ease !important;
+  pointer-events: none !important;
+}
+
+.ro-rearrange-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 99995;
+  pointer-events: none;
+  cursor: default;
+  user-select: none;
+  animation: ro-overlay-fade-in 0.15s ease;
+}
+
+/* =============================================================================
+   Hover Highlight (uncaptured element preview)
+   ============================================================================= */
+
+.ro-hover-highlight {
+  position: fixed;
+  pointer-events: none;
+  z-index: 99994;
+  border: 2px dashed rgba(59, 130, 246, 0.5);
+  border-radius: 4px;
+  background: rgba(59, 130, 246, 0.06);
+  animation: ro-highlight-fade-in 0.12s ease;
+}
+
+/* =============================================================================
+   Section Outlines
+   ============================================================================= */
+
+.ro-section-outline {
+  position: fixed;
+  border: 2px solid;
+  border-radius: 4px;
+  cursor: grab;
+
+  &:active {
+    cursor: grabbing;
+  }
+  transition: box-shadow 0.15s, border-color 0.3s, background-color 0.3s, border-style 0s;
+  user-select: none;
+  pointer-events: auto;
+  animation: ro-section-enter 0.2s ease;
+
+  &:hover {
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 4px 12px rgba(0, 0, 0, 0.15);
+  }
+
+  &.ro-selected {
+    border-style: solid;
+    box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.15), 0 2px 8px rgba(59, 130, 246, 0.15);
+
+    &:hover {
+      box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.15), 0 2px 8px rgba(59, 130, 246, 0.15);
+    }
+  }
+
+  /* Settled: moved/resized but not selected — subtle dashed border, no fill */
+  &.ro-settled:not(.ro-selected) {
+    border: 1.5px dashed rgba(150, 150, 150, 0.35);
+    background-color: transparent !important;
+    box-shadow: none;
+
+    &:hover {
+      border-color: rgba(150, 150, 150, 0.6);
+      box-shadow: none;
+    }
+
+    .ro-section-label {
+      opacity: 0;
+      transition: opacity 0.15s ease;
+    }
+
+    &:hover .ro-section-label {
+      opacity: 1;
+    }
+
+    .ro-moved-badge,
+    .ro-section-dimensions {
+      opacity: 0;
+      transition: opacity 0.15s ease;
+    }
+
+    &:hover .ro-section-dimensions {
+      opacity: 1;
+    }
+  }
+
+  &.ro-exiting {
+    opacity: 0;
+    transform: scale(0.97);
+    pointer-events: none;
+    animation: none;
+    transition: opacity 0.2s ease, transform 0.2s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+}
+
+.ro-section-label {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #fff;
+  padding: 2px 8px;
+  border-radius: 4px;
+  white-space: nowrap;
+  pointer-events: none;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+  max-width: calc(100% - 8px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ro-moved-badge {
+  position: absolute;
+  bottom: 22px;
+  right: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  color: #fff;
+  background: #22c55e;
+  padding: 2px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+  pointer-events: none;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+  opacity: 0;
+  transform: scale(0.8);
+  transition: opacity 0.15s ease, transform 0.15s ease;
+
+  &.ro-badge-visible {
+    opacity: 1;
+    transform: scale(1);
+    transition: opacity 0.2s cubic-bezier(0.34, 1.2, 0.64, 1), transform 0.2s cubic-bezier(0.34, 1.2, 0.64, 1);
+  }
+}
+
+.ro-resized-badge {
+  background: #3c82f7;
+  bottom: 40px;
+}
+
+.ro-section-dimensions {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  font-size: 9px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.7);
+  background: rgba(0, 0, 0, 0.5);
+  padding: 1px 5px;
+  border-radius: 3px;
+  white-space: nowrap;
+  pointer-events: none;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+
+  .ro-light & {
+    color: rgba(0, 0, 0, 0.5);
+    background: rgba(255, 255, 255, 0.7);
+  }
+}
+
+.ro-section-annotation {
+  position: absolute;
+  bottom: -18px;
+  left: 0;
+  right: 0;
+  font-weight: 450;
+  color: rgba(59, 130, 246, 0.6);
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  text-shadow: 0 0 4px rgba(255, 255, 255, 0.9), 0 0 8px rgba(255, 255, 255, 0.6);
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+
+  &.ro-annotation-visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* =============================================================================
+   Delete Button
+   ============================================================================= */
+
+.ro-delete-button {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  color: rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  line-height: 1;
+  z-index: 15;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.8);
+  will-change: opacity, transform;
+  transition: opacity 0.2s ease-out, transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.12s ease, color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+
+  .ro-section-outline:hover &,
+  .ro-section-outline.ro-selected &,
+  .ro-ghost-outline:hover &,
+  .ro-ghost-outline.ro-selected & {
+    opacity: 1;
+    transform: scale(1);
+    pointer-events: auto;
+  }
+
+  &:hover {
+    background: #ef4444;
+    color: #fff;
+    border-color: #ef4444;
+    box-shadow: 0 1px 4px rgba(239, 68, 68, 0.3);
+    transform: scale(1.1);
+  }
+
+  .ro-rearrange-overlay:not(.ro-light) & {
+    background: rgba(40, 40, 40, 0.9);
+    border-color: rgba(255, 255, 255, 0.1);
+    color: rgba(255, 255, 255, 0.5);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+
+    &:hover {
+      background: #ef4444;
+      color: #fff;
+      border-color: #ef4444;
+    }
+  }
+}
+
+/* =============================================================================
+   Resize Handles (corner + edge dots)
+   ============================================================================= */
+
+.ro-handle {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  background: #fff;
+  border: 1.5px solid #3c82f7;
+  border-radius: 2px;
+  z-index: 12;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.12);
+  opacity: 0;
+  transform: scale(0.3);
+  pointer-events: none;
+  will-change: opacity, transform;
+  transition: opacity 0.2s ease-out, transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  .ro-section-outline:hover &,
+  .ro-ghost-outline:hover &,
+  .ro-section-outline:active &,
+  .ro-ghost-outline:active &,
+  .ro-selected & {
+    opacity: 1;
+    transform: scale(1);
+    pointer-events: auto;
+  }
+
+  /* Inherit border-color from parent sectionOutline (set via inline style) */
+  .ro-section-outline & {
+    border-color: inherit;
+  }
+}
+
+.ro-handle-nw { top: -4px; left: -4px; cursor: nw-resize; }
+.ro-handle-n  { top: -4px; left: calc(50% - 4px); cursor: n-resize; }
+.ro-handle-ne { top: -4px; right: -4px; cursor: ne-resize; }
+.ro-handle-e  { top: calc(50% - 4px); right: -4px; cursor: e-resize; }
+.ro-handle-se { bottom: -4px; right: -4px; cursor: se-resize; }
+.ro-handle-s  { bottom: -4px; left: calc(50% - 4px); cursor: s-resize; }
+.ro-handle-sw { bottom: -4px; left: -4px; cursor: sw-resize; }
+.ro-handle-w  { top: calc(50% - 4px); left: -4px; cursor: w-resize; }
+
+/* =============================================================================
+   Ghost Outlines (suggested placement)
+   ============================================================================= */
+
+.ro-ghost-outline {
+  position: fixed;
+  border: 1.5px dashed rgba(59, 130, 246, 0.4);
+  border-radius: 4px;
+  background: rgba(59, 130, 246, 0.04);
+  cursor: grab;
+  opacity: 0.5;
+  user-select: none;
+  pointer-events: auto;
+  animation: ro-ghost-enter 0.25s ease;
+  transition: box-shadow 0.15s, border-color 0.3s, opacity 0.25s;
+
+  &:active {
+    cursor: grabbing;
+  }
+
+  &:hover {
+    opacity: 0.7;
+    box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.1), 0 4px 12px rgba(0, 0, 0, 0.08);
+  }
+
+  &.ro-selected {
+    opacity: 1;
+    border-style: solid;
+    border-width: 2px;
+    border-color: #3c82f7;
+    background: rgba(59, 130, 246, 0.08);
+    box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.15), 0 2px 8px rgba(59, 130, 246, 0.15);
+  }
+
+  &.ro-exiting {
+    opacity: 0;
+    transform: scale(0.97);
+    pointer-events: none;
+    animation: none;
+    transition: opacity 0.2s ease, transform 0.2s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+}
+
+.ro-ghost-badge {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: -1px;
+  font-size: 9px;
+  font-weight: 600;
+  color: rgba(59, 130, 246, 0.9);
+  background: rgba(59, 130, 246, 0.08);
+  border: 1px solid rgba(59, 130, 246, 0.2);
+  padding: 1px 5px;
+  border-radius: 3px;
+  white-space: nowrap;
+  pointer-events: none;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+  animation: ro-badge-slide-in 0.2s ease both;
+}
+
+/* =============================================================================
+   Annotation Connector Lines (SVG)
+   ============================================================================= */
+
+.ro-connector-svg {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 99996;
+}
+
+.ro-connector-line {
+  transition: opacity 0.2s ease;
+  animation: ro-connector-draw 0.3s ease both;
+}
+
+.ro-connector-dot {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ro-connector-dot-in 0.25s cubic-bezier(0.34, 1.56, 0.64, 1) 0.15s both;
+}
+
+.ro-connector-exiting {
+  animation: ro-connector-out 0.2s ease forwards;
+
+  .ro-connector-dot {
+    animation: ro-connector-dot-out 0.2s ease forwards;
+  }
+}
+
+/* =============================================================================
+   Size Indicator
+   ============================================================================= */
+
+.ro-size-indicator {
+  position: fixed;
+  pointer-events: none;
+  z-index: 100001;
+  font-size: 10px;
+  color: #fff;
+  background: #3c82f7;
+  padding: 2px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+  font-weight: 500;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+/* =============================================================================
+   Smart Alignment Guides
+   ============================================================================= */
+
+.ro-guide-line {
+  pointer-events: none;
+  z-index: 100001;
+  background: #f0f;
+  opacity: 0.5;
+}
+
+/* =============================================================================
+   Animations
+   ============================================================================= */
+
+@keyframes ro-overlay-fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@keyframes ro-highlight-fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@keyframes ro-section-enter {
+  from { opacity: 0; transform: scale(0.96); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+@keyframes ro-ghost-enter {
+  from { opacity: 0; transform: scale(0.96); }
+  to   { opacity: 0.6; transform: scale(1); }
+}
+
+@keyframes ro-badge-slide-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes ro-connector-draw {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@keyframes ro-connector-dot-in {
+  from { transform: scale(0); opacity: 0; }
+  to   { transform: scale(1); opacity: 1; }
+}
+
+@keyframes ro-connector-out {
+  from { opacity: 1; }
+  to   { opacity: 0; }
+}
+
+@keyframes ro-connector-dot-out {
+  from { transform: scale(1); opacity: 1; }
+  to   { transform: scale(0); opacity: 0; }
+}
+</style>

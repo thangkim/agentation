@@ -1,0 +1,119 @@
+/* Shared design tokens for vue-agentation.
+   Declared on :where([data-agentation-root]) so specificity stays at 0.
+   Imported once by Agentation.vue — every module reads via var(--ag-*). */
+
+@layer agentation {
+  :where([data-agentation-root]) {
+    /* Spacing — 4px scale */
+    --ag-space-1: 4px;
+    --ag-space-2: 8px;
+    --ag-space-3: 12px;
+    --ag-space-4: 16px;
+    --ag-space-5: 20px;
+    --ag-space-6: 24px;
+    --ag-space-8: 32px;
+
+    /* Radius */
+    --ag-radius-sm: 4px;
+    --ag-radius-md: 6px;
+    --ag-radius-lg: 8px;
+    --ag-radius-xl: 12px;
+    --ag-radius-2xl: 16px;
+    --ag-radius-pill: 999px;
+
+    /* Duration */
+    --ag-duration-fast: 150ms;     /* matches original 0.15s — most common */
+    --ag-duration-base: 200ms;     /* matches original 0.2s — panel enter */
+    --ag-duration-slow: 300ms;     /* matches original 0.3s */
+
+    /* Easing — Emil Kowalski's animation blueprint.
+       ease-out for entering/exiting, ease-in-out for on-screen movement,
+       ease for hover, spring for playful overshoot. */
+    --ag-ease-out-quad: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+    --ag-ease-out-cubic: cubic-bezier(0.215, 0.61, 0.355, 1);
+    --ag-ease-out-quart: cubic-bezier(0.165, 0.84, 0.44, 1);
+    --ag-ease-out-expo: cubic-bezier(0.19, 1, 0.22, 1);
+    --ag-ease-in-out-cubic: cubic-bezier(0.645, 0.045, 0.355, 1);
+    --ag-easing-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --ag-easing-accordion: cubic-bezier(0.16, 1, 0.3, 1);
+    /* legacy alias, points to the closest replacement */
+    --ag-easing-out: var(--ag-ease-out-quart);
+
+    /* Z-index */
+    --ag-z-canvas: 99990;
+    --ag-z-overlay: 99995;
+    --ag-z-toolbar: 99998;
+    --ag-z-popup: 99999;
+    --ag-z-popup-top: 100001;
+    --ag-z-tooltip: 100002;
+
+    /* Shadow */
+    --ag-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06);
+    --ag-shadow-md: 0 4px 12px rgb(0 0 0 / 0.10);
+    --ag-shadow-lg: 0 12px 32px rgb(0 0 0 / 0.14);
+    --ag-shadow-popup: 0 4px 24px rgb(0 0 0 / 0.30), 0 0 0 1px rgb(255 255 255 / 0.08);
+    --ag-shadow-popup-light: 0 4px 24px rgb(0 0 0 / 0.12), 0 0 0 1px rgb(0 0 0 / 0.06);
+
+    /* Surfaces (default light scheme) */
+    --ag-surface: rgb(255 255 255 / 0.96);
+    --ag-surface-solid: #fff;
+    --ag-surface-hover: rgb(0 0 0 / 0.04);
+    --ag-surface-muted: rgb(0 0 0 / 0.05);
+    --ag-border: rgb(0 0 0 / 0.10);
+    --ag-border-strong: rgb(0 0 0 / 0.15);
+    --ag-text: rgb(0 0 0 / 0.88);
+    --ag-text-strong: rgb(0 0 0 / 0.92);
+    --ag-text-muted: rgb(0 0 0 / 0.55);
+    --ag-text-faint: rgb(0 0 0 / 0.35);
+  }
+
+  :where([data-agentation-root][data-agentation-theme="dark"]) {
+    --ag-surface: rgb(20 22 28 / 0.95);
+    --ag-surface-solid: #1a1a1a;
+    --ag-surface-hover: rgb(255 255 255 / 0.06);
+    --ag-surface-muted: rgb(255 255 255 / 0.05);
+    --ag-border: rgb(255 255 255 / 0.10);
+    --ag-border-strong: rgb(255 255 255 / 0.15);
+    --ag-text: rgb(255 255 255 / 0.92);
+    --ag-text-strong: rgb(255 255 255 / 0.95);
+    --ag-text-muted: rgb(255 255 255 / 0.55);
+    --ag-text-faint: rgb(255 255 255 / 0.35);
+  }
+
+  /* Icon transition utilities — used by render-function icons (`h()`) which
+     can't live in scoped style blocks. Prefixed with `ag-` to avoid collisions
+     with host page styles. !important guards against host rules like
+     `svg * { opacity: 1 !important }` forcing both icon states visible. */
+  .ag-icon-state {
+    transition: opacity var(--ag-duration-base) ease, transform var(--ag-duration-base) ease;
+    transform-origin: center;
+  }
+  .ag-icon-state-fast {
+    transition: opacity var(--ag-duration-fast) ease, transform var(--ag-duration-fast) ease;
+    transform-origin: center;
+  }
+  .ag-icon-fade {
+    transition: opacity var(--ag-duration-base) ease;
+  }
+  .ag-icon-fade-fast {
+    transition: opacity var(--ag-duration-fast) ease;
+  }
+  .ag-visible {
+    opacity: 1 !important;
+  }
+  .ag-visible-scaled {
+    opacity: 1 !important;
+    transform: scale(1);
+  }
+  .ag-hidden {
+    opacity: 0 !important;
+  }
+  .ag-hidden-scaled {
+    opacity: 0 !important;
+    transform: scale(0.8);
+  }
+  .ag-sending {
+    opacity: 0.5 !important;
+    transform: scale(0.8);
+  }
+}

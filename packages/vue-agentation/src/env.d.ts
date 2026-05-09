@@ -8,8 +8,3 @@ declare module 'modern-screenshot' {
   ): Promise<HTMLCanvasElement>
 }
 
-// SCSS module declarations
-declare module '*.module.scss' {
-  const classes: Record<string, string>
-  export default classes
-}

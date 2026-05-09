@@ -3,7 +3,7 @@
 // =============================================================================
 // SFC icons: accept size and optional SVG attrs via v-bind="$attrs"
 // Render-function icons: called directly or used via defineComponent wrappers
-// CSS module classes from icon-transitions.module.scss power animated variants
+// Global icon transition classes (from tokens.css) power animated variants
 // =============================================================================
 
 // SFC icons (already implemented as .vue files)
@@ -18,7 +18,21 @@ export { default as IconXmark } from "./IconXmark.vue";
 // =============================================================================
 
 import { h, defineComponent, type CSSProperties } from 'vue'
-import s from '../../styles/icon-transitions.module.scss'
+
+// Global icon transition class names — defined in `../../styles/tokens.css`.
+// Using plain strings (instead of a CSS module) because render-function icons
+// can't host scoped style blocks. Prefixed with `ag-` to avoid host collisions.
+const s = {
+  iconState: 'ag-icon-state',
+  iconStateFast: 'ag-icon-state-fast',
+  iconFade: 'ag-icon-fade',
+  iconFadeFast: 'ag-icon-fade-fast',
+  visible: 'ag-visible',
+  visibleScaled: 'ag-visible-scaled',
+  hidden: 'ag-hidden',
+  hiddenScaled: 'ag-hidden-scaled',
+  sending: 'ag-sending',
+} as const
 
 // Small X for marker delete
 export const IconClose = ({ size = 16 }: { size?: number } = {}) =>

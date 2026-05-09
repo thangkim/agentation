@@ -7,7 +7,6 @@
 import type { CSSProperties } from 'vue'
 import type { Annotation } from '../../types'
 import AnnotationMarker from '../AnnotationMarker.vue'
-import toolbarStyles from '../../styles/toolbar.module.scss'
 
 type MarkerClickBehavior = 'edit' | 'delete'
 
@@ -41,7 +40,7 @@ function visibleIndex(id: string) {
 
 <template>
   <!-- Normal-flow markers -->
-  <div :class="toolbarStyles.markersLayer" data-feedback-toolbar>
+  <div class="markers-layer" data-feedback-toolbar>
     <template v-if="markersVisible">
       <AnnotationMarker
         v-for="(annotation, layerIdx) in visibleAnnotations.filter(a => !a.isFixed)"
@@ -75,7 +74,7 @@ function visibleIndex(id: string) {
   </div>
 
   <!-- Fixed markers -->
-  <div :class="toolbarStyles.fixedMarkersLayer" data-feedback-toolbar>
+  <div class="fixed-markers-layer" data-feedback-toolbar>
     <template v-if="markersVisible">
       <AnnotationMarker
         v-for="(annotation, layerIdx) in visibleAnnotations.filter(a => a.isFixed)"
@@ -109,3 +108,44 @@ function visibleIndex(id: string) {
     </template>
   </div>
 </template>
+
+<style scoped>
+/* Protect stroke-based icons from host page svg { fill: currentColor } rules */
+.markers-layer svg[fill="none"],
+.fixed-markers-layer svg[fill="none"] {
+  fill: none !important;
+}
+
+.markers-layer svg[fill="none"] :not([fill]),
+.fixed-markers-layer svg[fill="none"] :not([fill]) {
+  fill: none !important;
+}
+
+.markers-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 0;
+  z-index: 99998;
+  pointer-events: none;
+
+  > * {
+    pointer-events: auto;
+  }
+}
+
+.fixed-markers-layer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 99998;
+  pointer-events: none;
+
+  > * {
+    pointer-events: auto;
+  }
+}
+</style>

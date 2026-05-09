@@ -1,14 +1,11 @@
 <script setup lang="ts">
 import { ref, watch, onMounted, onBeforeUnmount, type CSSProperties } from "vue";
-import styles from "../styles/annotation-popup.module.scss";
 import { originalSetTimeout } from "../utils/freeze-animations";
 
 // =============================================================================
 // Helpers
 // =============================================================================
 
-/** Focus an element while temporarily blocking focus-trap libraries (e.g. Radix
- *  FocusScope) from reclaiming focus via focusin/focusout handlers. */
 function focusBypassingTraps(el: HTMLElement | null) {
   if (!el) return;
   const trap = (e: Event) => e.stopImmediatePropagation();
@@ -28,31 +25,18 @@ function focusBypassingTraps(el: HTMLElement | null) {
 
 const props = withDefaults(
   defineProps<{
-    /** Element name to display in header */
     element: string;
-    /** Optional timestamp display (e.g., "@ 1.23s" for animation feedback) */
     timestamp?: string;
-    /** Optional selected/highlighted text */
     selectedText?: string;
-    /** Placeholder text for the textarea */
     placeholder?: string;
-    /** Initial value for textarea (for edit mode) */
     initialValue?: string;
-    /** Label for submit button (default: "Add") */
     submitLabel?: string;
-    /** Position styles (left, top) */
     style?: CSSProperties;
-    /** Custom color for submit button and textarea focus (hex) */
     accentColor?: string;
-    /** External exit state (parent controls exit animation) */
     isExiting?: boolean;
-    /** Light mode styling */
     lightMode?: boolean;
-    /** Computed styles for the selected element */
     computedStyles?: Record<string, string>;
-    /** Whether to show the delete button (React checks if onDelete prop was passed) */
     showDelete?: boolean;
-    /** CSS changes made via control panel for the selected element */
     cssChanges?: Array<{ property: string; value: string }>;
   }>(),
   {
@@ -66,11 +50,8 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-  /** Called when annotation is submitted with text and optional CSS changes */
   submit: [text: string, cssChanges?: Array<{ property: string; value: string }>];
-  /** Called when popup is cancelled/dismissed */
   cancel: [];
-  /** Called when delete button is clicked (only shown if provided) */
   delete: [];
 }>();
 
@@ -95,12 +76,12 @@ const shakeTimerRef = ref<ReturnType<typeof setTimeout> | null>(null);
 
 function popupClass() {
   return [
-    styles.popup,
-    props.lightMode ? styles.light : "",
-    animState.value === "enter" ? styles.enter : "",
-    animState.value === "entered" ? styles.entered : "",
-    animState.value === "exit" ? styles.exit : "",
-    isShaking.value ? styles.shake : "",
+    "popup",
+    props.lightMode ? "light" : "",
+    animState.value === "enter" ? "enter" : "",
+    animState.value === "entered" ? "entered" : "",
+    animState.value === "exit" ? "exit" : "",
+    isShaking.value ? "shake" : "",
   ].filter(Boolean);
 }
 
@@ -108,7 +89,6 @@ function popupClass() {
 // Watchers
 // =============================================================================
 
-// Sync with parent exit state
 watch(
   () => props.isExiting,
   (exiting) => {
@@ -134,15 +114,13 @@ let enterTimer: ReturnType<typeof setTimeout> | null = null;
 let focusTimer: ReturnType<typeof setTimeout> | null = null;
 
 onMounted(() => {
-  // Start enter animation (use originalSetTimeout to bypass freeze patch)
   originalSetTimeout(() => {
     animState.value = "enter";
   }, 0);
 
-  // Transition to entered state after animation completes
   enterTimer = originalSetTimeout(() => {
     animState.value = "entered";
-  }, 200); // Match animation duration
+  }, 200);
 
   focusTimer = originalSetTimeout(() => {
     const textarea = textareaRef.value;
@@ -165,7 +143,6 @@ onBeforeUnmount(() => {
 // Methods
 // =============================================================================
 
-/** Shake the popup (e.g., when user clicks outside) */
 function shake() {
   if (shakeTimerRef.value) clearTimeout(shakeTimerRef.value);
   isShaking.value = true;
@@ -179,7 +156,7 @@ function handleCancel() {
   animState.value = "exit";
   cancelTimerRef.value = originalSetTimeout(() => {
     emit("cancel");
-  }, 150); // Match exit animation duration
+  }, 150);
 }
 
 const MAX_COMMENT_LENGTH = 5000
@@ -206,12 +183,10 @@ function toggleStyles() {
   const wasExpanded = isStylesExpanded.value;
   isStylesExpanded.value = !wasExpanded;
   if (wasExpanded) {
-    // Refocus textarea when closing
     originalSetTimeout(() => focusBypassingTraps(textareaRef.value), 0);
   }
 }
 
-// Expose shake to parent via template ref
 defineExpose({ shake });
 </script>
 
@@ -223,11 +198,11 @@ defineExpose({ shake });
     @click.stop
   >
     <!-- Header -->
-    <div :class="styles.header">
+    <div class="header">
       <template v-if="computedStyles && Object.keys(computedStyles).length > 0">
-        <button :class="styles.headerToggle" type="button" @click="toggleStyles">
+        <button class="header-toggle" type="button" @click="toggleStyles">
           <svg
-            :class="[styles.chevron, isStylesExpanded ? styles.expanded : '']"
+            :class="['chevron', isStylesExpanded ? 'expanded' : '']"
             width="14"
             height="14"
             viewBox="0 0 14 14"
@@ -242,46 +217,46 @@ defineExpose({ shake });
               stroke-linejoin="round"
             />
           </svg>
-          <span :class="styles.element" v-text="element" />
+          <span class="element" v-text="element" />
         </button>
       </template>
       <template v-else>
-        <span :class="styles.element" v-text="element" />
+        <span class="element" v-text="element" />
       </template>
 
-      <span v-if="timestamp" :class="styles.timestamp" v-text="timestamp" />
+      <span v-if="timestamp" class="timestamp" v-text="timestamp" />
     </div>
 
     <!-- Collapsible computed styles section -->
     <div
       v-if="computedStyles && Object.keys(computedStyles).length > 0"
-      :class="[styles.stylesWrapper, isStylesExpanded ? styles.expanded : '']"
+      :class="['styles-wrapper', isStylesExpanded ? 'expanded' : '']"
     >
-      <div :class="styles.stylesInner">
-        <div :class="styles.stylesBlock">
+      <div class="styles-inner">
+        <div class="styles-block">
           <div
             v-for="[key, value] in Object.entries(computedStyles)"
             :key="key"
-            :class="styles.styleLine"
+            class="style-line"
           >
             <span
-              :class="styles.styleProperty"
+              class="style-property"
               v-text="key.replace(/([A-Z])/g, '-$1').toLowerCase()"
-            />: <span :class="styles.styleValue" v-text="value" />;
+            />: <span class="style-value" v-text="value" />;
           </div>
         </div>
       </div>
     </div>
 
     <!-- Selected text quote -->
-    <div v-if="selectedText" :class="styles.quote">
+    <div v-if="selectedText" class="quote">
       &ldquo;<span v-text="selectedText.slice(0, 80)" /><template v-if="selectedText.length > 80">...</template>&rdquo;
     </div>
 
     <!-- Textarea -->
     <textarea
       ref="textareaRef"
-      :class="styles.textarea"
+      class="popup-textarea"
       :style="{ borderColor: isFocused ? accentColor : undefined }"
       :placeholder="placeholder"
       :value="text"
@@ -293,20 +268,20 @@ defineExpose({ shake });
     />
 
     <!-- CSS Changes (from control panel) -->
-      <div v-if="cssChanges && cssChanges.length > 0" :class="styles.cssChangesSection">
-        <div :class="styles.cssChangesHeader">{{ hasNonCssChanges ? 'Changes' : 'CSS Changes' }}</div>
-      <div :class="styles.cssChangesList">
-        <div v-for="change in cssChanges" :key="change.property" :class="styles.cssChangeLine">
-          <span :class="styles.styleProperty">{{ change.property }}</span>: <span :class="styles.styleValue">{{ change.value }}</span>
+    <div v-if="cssChanges && cssChanges.length > 0" class="css-changes-section">
+      <div class="css-changes-header">{{ hasNonCssChanges ? 'Changes' : 'CSS Changes' }}</div>
+      <div class="css-changes-list">
+        <div v-for="change in cssChanges" :key="change.property" class="css-change-line">
+          <span class="style-property">{{ change.property }}</span>: <span class="style-value">{{ change.value }}</span>
         </div>
       </div>
     </div>
 
     <!-- Actions -->
-    <div :class="styles.actions">
-      <div v-if="showDelete" :class="styles.deleteWrapper">
+    <div class="actions">
+      <div v-if="showDelete" class="delete-wrapper">
         <button
-          :class="styles.deleteButton"
+          class="delete-button"
           type="button"
           @click="emit('delete')"
         >
@@ -326,9 +301,9 @@ defineExpose({ shake });
         </button>
       </div>
 
-      <button :class="styles.cancel" type="button" @click="handleCancel">Cancel</button>
+      <button class="cancel" type="button" @click="handleCancel">Cancel</button>
       <button
-        :class="styles.submit"
+        class="submit"
         type="button"
         :style="{ backgroundColor: accentColor, opacity: (text.trim() || cssChanges?.length) ? 1 : 0.4 }"
         :disabled="!text.trim() && !cssChanges?.length"
@@ -339,3 +314,462 @@ defineExpose({ shake });
     </div>
   </div>
 </template>
+
+<style scoped>
+/* Protect stroke-based icons from host page svg { fill: currentColor } rules */
+.popup {
+  & svg[fill="none"] {
+    fill: none !important;
+  }
+
+  & svg[fill="none"] :not([fill]) {
+    fill: none !important;
+  }
+}
+
+@keyframes popup-enter {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.95) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) scale(1) translateY(0);
+  }
+}
+
+@keyframes popup-exit {
+  from {
+    opacity: 1;
+    transform: translateX(-50%) scale(1) translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.95) translateY(4px);
+  }
+}
+
+@keyframes shake {
+  0%,
+  100% {
+    transform: translateX(-50%) scale(1) translateY(0) translateX(0);
+  }
+  20% {
+    transform: translateX(-50%) scale(1) translateY(0) translateX(-3px);
+  }
+  40% {
+    transform: translateX(-50%) scale(1) translateY(0) translateX(3px);
+  }
+  60% {
+    transform: translateX(-50%) scale(1) translateY(0) translateX(-2px);
+  }
+  80% {
+    transform: translateX(-50%) scale(1) translateY(0) translateX(2px);
+  }
+}
+
+/* =============================================================================
+   Popup Container
+   ============================================================================= */
+
+.popup {
+  position: fixed;
+  transform: translateX(-50%);
+  width: 280px;
+  padding: 0.75rem 1rem 14px;
+  background: #1a1a1a;
+  border-radius: 16px;
+  box-shadow:
+    0 4px 24px rgba(0, 0, 0, 0.3),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+  z-index: 100001;
+  font-family:
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  will-change: transform, opacity;
+  opacity: 0;
+
+  &.enter {
+    animation: popup-enter 0.2s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+  }
+
+  &.entered {
+    opacity: 1;
+    transform: translateX(-50%) scale(1) translateY(0);
+  }
+
+  &.exit {
+    animation: popup-exit 0.15s ease-in forwards;
+  }
+
+  &.entered.shake {
+    animation: shake 0.25s ease-out;
+  }
+}
+
+/* =============================================================================
+   Header
+   ============================================================================= */
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.5625rem;
+}
+
+.element {
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.5);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.header-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+
+  & .element {
+    flex: 1;
+  }
+}
+
+.chevron {
+  color: rgba(255, 255, 255, 0.5);
+  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  flex-shrink: 0;
+
+  &.expanded {
+    transform: rotate(90deg);
+  }
+}
+
+/* =============================================================================
+   Computed Styles Block
+   ============================================================================= */
+
+.styles-wrapper {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+
+  &.expanded {
+    grid-template-rows: 1fr;
+  }
+}
+
+.styles-inner {
+  overflow: hidden;
+}
+
+.styles-block {
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 0.375rem;
+  padding: 0.5rem 0.625rem;
+  margin-bottom: 0.5rem;
+  font-family:
+    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.6875rem;
+  line-height: 1.5;
+}
+
+.style-line {
+  color: rgba(255, 255, 255, 0.85);
+  word-break: break-word;
+}
+
+.style-property {
+  color: #c792ea;
+}
+
+.style-value {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.timestamp {
+  font-size: 0.625rem;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.35);
+  font-variant-numeric: tabular-nums;
+  margin-left: 0.5rem;
+  flex-shrink: 0;
+}
+
+/* =============================================================================
+   Quote
+   ============================================================================= */
+
+.quote {
+  font-size: 12px;
+  font-style: italic;
+  color: rgba(255, 255, 255, 0.6);
+  margin-bottom: 0.5rem;
+  padding: 0.4rem 0.5rem;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 0.25rem;
+  line-height: 1.45;
+}
+
+/* =============================================================================
+   Textarea
+   ============================================================================= */
+
+.popup-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.5rem 0.625rem;
+  font-size: 0.8125rem;
+  font-family: inherit;
+  background: rgba(255, 255, 255, 0.05);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 8px;
+  resize: none;
+  outline: none;
+  transition: border-color 0.15s ease;
+
+  &:focus {
+    border-color: var(--agentation-color-blue);
+  }
+
+  &::placeholder {
+    color: rgba(255, 255, 255, 0.35);
+  }
+
+  &::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.2);
+    border-radius: 3px;
+  }
+}
+
+/* =============================================================================
+   CSS Changes (from control panel)
+   ============================================================================= */
+
+.css-changes-section {
+  margin-top: 0.5rem;
+  padding: 0.5rem;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 0.375rem;
+
+  .light & {
+    background: rgba(0, 0, 0, 0.03);
+    border-color: rgba(0, 0, 0, 0.08);
+  }
+}
+
+.css-changes-header {
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.4);
+  margin-bottom: 0.25rem;
+
+  .light & {
+    color: rgba(0, 0, 0, 0.4);
+  }
+}
+
+.css-changes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.css-change-line {
+  font-size: 0.6875rem;
+  font-family: ui-monospace, 'SF Mono', monospace;
+  color: rgba(255, 255, 255, 0.6);
+
+  .light & {
+    color: rgba(0, 0, 0, 0.6);
+  }
+}
+
+/* =============================================================================
+   Actions
+   ============================================================================= */
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.375rem;
+  margin-top: 0.5rem;
+}
+
+.cancel,
+.submit {
+  padding: 0.4rem 0.875rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  border-radius: 1rem;
+  border: none;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.cancel {
+  background: transparent;
+  color: rgba(255, 255, 255, 0.5);
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: rgba(255, 255, 255, 0.8);
+  }
+}
+
+.submit {
+  color: white;
+
+  &:hover:not(:disabled) {
+    filter: brightness(0.9);
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+  }
+}
+
+.delete-wrapper {
+  margin-right: auto;
+}
+
+.delete-button {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.4);
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease,
+    transform 0.1s ease;
+
+  &:hover {
+    background-color: color-mix(
+      in srgb,
+      var(--agentation-color-red) 25%,
+      transparent
+    );
+    color: var(--agentation-color-red);
+  }
+
+  &:active {
+    transform: scale(0.92);
+  }
+}
+
+/* =============================================================================
+   Light Mode
+   ============================================================================= */
+
+.light {
+  &.popup {
+    background: #fff;
+    box-shadow:
+      0 4px 24px rgba(0, 0, 0, 0.12),
+      0 0 0 1px rgba(0, 0, 0, 0.06);
+  }
+
+  & .element {
+    color: rgba(0, 0, 0, 0.6);
+  }
+
+  & .timestamp {
+    color: rgba(0, 0, 0, 0.4);
+  }
+
+  & .chevron {
+    color: rgba(0, 0, 0, 0.4);
+  }
+
+  & .styles-block {
+    background: rgba(0, 0, 0, 0.03);
+  }
+
+  & .style-line {
+    color: rgba(0, 0, 0, 0.75);
+  }
+
+  & .style-property {
+    color: #7c3aed;
+  }
+
+  & .style-value {
+    color: rgba(0, 0, 0, 0.75);
+  }
+
+  & .quote {
+    color: rgba(0, 0, 0, 0.55);
+    background: rgba(0, 0, 0, 0.04);
+  }
+
+  & .popup-textarea {
+    background: rgba(0, 0, 0, 0.03);
+    color: #1a1a1a;
+    border-color: rgba(0, 0, 0, 0.12);
+
+    &::placeholder {
+      color: rgba(0, 0, 0, 0.4);
+    }
+
+    &::-webkit-scrollbar-thumb {
+      background: rgba(0, 0, 0, 0.15);
+    }
+  }
+
+  & .cancel {
+    color: rgba(0, 0, 0, 0.5);
+
+    &:hover {
+      background: rgba(0, 0, 0, 0.06);
+      color: rgba(0, 0, 0, 0.75);
+    }
+  }
+
+  & .delete-button {
+    color: rgba(0, 0, 0, 0.4);
+
+    &:hover {
+      background-color: color-mix(
+        in srgb,
+        var(--agentation-color-red) 25%,
+        transparent
+      );
+      color: var(--agentation-color-red);
+    }
+  }
+}
+</style>

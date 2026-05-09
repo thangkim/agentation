@@ -18,7 +18,6 @@ import type { useOverlayStyles } from '../../composables/agentation/use-overlay-
 import { parseComputedStylesString } from '../../utils/element-identification'
 import AnnotationMarker from '../AnnotationMarker.vue'
 import AnnotationPopup from '../AnnotationPopup.vue'
-import toolbarStyles from '../../styles/toolbar.module.scss'
 
 type StylesAPI = ReturnType<typeof useOverlayStyles>
 
@@ -100,25 +99,25 @@ function onDragRectMounted(el: unknown) {
 <template>
   <div
     v-if="isActive"
-    :class="toolbarStyles.overlay"
+    class="overlay"
     :style="overlayStyle"
     data-feedback-toolbar
   >
     <!-- Hover highlight -->
     <div
       v-if="showHoverHighlight"
-      :class="[toolbarStyles.hoverHighlight, toolbarStyles.enter]"
+      :class="['hover-highlight', 'enter']"
       :style="hoverHighlightStyle"
     />
 
     <!-- Hover tooltip -->
     <div
       v-if="hoverInfo && !pendingAnnotation && !isScrolling && !overlayDragging"
-      :class="[toolbarStyles.hoverTooltip, toolbarStyles.enter]"
+      :class="['hover-tooltip', 'enter']"
       :style="hoverTooltipStyle"
     >
-      <div v-if="hoverInfo.vueComponents" :class="toolbarStyles.hoverReactPath">{{ hoverInfo.vueComponents }}</div>
-      <div :class="toolbarStyles.hoverElementName">{{ hoverInfo.elementName }}</div>
+      <div v-if="hoverInfo.vueComponents" class="hover-react-path">{{ hoverInfo.vueComponents }}</div>
+      <div class="hover-element-name">{{ hoverInfo.elementName }}</div>
     </div>
 
     <!-- Pending multi-select outlines (during drag-select) -->
@@ -126,8 +125,8 @@ function onDragRectMounted(el: unknown) {
       <div
         v-if="styles.isInDocument(item.element)"
         :class="[
-          pendingMultiSelectElements.length > 1 ? toolbarStyles.multiSelectOutline : toolbarStyles.singleSelectOutline,
-          toolbarStyles.enter,
+          pendingMultiSelectElements.length > 1 ? 'multi-select-outline' : 'single-select-outline',
+          'enter',
         ]"
         :style="styles.multiSelectItemStyle(item.element, pendingMultiSelectElements.length)"
       />
@@ -140,7 +139,7 @@ function onDragRectMounted(el: unknown) {
           <div
             v-for="(el, idx) in hoveredTargetElements.filter(styles.isInDocument)"
             :key="`hover-live-${idx}`"
-            :class="[toolbarStyles.multiSelectOutline, toolbarStyles.enter]"
+            :class="['multi-select-outline', 'enter']"
             :style="styles.elementRectStyle(el)"
           />
         </template>
@@ -148,7 +147,7 @@ function onDragRectMounted(el: unknown) {
           <div
             v-for="(bb, idx) in hoveredAnnotation.elementBoundingBoxes"
             :key="`hover-stored-${idx}`"
-            :class="[toolbarStyles.multiSelectOutline, toolbarStyles.enter]"
+            :class="['multi-select-outline', 'enter']"
             :style="styles.multiBbViewportStyle(bb)"
           />
         </template>
@@ -156,8 +155,8 @@ function onDragRectMounted(el: unknown) {
       <template v-else-if="hoveredAnnotation.boundingBox">
         <div
           :class="[
-            hoveredAnnotation.isMultiSelect ? toolbarStyles.multiSelectOutline : toolbarStyles.singleSelectOutline,
-            toolbarStyles.enter,
+            hoveredAnnotation.isMultiSelect ? 'multi-select-outline' : 'single-select-outline',
+            'enter',
           ]"
           :style="{
             ...(styles.liveRect(hoveredTargetElement)
@@ -175,13 +174,13 @@ function onDragRectMounted(el: unknown) {
         <div
           v-for="(el, idx) in pendingAnnotation.multiSelectElements.filter(styles.isInDocument)"
           :key="`pending-multi-${idx}`"
-          :class="[toolbarStyles.multiSelectOutline, pendingExiting ? toolbarStyles.exit : toolbarStyles.enter]"
+          :class="['multi-select-outline', pendingExiting ? 'exit' : 'enter']"
           :style="styles.pendingMultiSelectStyle(el)"
         />
       </template>
       <template v-else-if="styles.liveRect(pendingAnnotation.targetElement)">
         <div
-          :class="[toolbarStyles.singleSelectOutline, pendingExiting ? toolbarStyles.exit : toolbarStyles.enter]"
+          :class="['single-select-outline', pendingExiting ? 'exit' : 'enter']"
           :style="{
             ...styles.elementRectStyle(pendingAnnotation.targetElement!),
             ...styles.singleOutlineAccentStyle(),
@@ -191,8 +190,8 @@ function onDragRectMounted(el: unknown) {
       <template v-else-if="pendingAnnotation.boundingBox">
         <div
           :class="[
-            pendingAnnotation.isMultiSelect ? toolbarStyles.multiSelectOutline : toolbarStyles.singleSelectOutline,
-            pendingExiting ? toolbarStyles.exit : toolbarStyles.enter,
+            pendingAnnotation.isMultiSelect ? 'multi-select-outline' : 'single-select-outline',
+            pendingExiting ? 'exit' : 'enter',
           ]"
           :style="{
             ...styles.bbViewportStyle(pendingAnnotation.boundingBox, !!pendingAnnotation.isFixed),
@@ -238,7 +237,7 @@ function onDragRectMounted(el: unknown) {
           <div
             v-for="(el, idx) in editingTargetElements.filter(styles.isInDocument)"
             :key="`edit-live-${idx}`"
-            :class="[toolbarStyles.multiSelectOutline, toolbarStyles.enter]"
+            :class="['multi-select-outline', 'enter']"
             :style="styles.elementRectStyle(el)"
           />
         </template>
@@ -246,7 +245,7 @@ function onDragRectMounted(el: unknown) {
           <div
             v-for="(bb, idx) in editingAnnotation.elementBoundingBoxes"
             :key="`edit-multi-${idx}`"
-            :class="[toolbarStyles.multiSelectOutline, toolbarStyles.enter]"
+            :class="['multi-select-outline', 'enter']"
             :style="styles.multiBbViewportStyle(bb)"
           />
         </template>
@@ -254,8 +253,8 @@ function onDragRectMounted(el: unknown) {
       <template v-else-if="editingAnnotation.boundingBox">
         <div
           :class="[
-            editingAnnotation.isMultiSelect ? toolbarStyles.multiSelectOutline : toolbarStyles.singleSelectOutline,
-            toolbarStyles.enter,
+            editingAnnotation.isMultiSelect ? 'multi-select-outline' : 'single-select-outline',
+            'enter',
           ]"
           :style="{
             ...(styles.liveRect(editingTargetElement)
@@ -290,16 +289,177 @@ function onDragRectMounted(el: unknown) {
     <div
       v-if="overlayDragging"
       :ref="onDragRectMounted"
-      :class="toolbarStyles.dragSelection"
+      class="drag-selection"
       :style="dragRectStyle"
     />
-    <div v-if="overlayDragging" :class="toolbarStyles.highlightsContainer">
+    <div v-if="overlayDragging" class="highlights-container">
       <div
         v-for="(rect, idx) in dragHighlightRects"
         :key="`drag-highlight-${idx}`"
-        :class="toolbarStyles.selectedElementHighlight"
+        class="selected-element-highlight"
         :style="styles.dragHighlightStyle(rect)"
       />
     </div>
   </div>
 </template>
+
+<style scoped>
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes fadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes hoverHighlightIn {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes hoverTooltipIn {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 99997;
+  pointer-events: none;
+
+  > * {
+    pointer-events: auto;
+  }
+}
+
+.hover-highlight {
+  position: fixed;
+  border: 2px solid color-mix(in srgb, var(--agentation-color-accent) 50%, transparent);
+  border-radius: 4px;
+  background-color: color-mix(in srgb, var(--agentation-color-accent) 4%, transparent);
+  pointer-events: none !important;
+  box-sizing: border-box;
+  will-change: opacity;
+  contain: layout style;
+
+  &.enter {
+    animation: hoverHighlightIn 0.12s ease-out forwards;
+  }
+}
+
+.multi-select-outline {
+  position: fixed;
+  border: 2px dashed color-mix(in srgb, var(--agentation-color-green) 60%, transparent);
+  border-radius: 4px;
+  pointer-events: none !important;
+  background-color: color-mix(in srgb, var(--agentation-color-green) 5%, transparent);
+  box-sizing: border-box;
+  will-change: opacity;
+
+  &.enter {
+    animation: fadeIn 0.15s ease-out forwards;
+  }
+
+  &.exit {
+    animation: fadeOut 0.15s ease-out forwards;
+  }
+}
+
+.single-select-outline {
+  position: fixed;
+  border: 2px solid color-mix(in srgb, var(--agentation-color-blue) 60%, transparent);
+  border-radius: 4px;
+  pointer-events: none !important;
+  background-color: color-mix(in srgb, var(--agentation-color-blue) 5%, transparent);
+  box-sizing: border-box;
+  will-change: opacity;
+
+  &.enter {
+    animation: fadeIn 0.15s ease-out forwards;
+  }
+
+  &.exit {
+    animation: fadeOut 0.15s ease-out forwards;
+  }
+}
+
+.hover-tooltip {
+  position: fixed;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.85);
+  padding: 0.35rem 0.6rem;
+  border-radius: 0.375rem;
+  pointer-events: none !important;
+  white-space: nowrap;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+
+  &.enter {
+    animation: hoverTooltipIn 0.1s ease-out forwards;
+  }
+}
+
+.hover-react-path {
+  font-size: 0.625rem;
+  color: rgba(255, 255, 255, 0.6);
+  margin-bottom: 0.15rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hover-element-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.drag-selection {
+  position: fixed;
+  top: 0;
+  left: 0;
+  border: 2px solid color-mix(in srgb, var(--agentation-color-green) 60%, transparent);
+  border-radius: 4px;
+  background-color: color-mix(in srgb, var(--agentation-color-green) 8%, transparent);
+  pointer-events: none;
+  z-index: 99997;
+  will-change: transform, width, height;
+  contain: layout style;
+}
+
+.highlights-container {
+  position: fixed;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 99996;
+}
+
+.selected-element-highlight {
+  position: fixed;
+  top: 0;
+  left: 0;
+  border: 2px solid color-mix(in srgb, var(--agentation-color-green) 50%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--agentation-color-green) 6%, transparent);
+  pointer-events: none;
+  will-change: transform, width, height;
+  contain: layout style;
+}
+</style>

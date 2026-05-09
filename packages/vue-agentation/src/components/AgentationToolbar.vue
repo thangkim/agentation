@@ -12,15 +12,24 @@ import type { AnnotationHistoryItem } from '../utils/storage'
 import { isValidUrl } from '../composables/use-orchestrator-actions'
 import { detectAvailableMethod, resetDetectionCache } from '../utils/vue-detection'
 import { useToolbarPinning, TOOLBAR_ITEMS, type ToolbarItemId } from '../composables/use-toolbar-pinning'
-import styles from '../styles/toolbar.module.scss'
-import settingsPanelStyles from '../styles/settings-panel.module.scss'
-import switchStyles from '../styles/switch.module.scss'
 import SettingsPanel from './SettingsPanel.vue'
 import AnnotationHistoryDropdown from './AnnotationHistoryDropdown.vue'
+import AgentationPanel from './AgentationPanel.vue'
 
 // ─── Icon components — exact port from React icons.tsx with CSS module classes ─
 
-import iconStyles from '../styles/icon-transitions.module.scss'
+// Icon transition class names — defined globally in `../styles/tokens.css`.
+const iconStyles = {
+  iconState: 'ag-icon-state',
+  iconStateFast: 'ag-icon-state-fast',
+  iconFade: 'ag-icon-fade',
+  iconFadeFast: 'ag-icon-fade-fast',
+  visible: 'ag-visible',
+  visibleScaled: 'ag-visible-scaled',
+  hidden: 'ag-hidden',
+  hiddenScaled: 'ag-hidden-scaled',
+  sending: 'ag-sending',
+} as const
 
 const sw15 = { 'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }
 const sw15NoJoin = { 'stroke-width': '1.5', 'stroke-linecap': 'round' }
@@ -253,6 +262,8 @@ export interface AgentationToolbarProps {
   showHistory?: boolean
   showMore?: boolean
   showMeasureShortcuts?: boolean
+  /** Layout-mode palette is open — drives the 5th slot of the shared dropdown shell. */
+  showPalette?: boolean
   annotationCount?: number
 }
 
@@ -343,9 +354,17 @@ onUnmounted(() => {
 
 const { isPinned, togglePin, expandedWidth, items: pinnedItemDefs } = useToolbarPinning()
 
-// Template refs for popover containers (state owned by Agentation.vue)
-const morePopoverRef = ref<HTMLElement | null>(null)
-const measureShortcutsRef = ref<HTMLElement | null>(null)
+// ─── Active dropdown — drives the single AgentationPanel ─────────────────────
+
+const activeDropdown = computed<'settings' | 'history' | 'more' | 'measure' | 'palette' | null>(() => {
+  if (!props.isActive) return null
+  if (props.showSettings) return 'settings'
+  if (props.showHistory) return 'history'
+  if (props.showMore) return 'more'
+  if (props.showMeasureShortcuts && props.isMeasurementMode) return 'measure'
+  if (props.showPalette) return 'palette'
+  return null
+})
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent)
 const modKey = isMac ? '⌘' : 'Ctrl+'
@@ -429,9 +448,9 @@ const toolbarStyle = computed(() => {
 
 // ─── Utilities ────────────────────────────────────────────────────────────────
 
-/** Safe CSS module class lookup — avoids `styles[dynamicKey]` TS index error */
+/** Map connectionStatus to kebab-case class name for mcp indicator */
 function cx(key: string): string {
-  return (styles as Record<string, string>)[key] ?? ''
+  return key // connectionStatus values are already valid class names: 'connected', 'connecting', 'disconnected'
 }
 
 // ─── Handlers ─────────────────────────────────────────────────────────────────
@@ -451,7 +470,7 @@ function handleButton(action: () => void) {
 <template>
   <div
     v-if="!isToolbarHidden"
-    :class="styles.toolbar"
+    class="toolbar"
     data-feedback-toolbar
     data-agentation-toolbar
     :style="[toolbarStyle, { '--toolbar-expanded-width': expandedWidth + 'px' }]"
@@ -459,11 +478,11 @@ function handleButton(action: () => void) {
     <!-- Morphing pill container -->
     <div
       :class="[
-        styles.toolbarContainer,
-        isActive ? styles.expanded : styles.collapsed,
-        showEntranceAnimation ? styles.entrance : '',
-        isToolbarHiding ? styles.hiding : '',
-        !settings.webhooksEnabled && (isValidUrl(settings.webhookUrl) || isValidUrl(endpoint || '')) ? styles.serverConnected : '',
+        'toolbar-container',
+        isActive ? 'expanded' : 'collapsed',
+        showEntranceAnimation ? 'entrance' : '',
+        isToolbarHiding ? 'hiding' : '',
+        !settings.webhooksEnabled && (isValidUrl(settings.webhookUrl) || isValidUrl(endpoint || '')) ? 'server-connected' : '',
       ]"
       @mousedown="(e: MouseEvent) => emit('drag-start', e)"
       @click="!isActive ? handleToggleActive() : undefined"
@@ -472,11 +491,11 @@ function handleButton(action: () => void) {
       :title="!isActive ? 'Start feedback mode' : undefined"
     >
       <!-- Toggle content: visible when collapsed -->
-      <div :class="[styles.toggleContent, !isActive ? styles.visible : styles.hidden]">
+      <div :class="['toggle-content', !isActive ? 'visible' : 'hidden']">
         <IconListSparkle :size="24" />
         <span
           v-if="hasAnnotations"
-          :class="[styles.badge, isActive ? styles.fadeOut : '', showEntranceAnimation ? styles.entrance : '']"
+          :class="['badge', isActive ? 'fade-out' : '', showEntranceAnimation ? 'entrance' : '']"
         >
           {{ annotations.length }}
         </span>
@@ -485,65 +504,65 @@ function handleButton(action: () => void) {
       <!-- Controls content: visible when expanded -->
       <div
         :class="[
-          styles.controlsContent,
-          isActive ? styles.visible : styles.hidden,
-          isNearTop ? styles.tooltipBelow : '',
-          tooltipsSuppressed ? styles.tooltipsHidden : '',
-          tooltipVisible ? styles.tooltipsInSession : '',
+          'controls-content',
+          isActive ? 'visible' : 'hidden',
+          isNearTop ? 'tooltip-below' : '',
+          tooltipsSuppressed ? 'tooltips-hidden' : '',
+          tooltipVisible ? 'tooltips-in-session' : '',
         ]"
         @mouseenter="onControlsEnter"
         @mouseleave="onControlsLeave"
       >
         <!-- Inspect (CSS property editor) -->
-        <div v-if="isPinned('inspect')" :class="[styles.buttonWrapper, isNearLeftEdge ? styles.buttonWrapperAlignLeft : '']">
+        <div v-if="isPinned('inspect')" :class="['button-wrapper', isNearLeftEdge ? 'button-wrapper-align-left' : '']">
           <button
-            :class="styles.controlButton"
+            class="control-button"
             :data-active="showInspect"
             :disabled="!isActive"
             @click.stop="handleButton(() => emit('toggle-inspect'))"
           >
             <IconSliders :size="20" />
           </button>
-          <span :class="styles.buttonTooltip">
+          <span class="button-tooltip">
             Inspect
-            <span :class="styles.shortcut">I</span>
+            <span class="shortcut">I</span>
           </span>
         </div>
 
         <!-- Pause/Resume animations -->
-        <div v-if="isPinned('freeze')" :class="styles.buttonWrapper">
+        <div v-if="isPinned('freeze')" class="button-wrapper">
           <button
-            :class="styles.controlButton"
+            class="control-button"
             :data-active="isFrozen"
             @click.stop="handleButton(() => emit('toggle-freeze'))"
           >
             <IconPausePlayAnimated :size="24" :is-paused="isFrozen" />
           </button>
-          <span :class="styles.buttonTooltip">
+          <span class="button-tooltip">
             {{ isFrozen ? 'Resume animations' : 'Pause animations' }}
-            <span :class="styles.shortcut">P</span>
+            <span class="shortcut">P</span>
           </span>
         </div>
 
         <!-- Layout mode -->
-        <div v-if="isPinned('design')" :class="styles.buttonWrapper">
+        <div v-if="isPinned('design')" class="button-wrapper">
           <button
-            :class="styles.controlButton"
+            class="control-button"
             :data-active="isDesignMode"
             @click.stop="handleButton(() => emit('toggle-design-mode'))"
           >
             <IconLayout :size="21" />
           </button>
-          <span :class="styles.buttonTooltip">
+          <span class="button-tooltip">
             {{ isDesignMode ? 'Exit layout mode' : 'Layout mode' }}
-            <span :class="styles.shortcut">L</span>
+            <span class="shortcut">L</span>
           </span>
         </div>
 
         <!-- Measurement mode -->
-        <div v-if="isPinned('measurement')" :class="styles.buttonWrapper">
+        <div v-if="isPinned('measurement')" class="button-wrapper">
           <button
-            :class="styles.controlButton"
+            class="control-button"
             :data-active="isMeasurementMode"
             data-measure-shortcuts-button
             @click.stop="handleButton(() => {
@@ -556,33 +575,33 @@ function handleButton(action: () => void) {
           >
             <IconRuler :size="20" />
           </button>
-          <span :class="styles.buttonTooltip">
+          <span class="button-tooltip">
             {{ isMeasurementMode
               ? (measurementGuideSubMode ? 'Guide mode (G to switch)' : 'Measure (S for shortcuts)')
               : 'Measure' }}
-            <span :class="styles.shortcut">M</span>
+            <span class="shortcut">M</span>
           </span>
         </div>
 
         <!-- Show/Hide markers -->
-        <div v-if="isPinned('markers')" :class="styles.buttonWrapper">
+        <div v-if="isPinned('markers')" class="button-wrapper">
           <button
-            :class="styles.controlButton"
+            class="control-button"
             :disabled="!hasAnnotations || isDesignMode"
             @click.stop="handleButton(() => emit('toggle-markers'))"
           >
             <IconEyeAnimated :size="24" :is-open="showMarkers" />
           </button>
-          <span :class="styles.buttonTooltip">
+          <span class="button-tooltip">
             {{ showMarkers ? 'Hide markers' : 'Show markers' }}
-            <span :class="styles.shortcut">H</span>
+            <span class="shortcut">H</span>
           </span>
         </div>
 
         <!-- Copy -->
-        <div v-if="isPinned('copy')" :class="styles.buttonWrapper">
+        <div v-if="isPinned('copy')" class="button-wrapper">
           <button
-            :class="[styles.controlButton, copied ? styles.statusShowing : '']"
+            :class="['control-button', copied ? 'status-showing' : '']"
             :disabled="isDesignMode && blankCanvas
               ? (designPlacementCount ?? 0) === 0 && (rearrangeSectionCount ?? 0) === 0
               : !hasAnnotations && (drawStrokeCount ?? 0) === 0 && (designPlacementCount ?? 0) === 0 && (rearrangeSectionCount ?? 0) === 0"
@@ -592,26 +611,26 @@ function handleButton(action: () => void) {
           >
             <IconCopyAnimated :size="24" :copied="copied" :tint="isDesignMode && blankCanvas && ((designPlacementCount ?? 0) > 0 || (rearrangeSectionCount ?? 0) > 0) ? '#f97316' : undefined" />
           </button>
-          <span :class="styles.buttonTooltip">
+          <span class="button-tooltip">
             {{ isDesignMode && blankCanvas ? 'Copy layout' : 'Copy feedback' }}
-            <span :class="styles.shortcut">C</span>
+            <span class="shortcut">C</span>
           </span>
         </div>
 
         <!-- History -->
-        <div v-if="isPinned('history')" :class="styles.buttonWrapper">
+        <div v-if="isPinned('history')" class="button-wrapper">
           <button
-            :class="styles.controlButton"
+            class="control-button"
             :data-active="showHistory"
             data-history-button
             @click.stop="handleButton(() => emit('toggle-history'))"
           >
             <IconClockHistory :size="20" />
-            <span v-if="historyCount > 0" :class="styles.buttonBadge">
+            <span v-if="historyCount > 0" class="button-badge">
               {{ historyCount }}
             </span>
           </button>
-          <span :class="styles.buttonTooltip">
+          <span class="button-tooltip">
             Annotation history
           </span>
         </div>
@@ -619,49 +638,49 @@ function handleButton(action: () => void) {
         <!-- Send (only visible when webhook configured and webhooks auto-send is off) -->
         <div
           :class="[
-            styles.buttonWrapper,
-            styles.sendButtonWrapper,
-            isActive && !settings.webhooksEnabled && (isValidUrl(settings.webhookUrl) || isValidUrl(endpoint || '')) ? styles.sendButtonVisible : '',
+            'button-wrapper',
+            'send-button-wrapper',
+            isActive && !settings.webhooksEnabled && (isValidUrl(settings.webhookUrl) || isValidUrl(endpoint || '')) ? 'send-button-visible' : '',
           ]"
         >
           <button
-            :class="[styles.controlButton, (sendState === 'sent' || sendState === 'failed') ? styles.statusShowing : '']"
+            :class="['control-button', (sendState === 'sent' || sendState === 'failed') ? 'status-showing' : '']"
             :disabled="!hasAnnotations || (!isValidUrl(settings.webhookUrl) && !isValidUrl(endpoint || '')) || sendState === 'sending'"
             :data-no-hover="sendState === 'sent' || sendState === 'failed'"
             :tabindex="isValidUrl(settings.webhookUrl) || isValidUrl(endpoint || '') ? 0 : -1"
             @click.stop="handleButton(() => emit('send'))"
           >
             <IconSendArrow :size="24" :state="sendState" />
-            <span v-if="hasAnnotations && sendState === 'idle'" :class="styles.buttonBadge">
+            <span v-if="hasAnnotations && sendState === 'idle'" class="button-badge">
               {{ annotations.length }}
             </span>
           </button>
-          <span :class="styles.buttonTooltip">
+          <span class="button-tooltip">
             Send Annotations
-            <span :class="styles.shortcut">S</span>
+            <span class="shortcut">S</span>
           </span>
         </div>
 
         <!-- Clear all -->
-        <div v-if="isPinned('clear')" :class="styles.buttonWrapper">
+        <div v-if="isPinned('clear')" class="button-wrapper">
           <button
-            :class="styles.controlButton"
+            class="control-button"
             :disabled="!hasAnnotations && (drawStrokeCount ?? 0) === 0 && (designPlacementCount ?? 0) === 0 && (rearrangeSectionCount ?? 0) === 0"
             data-danger
             @click.stop="handleButton(() => emit('clear'))"
           >
             <IconTrashAlt :size="24" />
           </button>
-          <span :class="styles.buttonTooltip">
+          <span class="button-tooltip">
             Clear all
-            <span :class="styles.shortcut">X</span>
+            <span class="shortcut">X</span>
           </span>
         </div>
 
         <!-- Settings -->
-        <div v-if="isPinned('settings')" :class="styles.buttonWrapper">
+        <div v-if="isPinned('settings')" class="button-wrapper">
           <button
-            :class="styles.controlButton"
+            class="control-button"
             @click.stop="handleButton(() => emit('toggle-settings'))"
           >
             <IconGear :size="24" />
@@ -669,163 +688,127 @@ function handleButton(action: () => void) {
           <!-- MCP connection indicator -->
           <span
             v-if="endpoint && connectionStatus !== 'disconnected'"
-            :class="[styles.mcpIndicator, cx(connectionStatus), showSettings ? styles.hidden : '']"
+            :class="['mcp-indicator', cx(connectionStatus), showSettings ? 'hidden' : '']"
             :title="connectionStatus === 'connected' ? 'MCP Connected' : 'MCP Connecting...'"
           />
-          <span :class="styles.buttonTooltip">Settings</span>
+          <span class="button-tooltip">Settings</span>
         </div>
 
         <!-- More (toolbar customization) -->
-        <div :class="styles.buttonWrapper">
+        <div class="button-wrapper">
           <button
-            :class="styles.controlButton"
+            class="control-button"
             :data-active="showMore"
             data-more-button
             @click.stop="handleButton(() => emit('toggle-more'))"
           >
             <IconMoreHorizontal :size="20" />
           </button>
-          <span :class="styles.buttonTooltip">More</span>
+          <span class="button-tooltip">More</span>
         </div>
 
         <!-- Divider -->
-        <div :class="styles.divider" />
+        <div class="divider" />
 
         <!-- Close / Exit -->
-        <div :class="[styles.buttonWrapper, isNearRightEdge ? styles.buttonWrapperAlignRight : '']">
+        <div :class="['button-wrapper', isNearRightEdge ? 'button-wrapper-align-right' : '']">
           <button
-            :class="styles.controlButton"
+            class="control-button"
             @click.stop="handleButton(() => emit('close'))"
           >
             <IconXmarkLarge :size="24" />
           </button>
-          <span :class="styles.buttonTooltip">
+          <span class="button-tooltip">
             Exit
-            <span :class="styles.shortcut">Esc</span>
+            <span class="shortcut">Esc</span>
           </span>
         </div>
       </div>
 
-      <!-- Slot for palette and other panels positioned relative to toolbar -->
-      <slot />
-
-      <!-- Settings panel slide-out -->
-      <SettingsPanel
-        v-if="isActive"
-        :settings="settings"
-        :is-dark-mode="isDarkMode"
-        :is-dev-mode="isDevMode"
-        :connection-status="connectionStatus"
-        :endpoint="endpoint"
-        :is-visible="showSettings"
-        :toolbar-near-bottom="isNearBottom"
-        :settings-page="settingsPage ?? 'main'"
-        :version="version"
-        @update:settings="(patch) => emit('settings-change', patch)"
-        @toggle-theme="emit('toggle-theme')"
-        @hide-toolbar="emit('hide-toolbar')"
-        @settings-page-change="(page) => emit('settings-page-change', page)"
-      />
-
-      <!-- Annotation history panel -->
-      <AnnotationHistoryDropdown
-        v-if="isActive"
-        :history="annotationHistory ?? []"
-        :is-visible="showHistory ?? false"
-        :toolbar-near-bottom="isNearBottom"
-        :current-annotation-count="annotationCount ?? 0"
-        @copy="(id) => { emit('history-copy', id) }"
-        @restore="(id) => { emit('history-restore', id) }"
-        @delete="(id) => { emit('history-delete', id) }"
-        @clear-all="emit('history-clear')"
-        @close="emit('toggle-history')"
-      />
-
-      <!-- More popover — toolbar item pin toggles -->
-      <div
-        v-if="isActive"
-        ref="morePopoverRef"
-        :class="[settingsPanelStyles.settingsPanel, showMore ? settingsPanelStyles.enter : settingsPanelStyles.exit]"
-        :style="isNearBottom ? { bottom: 'auto', top: 'calc(100% + 0.5rem)' } : undefined"
-        data-agentation-root
+      <!-- Single shared shell hosts ALL toolbar dropdowns (settings, history,
+           more, measure, palette). Content swaps via AnimatePresence inside
+           AgentationPanel — chrome and animation defined once. -->
+      <AgentationPanel
+        :active-key="activeDropdown"
+        :near-bottom="isNearBottom"
+        :is-light="!isDarkMode"
       >
-        <div :class="settingsPanelStyles.settingsPanelContainer">
-          <div :class="settingsPanelStyles.settingsPage">
-            <!-- Header -->
-            <div :class="settingsPanelStyles.settingsHeader">
-              <span :class="settingsPanelStyles.settingsBrand">Toolbar items</span>
+        <template #palette>
+          <!-- Layout-mode palette is rendered here from the parent (Agentation.vue)
+               via the named #palette slot — keeps design-mode state in its
+               original owner without duplicating it into the toolbar. -->
+          <slot name="palette" />
+        </template>
+
+        <template #settings>
+          <SettingsPanel
+            :settings="settings"
+            :is-dark-mode="isDarkMode"
+            :is-dev-mode="isDevMode"
+            :connection-status="connectionStatus"
+            :endpoint="endpoint"
+            :settings-page="settingsPage ?? 'main'"
+            :version="version"
+            @update:settings="(patch) => emit('settings-change', patch)"
+            @toggle-theme="emit('toggle-theme')"
+            @hide-toolbar="emit('hide-toolbar')"
+            @settings-page-change="(page) => emit('settings-page-change', page)"
+          />
+        </template>
+
+        <template #history>
+          <AnnotationHistoryDropdown
+            :history="annotationHistory ?? []"
+            :current-annotation-count="annotationCount ?? 0"
+            @copy="(id) => { emit('history-copy', id) }"
+            @restore="(id) => { emit('history-restore', id) }"
+            @delete="(id) => { emit('history-delete', id) }"
+            @clear-all="emit('history-clear')"
+            @close="emit('toggle-history')"
+          />
+        </template>
+
+        <template #more>
+          <div class="more-panel" data-agentation-root>
+            <div class="more-header">
+              <span class="more-title">Toolbar items</span>
             </div>
-            <div :class="settingsPanelStyles.divider" />
-
-            <!-- Item list -->
-            <div :class="settingsPanelStyles.settingsSection">
-              <div
-                v-for="item in pinnedItemDefs"
-                :key="item.id"
-                :class="settingsPanelStyles.settingsRow"
-                style="min-height: 28px; cursor: default;"
-              >
-                <!-- Label + shortcut -->
-                <span
-                  :class="settingsPanelStyles.settingsLabel"
-                  style="flex: 1; min-width: 0; font-size: 12px;"
-                >
+            <div class="more-divider" />
+            <div class="more-list">
+              <div v-for="item in pinnedItemDefs" :key="item.id" class="more-row">
+                <span class="more-label">
                   {{ item.label }}
-                  <span v-if="item.shortcut" style="margin-left: 4px; opacity: 0.5;">{{ item.shortcut }}</span>
+                  <span v-if="item.shortcut" class="more-shortcut">{{ item.shortcut }}</span>
                 </span>
-
-                <!-- Pin toggle — reuses the switch SCSS module -->
-                <div :class="switchStyles.switchContainer">
+                <label class="switch-container">
                   <input
                     type="checkbox"
-                    :class="switchStyles.switchInput"
+                    class="switch-input"
                     :checked="isPinned(item.id)"
                     @change="togglePin(item.id)"
                   />
-                  <div :class="switchStyles.switchThumb" />
-                </div>
+                  <div class="switch-thumb" />
+                </label>
               </div>
             </div>
           </div>
-        </div>
-      </div>
+        </template>
 
-      <!-- Measurement shortcuts popover -->
-      <div
-        v-if="isActive && isMeasurementMode"
-        ref="measureShortcutsRef"
-        :class="[settingsPanelStyles.settingsPanel, showMeasureShortcuts ? settingsPanelStyles.enter : settingsPanelStyles.exit]"
-        :style="isNearBottom ? { bottom: 'auto', top: 'calc(100% + 0.5rem)' } : undefined"
-        data-agentation-root
-      >
-        <div :class="settingsPanelStyles.settingsPanelContainer">
-          <div :class="settingsPanelStyles.settingsPage">
-            <div :class="settingsPanelStyles.settingsHeader">
-              <span :class="settingsPanelStyles.settingsBrand">Measurement shortcuts</span>
+        <template #measure>
+          <div class="measure-panel" data-agentation-root>
+            <div class="more-header">
+              <span class="more-title">Measurement shortcuts</span>
             </div>
-            <div :class="settingsPanelStyles.divider" />
-
-            <div :class="settingsPanelStyles.settingsSection">
-              <div
-                v-for="(item, idx) in MEASURE_SHORTCUTS"
-                :key="idx"
-                :class="settingsPanelStyles.settingsRow"
-                style="min-height: 24px; cursor: default;"
-              >
-                <span
-                  :class="settingsPanelStyles.settingsLabel"
-                  style="flex: 1; min-width: 0; font-size: 12px;"
-                >
-                  {{ item.label }}
-                </span>
-                <span style="flex-shrink: 0; font-size: 11px; opacity: 0.5; font-family: system-ui, sans-serif;">
-                  {{ item.shortcut }}
-                </span>
+            <div class="more-divider" />
+            <div class="more-list">
+              <div v-for="(item, idx) in MEASURE_SHORTCUTS" :key="idx" class="more-row">
+                <span class="more-label">{{ item.label }}</span>
+                <span class="more-kbd">{{ item.shortcut }}</span>
               </div>
             </div>
           </div>
-        </div>
-      </div>
+        </template>
+      </AgentationPanel>
 
       <!-- Inspect / CSS property editor popover (filled from Agentation.vue via named slot) -->
       <slot name="inspect-panel" :toolbar-near-bottom="isNearBottom" />
@@ -834,10 +817,832 @@ function handleButton(action: () => void) {
     <!-- Drag handle (only visible when expanded) -->
     <div
       v-if="isActive"
-      :class="styles.dragHandle"
+      class="drag-handle"
       @mousedown.stop="(e) => emit('drag-start', e)"
       @touchstart.stop="(e) => emit('drag-start', e)"
       title="Drag to reposition"
     />
   </div>
 </template>
+
+<style scoped>
+/* =============================================================================
+   Animation keyframes
+   ============================================================================= */
+
+@keyframes toolbarEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.5) rotate(90deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes toolbarHide {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+
+@keyframes badgeEnter {
+  from {
+    opacity: 0;
+    transform: scale(0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes pulseAttention {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(var(--agentation-accent-rgb, 0, 136, 255), 0.4);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(var(--agentation-accent-rgb, 0, 136, 255), 0);
+    transform: scale(1.08);
+  }
+}
+
+@keyframes mcpIndicatorPulseConnected {
+  0%, 100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--agentation-color-green) 50%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--agentation-color-green) 0%, transparent);
+  }
+}
+
+@keyframes mcpIndicatorPulseConnecting {
+  0%, 100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--agentation-color-yellow) 50%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--agentation-color-yellow) 0%, transparent);
+  }
+}
+
+/* =============================================================================
+   Toolbar root
+   ============================================================================= */
+
+/* Protect stroke-based icons from host page svg { fill: currentColor } rules */
+.toolbar svg[fill="none"] {
+  fill: none !important;
+}
+
+.toolbar svg[fill="none"] :not([fill]) {
+  fill: none !important;
+}
+
+.toolbar {
+  position: fixed;
+  bottom: 1.25rem;
+  right: 1.25rem;
+  width: var(--toolbar-expanded-width, 375px);
+  z-index: 100000;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  pointer-events: none;
+  transition: left 0s, top 0s, right 0s, bottom 0s;
+}
+
+/* Positional defaults with zero specificity so consumer class can override */
+:where(.toolbar) {
+  bottom: 1.25rem;
+  right: 1.25rem;
+}
+
+/* =============================================================================
+   Toolbar container (morphing pill)
+   ============================================================================= */
+
+.toolbar-container {
+  position: relative;
+  user-select: none;
+  margin-left: auto;
+  align-self: flex-end;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #1a1a1a;
+  color: #fff;
+  border: none;
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.2),
+    0 4px 16px rgba(0, 0, 0, 0.1);
+  pointer-events: auto;
+  transition:
+    width 0.4s cubic-bezier(0.19, 1, 0.22, 1),
+    transform 0.4s cubic-bezier(0.19, 1, 0.22, 1);
+
+  &.entrance {
+    animation: toolbarEnter 0.5s cubic-bezier(0.34, 1.2, 0.64, 1) forwards;
+  }
+
+  &.hiding {
+    animation: toolbarHide 0.4s cubic-bezier(0.4, 0, 1, 1) forwards;
+    pointer-events: none;
+  }
+
+  &.collapsed {
+    width: 44px;
+    height: 44px;
+    border-radius: 22px;
+    padding: 0;
+    cursor: pointer;
+
+    svg {
+      margin-top: -1px;
+    }
+
+    &:hover {
+      background: #2a2a2a;
+    }
+
+    &:active {
+      transform: scale(0.95);
+    }
+  }
+
+  &.expanded {
+    height: 44px;
+    border-radius: 1.5rem;
+    padding: 0.375rem;
+    width: var(--toolbar-expanded-width, 411px);
+
+    &.server-connected {
+      width: calc(var(--toolbar-expanded-width, 411px) + 40px);
+    }
+  }
+}
+
+/* =============================================================================
+   Toggle content (collapsed icon + badge)
+   ============================================================================= */
+
+.toggle-content {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 0.1s cubic-bezier(0.19, 1, 0.22, 1);
+
+  &.visible {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
+
+  &.hidden {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+/* =============================================================================
+   Controls content (expanded buttons row)
+   ============================================================================= */
+
+/* Host-page CSS reset for interactive elements inside controls */
+.controls-content :where(button, input, select, textarea, label) {
+  background: unset;
+  border: unset;
+  border-radius: unset;
+  padding: unset;
+  margin: unset;
+  color: unset;
+  font-family: unset;
+  font-weight: unset;
+  font-style: unset;
+  line-height: unset;
+  letter-spacing: unset;
+  text-transform: unset;
+  text-decoration: unset;
+  box-shadow: unset;
+  outline: unset;
+}
+
+.controls-content {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  z-index: 2;
+  transition:
+    filter 0.8s cubic-bezier(0.19, 1, 0.22, 1),
+    opacity 0.8s cubic-bezier(0.19, 1, 0.22, 1),
+    transform 0.6s cubic-bezier(0.19, 1, 0.22, 1);
+
+  &.visible {
+    opacity: 1;
+    filter: blur(0px);
+    transform: scale(1);
+    visibility: visible;
+    pointer-events: auto;
+  }
+
+  &.hidden {
+    pointer-events: none;
+    opacity: 0;
+    filter: blur(10px);
+    transform: scale(0.4);
+  }
+}
+
+/* =============================================================================
+   Badge (annotation count on collapsed pill)
+   ============================================================================= */
+
+.badge {
+  position: absolute;
+  top: -13px;
+  right: -13px;
+  user-select: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background-color: var(--agentation-color-accent);
+  color: white;
+  font-size: 0.625rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.15),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+  opacity: 1;
+  transition:
+    transform 0.3s ease,
+    opacity 0.2s ease;
+  transform: scale(1);
+
+  &.fade-out {
+    opacity: 0;
+    transform: scale(0);
+    pointer-events: none;
+  }
+
+  &.entrance {
+    animation: badgeEnter 0.3s cubic-bezier(0.34, 1.2, 0.64, 1) 0.4s both;
+  }
+}
+
+/* =============================================================================
+   Control buttons
+   ============================================================================= */
+
+.control-button {
+  position: relative;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.85);
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease,
+    transform 0.1s ease,
+    opacity 0.2s ease;
+
+  &:hover:not(:disabled):not([data-active="true"]):not([data-failed="true"]):not([data-auto-sync="true"]):not([data-error="true"]):not([data-no-hover="true"]) {
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+  }
+
+  &:active:not(:disabled) {
+    transform: scale(0.92);
+  }
+
+  &:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  &[data-active="true"] {
+    color: var(--agentation-color-blue);
+    background-color: color-mix(in srgb, var(--agentation-color-blue) 25%, transparent);
+  }
+
+  &[data-error="true"] {
+    color: var(--agentation-color-red);
+    background-color: color-mix(in srgb, var(--agentation-color-red) 25%, transparent);
+  }
+
+  &[data-danger]:hover:not(:disabled):not([data-active="true"]):not([data-failed="true"]) {
+    background-color: color-mix(in srgb, var(--agentation-color-red) 25%, transparent);
+    color: var(--agentation-color-red);
+  }
+
+  &[data-no-hover="true"],
+  &.status-showing {
+    cursor: default;
+    pointer-events: none;
+    background: transparent !important;
+  }
+
+  &[data-auto-sync="true"] {
+    color: var(--agentation-color-green);
+    background: transparent;
+    cursor: default;
+  }
+
+  &[data-failed="true"] {
+    color: var(--agentation-color-red);
+    background-color: color-mix(in srgb, var(--agentation-color-red) 25%, transparent);
+  }
+
+  &[data-attention="true"] {
+    animation: pulseAttention 1.5s ease-in-out infinite;
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+      outline: 2px solid var(--agentation-color-accent, var(--agentation-color-blue));
+      outline-offset: 2px;
+    }
+  }
+}
+
+/* =============================================================================
+   Button badge (count dot on button)
+   ============================================================================= */
+
+.button-badge {
+  position: absolute;
+  top: 0px;
+  right: 0px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background-color: var(--agentation-color-accent);
+  color: white;
+  font-size: 0.625rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow:
+    0 0 0 2px #1a1a1a,
+    0 1px 3px rgba(0, 0, 0, 0.2);
+  pointer-events: none;
+
+  [data-agentation-theme="light"] & {
+    box-shadow:
+      0 0 0 2px #fff,
+      0 1px 3px rgba(0, 0, 0, 0.2);
+  }
+}
+
+/* =============================================================================
+   MCP connection indicator
+   ============================================================================= */
+
+.mcp-indicator {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  pointer-events: none;
+  transition:
+    background-color 0.3s ease,
+    opacity 0.15s ease,
+    transform 0.15s ease;
+  opacity: 1;
+  transform: scale(1);
+
+  &.connected {
+    background-color: var(--agentation-color-green);
+    animation: mcpIndicatorPulseConnected 2.5s ease-in-out infinite;
+  }
+
+  &.connecting {
+    background-color: var(--agentation-color-yellow);
+    animation: mcpIndicatorPulseConnecting 1.5s ease-in-out infinite;
+  }
+
+  &.hidden {
+    opacity: 0;
+    transform: scale(0);
+    animation: none;
+  }
+}
+
+/* =============================================================================
+   Button wrappers + tooltips
+   ============================================================================= */
+
+.button-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  &:hover .button-tooltip {
+    opacity: 1;
+    visibility: visible;
+    transform: translateX(-50%) scale(1);
+    transition-delay: 0.2s;
+  }
+
+  &:has(.control-button:disabled):hover .button-tooltip {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+.tooltips-in-session .button-wrapper:hover .button-tooltip {
+  transition-delay: 0s;
+}
+
+.send-button-wrapper {
+  width: 0;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  margin-left: -0.375rem;
+  transition:
+    width 0.4s cubic-bezier(0.19, 1, 0.22, 1),
+    opacity 0.3s cubic-bezier(0.19, 1, 0.22, 1),
+    margin 0.4s cubic-bezier(0.19, 1, 0.22, 1);
+
+  .control-button {
+    transform: scale(0.8);
+    transition: transform 0.4s cubic-bezier(0.19, 1, 0.22, 1);
+  }
+
+  &.send-button-visible {
+    width: 34px;
+    opacity: 1;
+    overflow: visible;
+    pointer-events: auto;
+    margin-left: 0;
+
+    .control-button {
+      transform: scale(1);
+    }
+  }
+}
+
+.button-tooltip {
+  position: absolute;
+  bottom: calc(100% + 14px);
+  left: 50%;
+  transform: translateX(-50%) scale(0.95);
+  padding: 6px 10px;
+  background: #1a1a1a;
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 8px;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 100001;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  transition:
+    opacity 0.135s ease,
+    transform 0.135s ease,
+    visibility 0.135s ease;
+
+  &::after {
+    content: "";
+    position: absolute;
+    top: calc(100% - 4px);
+    left: 50%;
+    transform: translateX(-50%) rotate(45deg);
+    width: 8px;
+    height: 8px;
+    background: #1a1a1a;
+    border-radius: 0 0 2px 0;
+  }
+}
+
+.shortcut {
+  margin-left: 4px;
+  opacity: 0.5;
+}
+
+/* tooltip-below: flip tooltip above → below */
+.tooltip-below .button-tooltip {
+  bottom: auto;
+  top: calc(100% + 14px);
+  transform: translateX(-50%) scale(0.95);
+
+  &::after {
+    top: calc(-4px);
+    bottom: auto;
+    border-radius: 2px 0 0 0;
+  }
+}
+
+.tooltip-below .button-wrapper:hover .button-tooltip {
+  transform: translateX(-50%) scale(1);
+}
+
+.tooltips-hidden .button-tooltip {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  transition: none !important;
+}
+
+/* =============================================================================
+   Tooltip alignment overrides
+   ============================================================================= */
+
+.button-wrapper-align-left {
+  .button-tooltip {
+    left: 50%;
+    transform: translateX(-12px) scale(0.95);
+
+    &::after {
+      left: 16px;
+    }
+  }
+
+  &:hover .button-tooltip {
+    transform: translateX(-12px) scale(1);
+  }
+}
+
+.tooltip-below .button-wrapper-align-left {
+  .button-tooltip {
+    transform: translateX(-12px) scale(0.95);
+  }
+
+  &:hover .button-tooltip {
+    transform: translateX(-12px) scale(1);
+  }
+}
+
+.button-wrapper-align-right {
+  .button-tooltip {
+    left: 50%;
+    transform: translateX(calc(-100% + 12px)) scale(0.95);
+
+    &::after {
+      left: auto;
+      right: 8px;
+    }
+  }
+
+  &:hover .button-tooltip {
+    transform: translateX(calc(-100% + 12px)) scale(1);
+  }
+}
+
+.tooltip-below .button-wrapper-align-right {
+  .button-tooltip {
+    transform: translateX(calc(-100% + 12px)) scale(0.95);
+  }
+
+  &:hover .button-tooltip {
+    transform: translateX(calc(-100% + 12px)) scale(1);
+  }
+}
+
+/* =============================================================================
+   Divider
+   ============================================================================= */
+
+.divider {
+  width: 1px;
+  height: 12px;
+  background: rgba(255, 255, 255, 0.15);
+  margin: 0 0.125rem;
+}
+
+/* =============================================================================
+   Drag handle
+   ============================================================================= */
+
+.drag-handle {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+  pointer-events: auto;
+  z-index: 0;
+  border-radius: inherit;
+
+  &:active {
+    cursor: grabbing;
+  }
+}
+
+/* =============================================================================
+   Light mode overrides
+   ============================================================================= */
+
+[data-agentation-theme="light"] {
+  .toolbar-container {
+    background: #fff;
+    color: rgba(0, 0, 0, 0.85);
+    box-shadow:
+      0 2px 8px rgba(0, 0, 0, 0.08),
+      0 4px 16px rgba(0, 0, 0, 0.06),
+      0 0 0 1px rgba(0, 0, 0, 0.04);
+
+    &.collapsed:hover {
+      background: #f5f5f5;
+    }
+  }
+
+  .control-button {
+    color: rgba(0, 0, 0, 0.5);
+
+    &:hover:not(:disabled):not([data-active="true"]):not([data-failed="true"]):not([data-auto-sync="true"]):not([data-error="true"]):not([data-no-hover="true"]) {
+      background: rgba(0, 0, 0, 0.06);
+      color: rgba(0, 0, 0, 0.85);
+    }
+
+    &[data-active="true"] {
+      color: var(--agentation-color-blue);
+      background: color-mix(in srgb, var(--agentation-color-blue) 15%, transparent);
+    }
+
+    &[data-error="true"] {
+      color: var(--agentation-color-red);
+      background: color-mix(in srgb, var(--agentation-color-red) 15%, transparent);
+    }
+
+    &[data-danger]:hover:not(:disabled):not([data-active="true"]):not([data-failed="true"]) {
+      color: var(--agentation-color-red);
+      background: color-mix(in srgb, var(--agentation-color-red) 15%, transparent);
+    }
+
+    &[data-auto-sync="true"] {
+      color: var(--agentation-color-green);
+      background: transparent;
+    }
+
+    &[data-failed="true"] {
+      color: var(--agentation-color-red);
+      background: color-mix(in srgb, var(--agentation-color-red) 15%, transparent);
+    }
+  }
+
+  .button-tooltip {
+    background: #fff;
+    color: rgba(0, 0, 0, 0.85);
+    box-shadow:
+      0 2px 8px rgba(0, 0, 0, 0.08),
+      0 4px 16px rgba(0, 0, 0, 0.06),
+      0 0 0 1px rgba(0, 0, 0, 0.04);
+
+    &::after {
+      background: #fff;
+    }
+  }
+
+  .divider {
+    background: rgba(0, 0, 0, 0.1);
+  }
+}
+
+/* ───────────── Inline panel content (more / measure shortcuts) ───────────── */
+
+.more-panel,
+.measure-panel {
+  padding: 0 var(--ag-space-4);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+.more-header {
+  display: flex;
+  align-items: center;
+  height: var(--ag-space-6);
+}
+
+.more-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: -0.0094em;
+  color: #fff;
+
+  [data-agentation-theme="light"] & {
+    color: #E5484D;
+  }
+}
+
+.more-divider {
+  margin-block: var(--ag-space-2);
+  width: 100%;
+  height: 1px;
+  background: rgb(255 255 255 / 0.07);
+
+  [data-agentation-theme="light"] & {
+    background: rgb(26 26 26 / 0.07);
+  }
+}
+
+.more-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.more-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+  cursor: default;
+}
+
+.more-label {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 20px;
+  font-weight: 400;
+  color: rgb(255 255 255 / 0.5);
+
+  [data-agentation-theme="light"] & {
+    color: rgb(0 0 0 / 0.5);
+  }
+}
+
+.more-shortcut {
+  margin-left: 4px;
+  opacity: 0.5;
+}
+
+.more-kbd {
+  flex-shrink: 0;
+  font-size: 11px;
+  opacity: 0.5;
+  font-family: system-ui, sans-serif;
+}
+
+/* ───────────── Inline switch styles (mirrors switch.module.scss) ─── */
+
+.switch-container {
+  display: flex;
+  align-items: center;
+  position: relative;
+  padding: 2px;
+  width: var(--ag-space-6);
+  height: var(--ag-space-4);
+  border-radius: var(--ag-space-2);
+  background-color: #cdcdcd;
+  transition:
+    background-color var(--ag-duration-fast),
+    opacity var(--ag-duration-fast);
+
+  [data-agentation-theme="dark"] & {
+    background-color: #484848;
+  }
+
+  &:has(.switch-input:checked) {
+    background-color: var(--agentation-color-blue);
+  }
+
+  &:has(.switch-input:disabled) {
+    opacity: 0.3;
+  }
+}
+
+.switch-input {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  border-radius: inherit;
+  opacity: 0;
+  cursor: pointer;
+
+  &:disabled {
+    cursor: not-allowed;
+  }
+}
+
+.switch-thumb {
+  border-radius: 50%;
+  width: var(--ag-space-3);
+  height: var(--ag-space-3);
+  background-color: #fff;
+  transition: transform var(--ag-duration-fast);
+
+  .switch-container:has(.switch-input:checked) & {
+    transform: translateX(8px);
+  }
+}
+</style>
