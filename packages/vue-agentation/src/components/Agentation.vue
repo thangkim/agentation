@@ -2,16 +2,19 @@
 /**
  * Agentation — Main orchestrator component
  *
- * Wires all composables, passes state to child components, connects event
- * handlers. Renders toolbar, overlay, design-mode, rearrange, and draw canvas
- * via Teleport to document.body.
+ * Composition shell. Wires composables, owns top-level state, and delegates
+ * rendering to focused child components:
+ *   - AgentationToolbar       (existing)
+ *   - AgentationMarkers       (markers layer)
+ *   - AgentationOverlay       (hover/pending/editing overlay + drag-select)
+ *   - AgentationDesignLayer   (blank canvas, wireframe, design + rearrange)
+ *   - DrawCanvas, MeasurementOverlay (existing)
  *
- * Ported line-by-line from React source: page-toolbar-css/index.tsx (4,709 lines).
+ * Originally ported line-by-line from React source: page-toolbar-css/index.tsx.
  */
 import {
-  provide, onMounted, onUnmounted, ref, computed, watch,
+  onMounted, onUnmounted, provide, ref, computed, watch,
 } from 'vue'
-import type { Ref } from 'vue'
 import type { Annotation } from '../types'
 import type { AgentationInspector } from '../extension-api'
 import { AGENTATION_KEY } from '../extension-api'
@@ -22,7 +25,7 @@ import { identifyElement, getNearbyText, getElementClasses } from '../utils/elem
 import { installDiagnostic } from '../utils/vue-detection'
 
 // Composables
-import { useToolbarState, type ToolbarSettings, COLOR_OPTIONS } from '../composables/use-toolbar-state'
+import { useToolbarState, COLOR_OPTIONS } from '../composables/use-toolbar-state'
 import { useAnnotations } from '../composables/use-annotations'
 import { useAnimationPause } from '../composables/use-animation-pause'
 import { useMarkerAnimations } from '../composables/use-marker-animations'
@@ -37,28 +40,28 @@ import { useOrchestratorActions, isValidUrl } from '../composables/use-orchestra
 import { useAnnotationHistory } from '../composables/use-annotation-history'
 import { useEventIsolation } from '../composables/use-event-isolation'
 import { useMeasurementMode } from '../measurement'
-import MeasurementOverlay from '../measurement/components/MeasurementOverlay.vue'
-import type { PendingAnnotation } from '../composables/use-annotations'
-import type { HoverInfo } from '../composables/use-overlay-interaction'
 import { useModifierTracking } from '../composables/use-modifier-tracking'
 import { useShadowAnnotationSync } from '../composables/use-shadow-annotation-sync'
 import { useRearrangeDomTransforms } from '../composables/use-rearrange-dom-transforms'
+import { useOverlayInteraction } from '../composables/use-overlay-interaction'
+import type { HoverInfo } from '../composables/use-overlay-interaction'
+
+// Agentation-internal composables
+import { useOverlayStyles } from '../composables/agentation/use-overlay-styles'
+import { usePortalEventIsolation } from '../composables/agentation/use-portal-event-isolation'
+import { useToolbarPopovers } from '../composables/agentation/use-toolbar-popovers'
+import { useDesignPaletteActions } from '../composables/agentation/use-design-palette-actions'
+import { useDesignRearrangeCoordinator } from '../composables/agentation/use-design-rearrange-coordinator'
 
 // Child components
 import AgentationToolbar from './AgentationToolbar.vue'
-import AnnotationMarker from './AnnotationMarker.vue'
-import AnnotationPopup from './AnnotationPopup.vue'
-import DesignMode from './DesignMode.vue'
 import DesignPalette from './DesignPalette.vue'
-import RearrangeOverlay from './RearrangeOverlay.vue'
 import DrawCanvas from './DrawCanvas.vue'
-import { detectPageSections } from '../utils/design-mode-section-detection'
-import { clearWireframeState } from '../utils/storage'
-import { DEFAULT_SIZES, type DesignPlacement as DesignPlacementType } from '../utils/design-mode-types'
-import designStyles from '../styles/design-mode.module.scss'
-import toolbarStyles from '../styles/toolbar.module.scss'
-import { useOverlayInteraction } from '../composables/use-overlay-interaction'
-import { parseComputedStylesString } from '../utils/element-identification'
+import MeasurementOverlay from '../measurement/components/MeasurementOverlay.vue'
+import AgentationMarkers from './agentation/AgentationMarkers.vue'
+import AgentationOverlay from './agentation/AgentationOverlay.vue'
+import AgentationDesignLayer from './agentation/AgentationDesignLayer.vue'
+
 import { VERSION } from '../index'
 import type { CSSProperties } from 'vue'
 
@@ -145,22 +148,13 @@ const { isFrozen, toggleFreeze, setFrozen } = useAnimationPause()
 const markers = useMarkerAnimations()
 const { scrollY, isScrolling } = useScrollTracking()
 
-// Toolbar dragging
 const drag = useToolbarDrag({ isActive })
-
-// Design mode
 const design = useDesignMode({ pathname, isActive })
-
-// Draw mode
 const draw = useDrawMode()
-
-// Annotation history
 const annotationHistory = useAnnotationHistory()
 
-// Measurement mode (Phase 5-6)
 const isMeasurementMode = computed(() => mode.value === 'measurement')
 
-// Event isolation — prevents HDS floating-ui from closing during overlay modes
 useEventIsolation({
   isActive,
   isDesignMode: design.isDesignMode,
@@ -172,8 +166,7 @@ const measurementMode = useMeasurementMode({
   pathname,
 })
 
-
-// Blank canvas state (React 444-479)
+// Blank canvas state
 const canvasReady = ref(false)
 const canvasOpacity = ref(1)
 const designInteracting = ref(false)
@@ -196,7 +189,6 @@ onMounted(() => {
   installDiagnostic()
 })
 
-// Server sync
 const serverSync = useServerSync({
   endpoint: props.endpoint,
   initialSessionId: props.sessionId,
@@ -210,10 +202,8 @@ const serverSync = useServerSync({
   },
 })
 
-// Custom cursor
 useCursorOverride(isActive)
 
-// Rearrange DOM transforms (React 1510-1613) — elevate captured elements
 useRearrangeDomTransforms({
   rearrangeState: design.rearrangeState,
   isDesignMode: design.isDesignMode,
@@ -221,7 +211,6 @@ useRearrangeDomTransforms({
   isActive,
 })
 
-// Shadow annotation sync (React 1339-1508) — syncs placements/rearrange to server
 useShadowAnnotationSync({
   designPlacements: design.designPlacements,
   rearrangeState: design.rearrangeState,
@@ -291,44 +280,40 @@ const effectiveVueMode = computed<VueComponentMode>(() => {
 const showMarkers = ref(true)
 const showEntranceAnimation = ref(false)
 
-// ─── Copy attention state (Phase 2) ─────────────────────────────────────────
+// ─── Copy attention state ───────────────────────────────────────────────────
 const needsCopyAttention = ref(false)
+function triggerCopyAttention() { needsCopyAttention.value = true }
+function clearCopyAttention() { needsCopyAttention.value = false }
 
-function triggerCopyAttention() {
-  needsCopyAttention.value = true
-}
-
-function clearCopyAttention() {
-  needsCopyAttention.value = false
-}
-
-// Clear attention when annotations drop to 0
 watch(() => annotations.value.length, (count) => {
   if (count === 0) clearCopyAttention()
 })
-
-// Clear attention after copy
 watch(() => actions.copied.value, (wasCopied) => {
   if (wasCopied) clearCopyAttention()
 })
 
-// ─── Measurement sub-mode: synced with measurementMode.toolMode
+// ─── Measurement sub-mode ────────────────────────────────────────────────────
 const measurementGuideSubMode = computed({
   get: () => measurementMode.guidesEnabled.value,
   set: (val: boolean) => measurementMode.setToolMode(val ? 'guides' : 'select'),
 })
 
-// ─── Measurement mode toggle ─────────────────────────────────────────────────
+function exitMeasurementIfActive() {
+  if (isMeasurementMode.value) {
+    measurementMode.setToolMode('select')
+    setMode('annotate')
+  }
+}
+
 function toggleMeasurementMode() {
   if (mode.value === 'measurement') {
     measurementMode.setToolMode('select')
     setMode('annotate')
   } else {
-    // Close other modes first
     if (design.isDesignMode.value) design.closeDesignMode()
     if (draw.isDrawMode.value) draw.isDrawMode.value = false
     if (actions.showSettings.value) actions.showSettings.value = false
-    if (showInspect.value) showInspect.value = false
+    if (popovers.showInspect.value) popovers.showInspect.value = false
     setMode('measurement')
   }
 }
@@ -339,18 +324,14 @@ const isToolbarNearBottom = computed(() => {
   return drag.toolbarPosition.value.y < 230
 })
 
-// Unified marker visibility (React lines 652-678)
+// Unified marker visibility
 const shouldShowMarkers = computed(() => isActive.value && showMarkers.value && !design.isDesignMode.value)
-
 watch(shouldShowMarkers, (show) => {
-  if (show) {
-    markers.showMarkers(annotations.value.map(a => a.id))
-  } else {
-    markers.hideMarkers()
-  }
+  if (show) markers.showMarkers(annotations.value.map(a => a.id))
+  else markers.hideMarkers()
 })
 
-// Settings exit animation (React 637-648)
+// Settings exit animation
 watch(() => actions.showSettings.value, (visible) => {
   if (visible) {
     actions.showSettingsVisible.value = true
@@ -360,18 +341,9 @@ watch(() => actions.showSettings.value, (visible) => {
   }
 })
 
-// ─── Inspect panel state ────────────────────────────────────────────────────
+// ─── Inspect panel ──────────────────────────────────────────────────────────
 
-const showInspect = ref(false)
 const inspectedElement = ref<HTMLElement | null>(null)
-
-/** Exit measurement mode if active (called by all other mode toggles) */
-function exitMeasurementIfActive() {
-  if (isMeasurementMode.value) {
-    measurementMode.setToolMode('select')
-    setMode('annotate')
-  }
-}
 
 // MeasurementOverlay ref — wired to composable's overlayRef
 const measurementOverlayRef = ref<InstanceType<typeof MeasurementOverlay> | null>(null)
@@ -379,47 +351,15 @@ watch(measurementOverlayRef, (el) => {
   measurementMode.overlayRef.value = el?.$el ?? null
 })
 
-const showHistory = ref(false)
-const showMore = ref(false)
-const showMeasureShortcuts = ref(false)
+// ─── Toolbar popovers ───────────────────────────────────────────────────────
 
-/** Close all toolbar popovers and overlay modes except the one being toggled */
-function closeOtherPopovers(except?: string) {
-  if (except !== 'settings') actions.showSettings.value = false
-  if (except !== 'history') showHistory.value = false
-  if (except !== 'inspect') showInspect.value = false
-  if (except !== 'more') showMore.value = false
-  if (except !== 'measure-shortcuts') showMeasureShortcuts.value = false
-  if (except !== 'design' && design.isDesignMode.value) design.closeDesignMode()
-  if (except !== 'draw' && draw.isDrawMode.value) draw.isDrawMode.value = false
-  if (except !== 'measurement') exitMeasurementIfActive()
-}
+const popovers = useToolbarPopovers({
+  showSettings: actions.showSettings,
+  closeDesignMode: () => { if (design.isDesignMode.value) design.closeDesignMode() },
+  closeDrawMode: () => { if (draw.isDrawMode.value) draw.isDrawMode.value = false },
+  exitMeasurementIfActive,
+})
 
-function handleToolbarToggleSettings() {
-  closeOtherPopovers('settings')
-  actions.showSettings.value = !actions.showSettings.value
-}
-
-function handleToolbarToggleHistory() {
-  closeOtherPopovers('history')
-  showHistory.value = !showHistory.value
-}
-
-function handleToolbarToggleMore() {
-  closeOtherPopovers('more')
-  showMore.value = !showMore.value
-}
-
-function handleToolbarToggleMeasureShortcuts() {
-  // Only close other popovers, keep measurement mode alive (shortcuts is a sub-popover)
-  actions.showSettings.value = false
-  showHistory.value = false
-  showInspect.value = false
-  showMore.value = false
-  showMeasureShortcuts.value = !showMeasureShortcuts.value
-}
-
-/** Restore annotations from a history snapshot — replaces current annotations */
 function handleHistoryRestore(id: string) {
   const snapshot = annotationHistory.getHistoryAnnotations(id)
   if (!snapshot || snapshot.length === 0) return
@@ -428,13 +368,7 @@ function handleHistoryRestore(id: string) {
   annotationHistory.currentEntryId.value = id
 }
 
-function handleToolbarToggleInspect() {
-  closeOtherPopovers('inspect')
-  showInspect.value = !showInspect.value
-}
-
-
-// Entrance animation (React 687-693)
+// Entrance animation
 onMounted(() => {
   if (!hasPlayedEntranceAnimation) {
     showEntranceAnimation.value = true
@@ -443,7 +377,7 @@ onMounted(() => {
   }
 })
 
-// Demo mode (React 1144-1195)
+// Demo mode
 onMounted(() => {
   if (!props.enableDemoMode || !props.demoAnnotations?.length) return
   if (annotations.value.length > 0) return
@@ -479,7 +413,7 @@ onMounted(() => {
   onUnmounted(() => { timeoutIds.forEach(clearTimeout) })
 })
 
-// Reset state when deactivating (React 1770-1784)
+// Reset state when deactivating
 watch(isActive, (active) => {
   if (!active) {
     pendingAnnotation.value = null
@@ -487,15 +421,14 @@ watch(isActive, (active) => {
     actions.editingTargetElement.value = null
     actions.editingTargetElements.value = []
     actions.showSettings.value = false
-    showInspect.value = false
+    popovers.showInspect.value = false
     pendingMultiSelectCount.value = 0
     if (isFrozen.value) setFrozen(false)
   }
 })
 
-// Re-apply stored CSS changes from annotations on mount (survives page refresh)
+// Re-apply stored CSS changes from annotations on mount
 onMounted(() => {
-  // Delay to ensure page content is fully rendered
   originalSetTimeout(() => {
     for (const annotation of annotations.value) {
       if (!annotation.cssChanges?.length || !annotation.cssSelector) continue
@@ -554,8 +487,8 @@ useKeyboardShortcuts({
   clearAll: actions.clearAll,
   sendToWebhook: actions.sendToWebhook,
   cancelAnnotation: actions.cancelAnnotation,
-  toggleInspect: handleToolbarToggleInspect,
-  showInspect,
+  toggleInspect: popovers.toggleInspect,
+  showInspect: popovers.showInspect,
   isMeasurementMode,
   toggleMeasurementMode,
   measurementGuideSubMode,
@@ -566,7 +499,7 @@ useKeyboardShortcuts({
   clearMeasurements: measurementMode.clearAll,
 })
 
-// ─── Modifiers tracking for cmd+shift multi-select (React 2080-2123) ─────────
+// ─── Modifier tracking for cmd+shift multi-select ────────────────────────────
 
 useModifierTracking({
   isActive,
@@ -581,35 +514,23 @@ useModifierTracking({
   },
 })
 
-// ─── CSS changes for editing popup — prefer live changes from control panel, fall back to stored ───
+// CSS changes for editing popup — prefer live changes from control panel, fall back to stored
 const editingCssChanges = computed(() => {
-  // If live changes are available from the control panel, use those
-  if (props.cssChanges && props.cssChanges.length > 0) {
-    return props.cssChanges
-  }
-  // Otherwise fall back to stored changes on the annotation
+  if (props.cssChanges && props.cssChanges.length > 0) return props.cssChanges
   return actions.editingAnnotation.value?.cssChanges
 })
 
-// ─── Overlay interaction (inlined from AgentationOverlay — matches React's flat structure) ───
+// ─── Overlay interaction (drag-select, hover, multi-select pending) ──────────
 
-// Popup refs for shake animation
-const pendingPopupRef = ref<InstanceType<typeof AnnotationPopup> | null>(null)
-const editingPopupRef = ref<InstanceType<typeof AnnotationPopup> | null>(null)
-
+const overlayRef = ref<InstanceType<typeof AgentationOverlay> | null>(null)
 const hoverInfo = ref<HoverInfo | null>(null)
 const hoverPosition = ref({ x: 0, y: 0 })
 
-// When annotation is cancelled/submitted, clear inspected element back to empty state
 watch(() => actions.editingAnnotation.value, (val, oldVal) => {
-  if (!val && oldVal) {
-    inspectedElement.value = null
-  }
+  if (!val && oldVal) inspectedElement.value = null
 })
 watch(pendingAnnotation, (val, oldVal) => {
-  if (!val && oldVal) {
-    inspectedElement.value = null
-  }
+  if (!val && oldVal) inspectedElement.value = null
 })
 
 const {
@@ -632,9 +553,8 @@ const {
   isBlockingInteractions: () => isActive.value && settings.value.blockInteractions,
   hasPopup: () => !isMeasurementMode.value && (!!pendingAnnotation.value || !!actions.editingAnnotation.value),
   onShakePopup: () => {
-    if (isMeasurementMode.value) return // no popup shake in measurement mode
-    pendingPopupRef.value?.shake?.()
-    editingPopupRef.value?.shake?.()
+    if (isMeasurementMode.value) return
+    overlayRef.value?.shake()
   },
   getScrollY: () => scrollY.value,
   getVueMode: () => {
@@ -644,8 +564,6 @@ const {
   onHover: (info) => { hoverInfo.value = info },
   onHoverPosition: (x, y) => { hoverPosition.value = { x, y } },
   onClickElement: (pending) => {
-    // Measurement mode handles its own pointer events via MeasurementOverlay
-    // Capture target for inspect — but clear on multi-select (not supported)
     if (pending.isMultiSelect) {
       inspectedElement.value = null
     } else if (pending.targetElement) {
@@ -659,15 +577,13 @@ watch(
   () => pendingMultiSelectElements.value.length,
   (count) => {
     pendingMultiSelectCount.value = count
-    // Clear inspected element during multi-select (keep panel open for message)
-    if (count > 0) {
-      inspectedElement.value = null
-    }
+    if (count > 0) inspectedElement.value = null
   },
   { immediate: true },
 )
 
-// Overlay computed — annotations visible as markers (excludes placement/rearrange kinds)
+// ─── Visible/exiting annotations & overlay-derived state ─────────────────────
+
 const visibleAnnotations = computed(() =>
   annotations.value.filter(
     (a) =>
@@ -712,97 +628,14 @@ const dragRectCssStyle = computed((): CSSProperties => {
   return { transform: `translate(${r.x}px, ${r.y}px)`, width: `${r.width}px`, height: `${r.height}px` }
 })
 
-// Overlay helper functions
-function popupStyle(markerXPct: number, markerYAbs: number, isFixed: boolean): CSSProperties {
-  const markerY = isFixed ? markerYAbs : markerYAbs - scrollY.value
-  const centeredLeft = Math.max(160, Math.min(window.innerWidth - 160, (markerXPct / 100) * window.innerWidth))
-  const posY: CSSProperties =
-    markerY > window.innerHeight - 290
-      ? { bottom: `${window.innerHeight - markerY + 20}px` }
-      : { top: `${markerY + 20}px` }
-  return { left: `${centeredLeft}px`, ...posY }
-}
-function markerTooltipStyle(annotation: Annotation): CSSProperties {
-  const markerX = (annotation.x / 100) * window.innerWidth
-  const result: CSSProperties = {}
-  const spaceBelow = window.innerHeight - annotation.y - 22 - 10
-  if (spaceBelow < 80) { result.top = 'auto'; result.bottom = 'calc(100% + 10px)' }
-  const tooltipMaxWidth = 200
-  const centerX = markerX - tooltipMaxWidth / 2
-  if (centerX < 10) { result.left = `calc(50% + ${10 - centerX}px)` }
-  else if (centerX + tooltipMaxWidth > window.innerWidth - 10) { result.left = `calc(50% - ${centerX + tooltipMaxWidth - (window.innerWidth - 10)}px)` }
-  return result
-}
-function popupAccentColor(isMulti?: boolean): string {
-  return isMulti ? 'var(--agentation-color-green)' : 'var(--agentation-color-accent)'
-}
-function bbViewportStyle(bb: { x: number; y: number; width: number; height: number }, isFixed: boolean): CSSProperties {
-  return { left: `${bb.x}px`, top: `${isFixed ? bb.y : bb.y - scrollY.value}px`, width: `${bb.width}px`, height: `${bb.height}px` }
-}
-function multiBbViewportStyle(bb: { x: number; y: number; width: number; height: number }): CSSProperties {
-  return { left: `${bb.x}px`, top: `${bb.y - scrollY.value}px`, width: `${bb.width}px`, height: `${bb.height}px` }
-}
-function isInDocument(el: HTMLElement | null | undefined): el is HTMLElement {
-  return !!el && document.contains(el)
-}
-function liveRect(el: HTMLElement | null | undefined): DOMRect | null {
-  return isInDocument(el) ? el.getBoundingClientRect() : null
-}
-function elementRectStyle(el: HTMLElement): CSSProperties {
-  const r = el.getBoundingClientRect()
-  return { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` }
+function setDragRect(el: HTMLDivElement | null) {
+  dragRectRef.value = el
 }
 
-// originRect snap animation — outlines transition from drag rect to element positions
-const originAnimationPhase = ref<'origin' | 'target'>('target')
-let originAnimationFrame: number | null = null
-watch(selectionOriginRect, (val) => {
-  if (val) {
-    originAnimationPhase.value = 'origin'
-    if (originAnimationFrame) cancelAnimationFrame(originAnimationFrame)
-    originAnimationFrame = requestAnimationFrame(() => {
-      originAnimationPhase.value = 'target'
-      originAnimationFrame = null
-    })
-  }
-})
-const ORIGIN_TRANSITION_MS = 140
-function pendingMultiSelectStyle(el: HTMLElement): CSSProperties {
-  const origin = selectionOriginRect.value
-  if (origin && originAnimationPhase.value === 'origin') {
-    // Start at drag rect position
-    return {
-      left: `${origin.x}px`,
-      top: `${origin.y}px`,
-      width: `${origin.width}px`,
-      height: `${origin.height}px`,
-      transition: `left ${ORIGIN_TRANSITION_MS}ms ease, top ${ORIGIN_TRANSITION_MS}ms ease, width ${ORIGIN_TRANSITION_MS}ms ease, height ${ORIGIN_TRANSITION_MS}ms ease`,
-    }
-  }
-  const base = elementRectStyle(el)
-  if (origin) {
-    // Transitioning to target — keep transition property
-    return {
-      ...base,
-      transition: `left ${ORIGIN_TRANSITION_MS}ms ease, top ${ORIGIN_TRANSITION_MS}ms ease, width ${ORIGIN_TRANSITION_MS}ms ease, height ${ORIGIN_TRANSITION_MS}ms ease`,
-    }
-  }
-  return base
-}
-function multiSelectItemStyle(el: HTMLElement, totalCount: number): CSSProperties {
-  const r = el.getBoundingClientRect()
-  const base: CSSProperties = { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` }
-  if (totalCount <= 1) {
-    return { ...base, borderColor: 'color-mix(in srgb, var(--agentation-color-accent) 60%, transparent)', backgroundColor: 'color-mix(in srgb, var(--agentation-color-accent) 5%, transparent)' }
-  }
-  return base
-}
-function dragHighlightStyle(rect: { x: number; y: number; width: number; height: number }): CSSProperties {
-  return { transform: `translate(${rect.x}px, ${rect.y}px)`, width: `${rect.width}px`, height: `${rect.height}px` }
-}
-function singleOutlineAccentStyle(): CSSProperties {
-  return { borderColor: 'color-mix(in srgb, var(--agentation-color-accent) 60%, transparent)', backgroundColor: 'color-mix(in srgb, var(--agentation-color-accent) 5%, transparent)' }
-}
+// Style helpers + origin animation (single instance — owns the watcher)
+const overlayStylesApi = useOverlayStyles({ scrollY, selectionOriginRect })
+
+// ─── Marker hover/click ─────────────────────────────────────────────────────
 
 function handleMarkerHoverFromOverlay(annotation: Annotation | null) {
   if (annotation && !actions.isRecentlyAdded(annotation.id)) {
@@ -817,7 +650,6 @@ function handleMarkerClick(annotation: Annotation) {
     actions.deleteAnnotation(annotation.id)
   } else {
     actions.startEditAnnotation(annotation)
-    // Wire element to inspect — use stored ref or resolve from bounding box
     if (annotation.targetElement) {
       inspectedElement.value = annotation.targetElement
     } else if (actions.editingTargetElement.value) {
@@ -826,227 +658,45 @@ function handleMarkerClick(annotation: Annotation) {
   }
 }
 
-// ─── Toolbar event handlers ──────────────────────────────────────────────────
+// ─── Toolbar mode toggles (popover-aware) ────────────────────────────────────
 
 function handleToolbarToggleDesignMode() {
-  closeOtherPopovers('design')
+  popovers.closeOtherPopovers('design')
   if (pendingAnnotation.value) actions.cancelAnnotation()
   design.toggleDesignMode()
 }
 
 function handleToolbarToggleDrawMode() {
-  closeOtherPopovers('draw')
+  popovers.closeOtherPopovers('draw')
   draw.isDrawMode.value = !draw.isDrawMode.value
 }
 
-// ─── Design palette handlers (React 3856-3983) ──────────────────────────────
+// ─── Cross-overlay drag coordination ─────────────────────────────────────────
 
-function handleDetectSections() {
-  const sections = detectPageSections()
-  const existing = design.rearrangeState.value?.sections ?? []
-  const existingSelectors = new Set(existing.map(s => s.selector))
-  const newSections = sections.filter(s => !existingSelectors.has(s.selector))
-  const merged = [...existing, ...newSections]
-  const mergedOrder = [
-    ...(design.rearrangeState.value?.originalOrder ?? []),
-    ...newSections.map(s => s.id),
-  ]
-  design.rearrangeState.value = {
-    sections: merged,
-    originalOrder: mergedOrder,
-    detectedAt: Date.now(),
-  }
-}
+const coordinator = useDesignRearrangeCoordinator({
+  designPlacements: design.designPlacements,
+  rearrangeState: design.rearrangeState,
+  designDeselectSignal: design.designDeselectSignal,
+  rearrangeDeselectSignal: design.rearrangeDeselectSignal,
+})
 
-function handleClearDesignPlacements() {
-  design.designClearSignal.value += 1
-  design.rearrangeClearSignal.value += 1
-  setTimeout(() => {
-    design.rearrangeState.value = {
-      sections: [],
-      originalOrder: [],
-      detectedAt: Date.now(),
-    }
-  }, 200)
-}
+// ─── Design palette actions ──────────────────────────────────────────────────
 
-function handleWireframeStartOver() {
-  design.designClearSignal.value += 1
-  design.rearrangeState.value = { sections: [], originalOrder: [], detectedAt: Date.now() }
-  design.wireframePurpose.value = ''
-  design.resetStashes()
-  clearWireframeState(pathname)
-}
+const palette = useDesignPaletteActions({
+  pathname,
+  designPlacements: design.designPlacements,
+  rearrangeState: design.rearrangeState,
+  blankCanvas: design.blankCanvas,
+  wireframePurpose: design.wireframePurpose,
+  activeDesignComponent: design.activeDesignComponent,
+  designClearSignal: design.designClearSignal,
+  rearrangeClearSignal: design.rearrangeClearSignal,
+  designDeselectSignal: design.designDeselectSignal,
+  resetStashes: design.resetStashes,
+  clearDesignSelection: () => { coordinator.designSelectedIds.value = new Set() },
+})
 
-function handlePaletteDragStart(type: string, e: MouseEvent) {
-  e.preventDefault()
-  const componentType = type as import('../utils/design-mode-types').ComponentType
-  const def = DEFAULT_SIZES[componentType]
-  let preview: HTMLDivElement | null = null
-  let didDrag = false
-  const startX = e.clientX
-  const startY = e.clientY
-
-  const toolbar = (e.target as HTMLElement).closest('[data-feedback-toolbar]')
-  const toolbarTop = toolbar?.getBoundingClientRect().top ?? window.innerHeight
-
-  const onMove = (ev: MouseEvent) => {
-    const dx = ev.clientX - startX
-    const dy = ev.clientY - startY
-
-    if (!didDrag && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
-      didDrag = true
-      preview = document.createElement('div')
-      preview.className = `${designStyles.dragPreview}${design.blankCanvas.value ? ` ${designStyles.dragPreviewWireframe}` : ''}`
-      document.body.appendChild(preview)
-    }
-
-    if (!preview) return
-
-    const dist = Math.max(0, toolbarTop - ev.clientY)
-    const progress = Math.min(1, dist / 180)
-    const eased = 1 - Math.pow(1 - progress, 2)
-
-    const minW = 28
-    const minH = 20
-    const maxW = Math.min(140, def.width * 0.18)
-    const maxH = Math.min(90, def.height * 0.18)
-    const w = minW + (maxW - minW) * eased
-    const h = minH + (maxH - minH) * eased
-
-    preview.style.width = `${w}px`
-    preview.style.height = `${h}px`
-    preview.style.left = `${ev.clientX - w / 2}px`
-    preview.style.top = `${ev.clientY - h / 2}px`
-    preview.style.opacity = `${0.5 + 0.5 * eased}`
-    preview.textContent = eased > 0.25 ? type : ''
-  }
-
-  const onUp = (ev: MouseEvent) => {
-    window.removeEventListener('mousemove', onMove)
-    window.removeEventListener('mouseup', onUp)
-    if (preview) document.body.removeChild(preview)
-
-    if (didDrag) {
-      const w = def.width
-      const h = def.height
-      const scrollY = window.scrollY
-      const x = Math.max(0, ev.clientX - w / 2)
-      const y = Math.max(0, ev.clientY + scrollY - h / 2)
-      const placement: DesignPlacementType = {
-        id: `dp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        type: componentType,
-        x,
-        y,
-        width: w,
-        height: h,
-        scrollY,
-        timestamp: Date.now(),
-      }
-      design.designPlacements.value = [...design.designPlacements.value, placement]
-      design.activeDesignComponent.value = null
-      designSelectedIds.value = new Set()
-      design.designDeselectSignal.value += 1
-    }
-  }
-
-  window.addEventListener('mousemove', onMove)
-  window.addEventListener('mouseup', onUp)
-}
-
-// ─── Cross-overlay drag coordination (React 4062-4171) ───────────────────────
-
-const designSelectedIds = ref<Set<string>>(new Set())
-const rearrangeSelectedIds = ref<Set<string>>(new Set())
-let crossDragStart: Map<string, { x: number; y: number }> | null = null
-
-function handleDesignSelectionChange(ids: Set<string>, isShift: boolean) {
-  designSelectedIds.value = ids
-  if (!isShift) {
-    rearrangeSelectedIds.value = new Set()
-    design.rearrangeDeselectSignal.value += 1
-  }
-}
-
-function handleDesignDragMove(dx: number, dy: number) {
-  const selIds = rearrangeSelectedIds.value
-  if (!selIds.size || !design.rearrangeState.value) return
-  if (!crossDragStart) {
-    crossDragStart = new Map()
-    for (const s of design.rearrangeState.value.sections) {
-      if (selIds.has(s.id)) crossDragStart.set(s.id, { x: s.currentRect.x, y: s.currentRect.y })
-    }
-  }
-  for (const s of design.rearrangeState.value.sections) {
-    if (!selIds.has(s.id)) continue
-    const outlineEl = document.querySelector(`[data-rearrange-section="${s.id}"]`) as HTMLElement | null
-    if (outlineEl) outlineEl.style.transform = `translate(${dx}px, ${dy}px)`
-  }
-}
-
-function handleDesignDragEnd(dx: number, dy: number, committed: boolean) {
-  const selIds = rearrangeSelectedIds.value
-  const starts = crossDragStart
-  crossDragStart = null
-  if (!selIds.size || !design.rearrangeState.value || !starts) return
-  for (const id of selIds) {
-    const el = document.querySelector(`[data-rearrange-section="${id}"]`) as HTMLElement | null
-    if (el) el.style.transform = ''
-  }
-  if (committed) {
-    design.rearrangeState.value = {
-      ...design.rearrangeState.value,
-      sections: design.rearrangeState.value.sections.map(s => {
-        const start = starts.get(s.id)
-        if (!start) return s
-        return { ...s, currentRect: { ...s.currentRect, x: Math.max(0, start.x + dx), y: Math.max(0, start.y + dy) } }
-      }),
-    }
-  }
-}
-
-function handleRearrangeSelectionChange(ids: Set<string>, isShift: boolean) {
-  rearrangeSelectedIds.value = ids
-  if (!isShift) {
-    designSelectedIds.value = new Set()
-    design.designDeselectSignal.value += 1
-  }
-}
-
-function handleRearrangeDragMove(dx: number, dy: number) {
-  const selIds = designSelectedIds.value
-  if (!selIds.size) return
-  if (!crossDragStart) {
-    crossDragStart = new Map()
-    for (const p of design.designPlacements.value) {
-      if (selIds.has(p.id)) crossDragStart.set(p.id, { x: p.x, y: p.y })
-    }
-  }
-  for (const id of selIds) {
-    const el = document.querySelector(`[data-design-placement="${id}"]`) as HTMLElement | null
-    if (el) el.style.transform = `translate(${dx}px, ${dy}px)`
-  }
-}
-
-function handleRearrangeDragEnd(dx: number, dy: number, committed: boolean) {
-  const selIds = designSelectedIds.value
-  const starts = crossDragStart
-  crossDragStart = null
-  if (!selIds.size || !starts) return
-  for (const id of selIds) {
-    const el = document.querySelector(`[data-design-placement="${id}"]`) as HTMLElement | null
-    if (el) el.style.transform = ''
-  }
-  if (committed) {
-    design.designPlacements.value = design.designPlacements.value.map(p => {
-      const start = starts.get(p.id)
-      if (!start) return p
-      return { ...p, x: Math.max(0, start.x + dx), y: Math.max(0, start.y + dy) }
-    })
-  }
-}
-
-// ─── Provide state to children ───────────────────────────────────────────────
+// ─── Provide state to children (extension API) ───────────────────────────────
 
 provide(AGENTATION_KEY, {
   mode,
@@ -1060,22 +710,9 @@ provide(AGENTATION_KEY, {
   inspectors: props.inspectors,
 })
 
-// ─── Portal event blocking (React 355-367) ──────────────────────────────────
+// ─── Portal event isolation ──────────────────────────────────────────────────
 
-const portalRef = ref<HTMLDivElement | null>(null)
-
-onMounted(() => {
-  const stop = (e: Event) => {
-    if (portalRef.value?.contains(e.target as Node)) {
-      e.stopPropagation()
-    }
-  }
-  const events = ['mousedown', 'click', 'pointerdown'] as const
-  events.forEach(evt => document.body.addEventListener(evt, stop))
-  onUnmounted(() => {
-    events.forEach(evt => document.body.removeEventListener(evt, stop))
-  })
-})
+const { portalRef } = usePortalEventIsolation()
 </script>
 
 <template>
@@ -1112,10 +749,10 @@ onMounted(() => {
         @toggle-markers="showMarkers = !showMarkers"
         @toggle-design-mode="handleToolbarToggleDesignMode"
         @toggle-draw-mode="handleToolbarToggleDrawMode"
-        @toggle-settings="handleToolbarToggleSettings"
-        :show-inspect="showInspect"
+        @toggle-settings="popovers.toggleSettings"
+        :show-inspect="popovers.showInspect.value"
         :inspected-element="inspectedElement"
-        @toggle-inspect="handleToolbarToggleInspect"
+        @toggle-inspect="popovers.toggleInspect"
         @copy="actions.copyOutput"
         @send="actions.sendToWebhook"
         @clear="actions.clearAll"
@@ -1135,12 +772,12 @@ onMounted(() => {
         :is-measurement-mode="isMeasurementMode"
         :measurement-guide-sub-mode="measurementGuideSubMode"
         @toggle-measurement-mode="toggleMeasurementMode"
-        :show-history="showHistory"
-        :show-more="showMore"
-        :show-measure-shortcuts="showMeasureShortcuts"
-        @toggle-history="handleToolbarToggleHistory"
-        @toggle-more="handleToolbarToggleMore"
-        @toggle-measure-shortcuts="handleToolbarToggleMeasureShortcuts"
+        :show-history="popovers.showHistory.value"
+        :show-more="popovers.showMore.value"
+        :show-measure-shortcuts="popovers.showMeasureShortcuts.value"
+        @toggle-history="popovers.toggleHistory"
+        @toggle-more="popovers.toggleMore"
+        @toggle-measure-shortcuts="popovers.toggleMeasureShortcuts"
         :annotation-history="annotationHistory.history.value"
         :annotation-count="annotations.length"
         @history-copy="annotationHistory.copyFromHistory"
@@ -1148,7 +785,7 @@ onMounted(() => {
         @history-delete="annotationHistory.deleteHistoryItem"
         @history-clear="annotationHistory.clearHistory"
       >
-        <!-- Layout Mode Palette (React 3852-3984) — must be inside toolbar for CSS positioning -->
+        <!-- Layout Mode Palette — must be inside toolbar for CSS positioning -->
         <DesignPalette
           :visible="design.isDesignMode.value && isActive"
           :active-type="design.activeDesignComponent.value"
@@ -1158,218 +795,115 @@ onMounted(() => {
           :placement-count="design.designPlacements.value.length"
           :blank-canvas="design.blankCanvas.value"
           :wireframe-purpose="design.wireframePurpose.value"
-          :on-detect-sections="handleDetectSections"
+          :on-detect-sections="palette.detectSections"
           @select="(type) => {
             design.activeDesignComponent.value =
               design.activeDesignComponent.value === type ? null : type
           }"
-          @clear-placements="handleClearDesignPlacements"
+          @clear-placements="palette.clearDesignPlacements"
           @update:blank-canvas="(on) => design.toggleBlankCanvas(on)"
           @update:wireframe-purpose="(p) => { design.wireframePurpose.value = p }"
-          @drag-start="handlePaletteDragStart"
+          @drag-start="palette.paletteDragStart"
         />
 
         <!-- Inspect panel slot — forwarded from Agentation's own #inspect-panel slot -->
         <template #inspect-panel>
-          <slot name="inspect-panel" :is-open="showInspect" :element="inspectedElement" :close="() => { showInspect = false }" :is-multi-select="pendingMultiSelectElements.length > 0 || !!pendingAnnotation?.isMultiSelect" :toolbar-near-bottom="isToolbarNearBottom" />
+          <slot
+            name="inspect-panel"
+            :is-open="popovers.showInspect.value"
+            :element="inspectedElement"
+            :close="() => { popovers.showInspect.value = false }"
+            :is-multi-select="pendingMultiSelectElements.length > 0 || !!pendingAnnotation?.isMultiSelect"
+            :toolbar-near-bottom="isToolbarNearBottom"
+          />
         </template>
       </AgentationToolbar>
 
-      <!-- Measurement boxes rendered at same level as DesignMode, not wrapped -->
-
-      <!-- Markers layer (React 4183-4223) — rendered BEFORE overlay, flat sibling -->
-      <div :class="toolbarStyles.markersLayer" data-feedback-toolbar>
-        <template v-if="markers.markersVisible.value">
-          <AnnotationMarker
-            v-for="(annotation, layerIdx) in visibleAnnotations.filter(a => !a.isFixed)"
-            :key="annotation.id"
-            variant="marker"
-            :annotation="annotation"
-            :global-index="visibleAnnotations.findIndex(a => a.id === annotation.id)"
-            :layer-index="layerIdx"
-            :layer-size="visibleAnnotations.filter(a => !a.isFixed).length"
-            :is-exiting="markers.markersExiting.value"
-            :is-clearing="actions.isClearing.value"
-            :is-animated="actions.animatedMarkers.value.has(annotation.id)"
-            :is-hovered="!markers.markersExiting.value && actions.hoveredMarkerId.value === annotation.id"
-            :is-deleting="actions.deletingMarkerId.value === annotation.id"
-            :is-editing-any="!!actions.editingAnnotation.value"
-            :renumber-from="actions.renumberFrom.value"
-            :marker-click-behavior="settings.markerClickBehavior"
-            :tooltip-style="markerTooltipStyle(annotation)"
-            @hover-enter="handleMarkerHoverFromOverlay"
-            @hover-leave="handleMarkerHoverFromOverlay(null)"
-            @marker-click="handleMarkerClick"
-          />
-          <AnnotationMarker
-            v-for="annotation in exitingAnnotationsList.filter(a => !a.isFixed)"
-            :key="`exit-${annotation.id}`"
-            variant="exiting"
-            :annotation="annotation"
-            :is-multi="annotation.isMultiSelect"
-          />
-        </template>
-      </div>
-
-      <!-- Fixed markers layer (React 4225-4265) -->
-      <div :class="toolbarStyles.fixedMarkersLayer" data-feedback-toolbar>
-        <template v-if="markers.markersVisible.value">
-          <AnnotationMarker
-            v-for="(annotation, layerIdx) in visibleAnnotations.filter(a => a.isFixed)"
-            :key="annotation.id"
-            variant="marker"
-            :annotation="annotation"
-            :global-index="visibleAnnotations.findIndex(a => a.id === annotation.id)"
-            :layer-index="layerIdx"
-            :layer-size="visibleAnnotations.filter(a => a.isFixed).length"
-            :is-exiting="markers.markersExiting.value"
-            :is-clearing="actions.isClearing.value"
-            :is-animated="actions.animatedMarkers.value.has(annotation.id)"
-            :is-hovered="!markers.markersExiting.value && actions.hoveredMarkerId.value === annotation.id"
-            :is-deleting="actions.deletingMarkerId.value === annotation.id"
-            :is-editing-any="!!actions.editingAnnotation.value"
-            :renumber-from="actions.renumberFrom.value"
-            :marker-click-behavior="settings.markerClickBehavior"
-            :tooltip-style="markerTooltipStyle(annotation)"
-            @hover-enter="handleMarkerHoverFromOverlay"
-            @hover-leave="handleMarkerHoverFromOverlay(null)"
-            @marker-click="handleMarkerClick"
-          />
-          <AnnotationMarker
-            v-for="annotation in exitingAnnotationsList.filter(a => a.isFixed)"
-            :key="`exit-fixed-${annotation.id}`"
-            variant="exiting"
-            :annotation="annotation"
-            :fixed="true"
-            :is-multi="annotation.isMultiSelect"
-          />
-        </template>
-      </div>
-
-      <!-- Interactive overlay (React 4268-4278) — NO event handlers, pointer-events:none via CSS -->
-      <div
-        v-if="isActive"
-        :class="toolbarStyles.overlay"
-        :style="overlayStyle"
-        data-feedback-toolbar
-      >
-        <div v-if="showHoverHighlight" :class="[toolbarStyles.hoverHighlight, toolbarStyles.enter]" :style="hoverHighlightStyle" />
-        <div v-if="hoverInfo && !pendingAnnotation && !isScrolling && !overlayDragging" :class="[toolbarStyles.hoverTooltip, toolbarStyles.enter]" :style="hoverTooltipStyle">
-          <div v-if="hoverInfo.vueComponents" :class="toolbarStyles.hoverReactPath">{{ hoverInfo.vueComponents }}</div>
-          <div :class="toolbarStyles.hoverElementName">{{ hoverInfo.elementName }}</div>
-        </div>
-        <template v-for="(item, idx) in pendingMultiSelectElements" :key="`ms-${idx}`">
-          <div v-if="isInDocument(item.element)" :class="[pendingMultiSelectElements.length > 1 ? toolbarStyles.multiSelectOutline : toolbarStyles.singleSelectOutline, toolbarStyles.enter]" :style="multiSelectItemStyle(item.element, pendingMultiSelectElements.length)" />
-        </template>
-        <template v-if="hoveredAnnotation && !pendingAnnotation">
-          <template v-if="hoveredAnnotation.elementBoundingBoxes?.length">
-            <template v-if="actions.hoveredTargetElements.value.length > 0">
-              <div v-for="(el, idx) in actions.hoveredTargetElements.value.filter(isInDocument)" :key="`hover-live-${idx}`" :class="[toolbarStyles.multiSelectOutline, toolbarStyles.enter]" :style="elementRectStyle(el)" />
-            </template>
-            <template v-else>
-              <div v-for="(bb, idx) in hoveredAnnotation.elementBoundingBoxes" :key="`hover-stored-${idx}`" :class="[toolbarStyles.multiSelectOutline, toolbarStyles.enter]" :style="multiBbViewportStyle(bb)" />
-            </template>
-          </template>
-          <template v-else-if="hoveredAnnotation.boundingBox">
-            <div :class="[hoveredAnnotation.isMultiSelect ? toolbarStyles.multiSelectOutline : toolbarStyles.singleSelectOutline, toolbarStyles.enter]" :style="{ ...(liveRect(actions.hoveredTargetElement.value) ? elementRectStyle(actions.hoveredTargetElement.value!) : bbViewportStyle(hoveredAnnotation.boundingBox, !!hoveredAnnotation.isFixed)), ...(hoveredAnnotation.isMultiSelect ? {} : singleOutlineAccentStyle()) }" />
-          </template>
-        </template>
-        <template v-if="pendingAnnotation">
-          <template v-if="pendingAnnotation.multiSelectElements?.length">
-            <div v-for="(el, idx) in pendingAnnotation.multiSelectElements.filter(isInDocument)" :key="`pending-multi-${idx}`" :class="[toolbarStyles.multiSelectOutline, actions.pendingExiting.value ? toolbarStyles.exit : toolbarStyles.enter]" :style="pendingMultiSelectStyle(el)" />
-          </template>
-          <template v-else-if="liveRect(pendingAnnotation.targetElement)">
-            <div :class="[toolbarStyles.singleSelectOutline, actions.pendingExiting.value ? toolbarStyles.exit : toolbarStyles.enter]" :style="{ ...elementRectStyle(pendingAnnotation.targetElement!), ...singleOutlineAccentStyle() }" />
-          </template>
-          <template v-else-if="pendingAnnotation.boundingBox">
-            <div :class="[pendingAnnotation.isMultiSelect ? toolbarStyles.multiSelectOutline : toolbarStyles.singleSelectOutline, actions.pendingExiting.value ? toolbarStyles.exit : toolbarStyles.enter]" :style="{ ...bbViewportStyle(pendingAnnotation.boundingBox, !!pendingAnnotation.isFixed), ...(pendingAnnotation.isMultiSelect ? {} : singleOutlineAccentStyle()) }" />
-          </template>
-          <AnnotationMarker variant="pending" :pending-x="pendingAnnotation.x" :pending-y="pendingAnnotation.isFixed ? pendingAnnotation.y : pendingAnnotation.y - scrollY" :is-multi="pendingAnnotation.isMultiSelect" :is-exiting="actions.pendingExiting.value" />
-          <AnnotationPopup ref="pendingPopupRef" :element="pendingAnnotation.element" :selected-text="pendingAnnotation.selectedText" :computed-styles="pendingAnnotation.computedStylesObj" :css-changes="props.cssChanges" :placeholder="pendingAnnotation.element === 'Area selection' ? 'What should change in this area?' : pendingAnnotation.isMultiSelect ? 'Feedback for this group of elements...' : 'What should change?'" :is-exiting="actions.pendingExiting.value" :light-mode="!isDarkMode" :accent-color="popupAccentColor(pendingAnnotation.isMultiSelect)" :style="popupStyle(pendingAnnotation.x, pendingAnnotation.y, !!pendingAnnotation.isFixed)" @submit="actions.addAnnotation" @cancel="actions.cancelAnnotation" />
-        </template>
-        <template v-if="actions.editingAnnotation.value">
-          <template v-if="actions.editingAnnotation.value.elementBoundingBoxes?.length">
-            <template v-if="actions.editingTargetElements.value.length > 0">
-              <div v-for="(el, idx) in actions.editingTargetElements.value.filter(isInDocument)" :key="`edit-live-${idx}`" :class="[toolbarStyles.multiSelectOutline, toolbarStyles.enter]" :style="elementRectStyle(el)" />
-            </template>
-            <template v-else>
-              <div v-for="(bb, idx) in actions.editingAnnotation.value.elementBoundingBoxes" :key="`edit-multi-${idx}`" :class="[toolbarStyles.multiSelectOutline, toolbarStyles.enter]" :style="multiBbViewportStyle(bb)" />
-            </template>
-          </template>
-          <template v-else-if="actions.editingAnnotation.value.boundingBox">
-            <div :class="[actions.editingAnnotation.value.isMultiSelect ? toolbarStyles.multiSelectOutline : toolbarStyles.singleSelectOutline, toolbarStyles.enter]" :style="{ ...(liveRect(actions.editingTargetElement.value) ? elementRectStyle(actions.editingTargetElement.value!) : bbViewportStyle(actions.editingAnnotation.value.boundingBox, !!actions.editingAnnotation.value.isFixed)), ...(actions.editingAnnotation.value.isMultiSelect ? {} : singleOutlineAccentStyle()) }" />
-          </template>
-          <AnnotationPopup ref="editingPopupRef" :element="actions.editingAnnotation.value.element" :selected-text="actions.editingAnnotation.value.selectedText" :computed-styles="parseComputedStylesString(actions.editingAnnotation.value.computedStyles)" :css-changes="editingCssChanges" :initial-value="actions.editingAnnotation.value.comment" submit-label="Save" placeholder="Edit your feedback..." :show-delete="true" :is-exiting="actions.editExiting.value" :light-mode="!isDarkMode" :accent-color="popupAccentColor(actions.editingAnnotation.value.isMultiSelect)" :style="popupStyle(actions.editingAnnotation.value.x, actions.editingAnnotation.value.y, !!actions.editingAnnotation.value.isFixed)" @submit="actions.updateAnnotation" @cancel="actions.cancelEditAnnotation" @delete="() => actions.editingAnnotation.value && actions.deleteAnnotation(actions.editingAnnotation.value.id)" />
-        </template>
-        <div v-if="overlayDragging" ref="dragRectRef" :class="toolbarStyles.dragSelection" :style="dragRectCssStyle" />
-        <div v-if="overlayDragging" :class="toolbarStyles.highlightsContainer">
-          <div v-for="(rect, idx) in dragHighlightRects" :key="`drag-highlight-${idx}`" :class="toolbarStyles.selectedElementHighlight" :style="dragHighlightStyle(rect)" />
-        </div>
-      </div>
-
-      <!-- Blank canvas backdrop (React 4003-4010) -->
-      <div
-        v-if="design.isDesignMode.value || design.designOverlayExiting.value"
-        :class="[
-          designStyles.blankCanvas,
-          canvasReady ? designStyles.visible : '',
-          designInteracting ? designStyles.gridActive : '',
-        ]"
-        :style="{ '--canvas-opacity': String(canvasOpacity) } as Record<string, string>"
-        data-feedback-toolbar
+      <!-- Markers (normal + fixed layers) -->
+      <AgentationMarkers
+        :markers-visible="markers.markersVisible.value"
+        :visible-annotations="visibleAnnotations"
+        :exiting-annotations="exitingAnnotationsList"
+        :markers-exiting="markers.markersExiting.value"
+        :is-clearing="actions.isClearing.value"
+        :animated-markers="actions.animatedMarkers.value"
+        :hovered-marker-id="actions.hoveredMarkerId.value"
+        :deleting-marker-id="actions.deletingMarkerId.value"
+        :is-editing-any="!!actions.editingAnnotation.value"
+        :renumber-from="actions.renumberFrom.value"
+        :marker-click-behavior="settings.markerClickBehavior"
+        :marker-tooltip-style="overlayStylesApi.markerTooltipStyle"
+        @hover-enter="handleMarkerHoverFromOverlay"
+        @hover-leave="handleMarkerHoverFromOverlay(null)"
+        @marker-click="handleMarkerClick"
       />
 
-      <!-- Wireframe hint (React 4012-4045) -->
-      <div
-        v-if="design.isDesignMode.value && design.blankCanvas.value && canvasReady"
-        :class="designStyles.wireframeNotice"
-        data-feedback-toolbar
-      >
-        <div :class="designStyles.wireframeOpacityRow">
-          <span :class="designStyles.wireframeOpacityLabel">Toggle Opacity</span>
-          <input
-            type="range"
-            :class="designStyles.wireframeOpacitySlider"
-            min="0"
-            max="1"
-            step="0.01"
-            :value="canvasOpacity"
-            @input="canvasOpacity = Number(($event.target as HTMLInputElement).value)"
-          />
-        </div>
-        <div :class="designStyles.wireframeNoticeTitleRow">
-          <span :class="designStyles.wireframeNoticeTitle">Wireframe Mode</span>
-          <span :class="designStyles.wireframeNoticeDivider" />
-          <button
-            :class="designStyles.wireframeStartOver"
-            @click="handleWireframeStartOver"
-          >
-            Start Over
-          </button>
-        </div>
-        Drag components onto the canvas.<br />Copied output will only include the wireframed layout.
-      </div>
-
-      <!-- Layout mode overlay (React 4048-4114) -->
-      <DesignMode
-        v-if="design.isDesignMode.value || design.designOverlayExiting.value"
-        :placements="design.designPlacements.value"
-        :active-component="design.designOverlayExiting.value ? null : design.activeDesignComponent.value"
+      <!-- Hover/pending/editing overlay + drag-selection rect -->
+      <AgentationOverlay
+        ref="overlayRef"
+        :is-active="isActive"
+        :is-scrolling="isScrolling"
         :is-dark-mode="isDarkMode"
-        :exiting="design.designOverlayExiting.value"
-        :passthrough="!design.activeDesignComponent.value"
-        :extra-snap-rects="design.rearrangeState.value?.sections.map(s => s.currentRect)"
-        :deselect-signal="design.designDeselectSignal.value"
-        :clear-signal="design.designClearSignal.value"
-        :wireframe="design.blankCanvas.value"
+        :overlay-style="overlayStyle"
+        :show-hover-highlight="showHoverHighlight"
+        :hover-info="hoverInfo"
+        :hover-highlight-style="hoverHighlightStyle"
+        :hover-tooltip-style="hoverTooltipStyle"
+        :pending-multi-select-elements="pendingMultiSelectElements"
+        :hovered-annotation="hoveredAnnotation"
+        :hovered-target-element="actions.hoveredTargetElement.value"
+        :hovered-target-elements="actions.hoveredTargetElements.value"
+        :pending-annotation="pendingAnnotation"
+        :pending-exiting="actions.pendingExiting.value"
+        :css-changes="props.cssChanges"
+        :editing-annotation="actions.editingAnnotation.value"
+        :editing-target-element="actions.editingTargetElement.value"
+        :editing-target-elements="actions.editingTargetElements.value"
+        :edit-exiting="actions.editExiting.value"
+        :editing-css-changes="editingCssChanges"
+        :overlay-dragging="overlayDragging"
+        :set-drag-rect="setDragRect"
+        :drag-rect-style="dragRectCssStyle"
+        :drag-highlight-rects="dragHighlightRects"
+        :styles="overlayStylesApi"
+        :scroll-y="scrollY"
+        @pending-submit="actions.addAnnotation"
+        @pending-cancel="actions.cancelAnnotation"
+        @edit-submit="actions.updateAnnotation"
+        @edit-cancel="actions.cancelEditAnnotation"
+        @edit-delete="() => actions.editingAnnotation.value && actions.deleteAnnotation(actions.editingAnnotation.value.id)"
+      />
+
+      <!-- Blank canvas + wireframe + DesignMode + RearrangeOverlay -->
+      <AgentationDesignLayer
+        :is-design-mode="design.isDesignMode.value"
+        :design-overlay-exiting="design.designOverlayExiting.value"
+        :is-dark-mode="isDarkMode"
+        :canvas-ready="canvasReady"
+        :canvas-opacity="canvasOpacity"
+        :design-interacting="designInteracting"
+        :blank-canvas="design.blankCanvas.value"
+        :design-placements="design.designPlacements.value"
+        :active-design-component="design.activeDesignComponent.value"
+        :design-deselect-signal="design.designDeselectSignal.value"
+        :design-clear-signal="design.designClearSignal.value"
+        :rearrange-state="design.rearrangeState.value"
+        :rearrange-deselect-signal="design.rearrangeDeselectSignal.value"
+        :rearrange-clear-signal="design.rearrangeClearSignal.value"
+        @update:canvas-opacity="(v) => { canvasOpacity = v }"
+        @wireframe-start-over="palette.wireframeStartOver"
         @update:placements="(p) => { design.designPlacements.value = p }"
         @update:active-component="(t) => { design.activeDesignComponent.value = t }"
-        @interaction-change="(active: boolean) => { designInteracting = active }"
-        @selection-change="handleDesignSelectionChange"
-        @drag-move="handleDesignDragMove"
-        @drag-end="handleDesignDragEnd"
+        @design-interaction-change="(active) => { designInteracting = active }"
+        @design-selection-change="coordinator.handleDesignSelectionChange"
+        @design-drag-move="coordinator.handleDesignDragMove"
+        @design-drag-end="coordinator.handleDesignDragEnd"
         @annotate-placement="design.annotatePlacement"
         @clear-placement-annotation="design.clearPlacementAnnotation"
+        @update:rearrange-state="(s) => { design.rearrangeState.value = s }"
+        @rearrange-selection-change="coordinator.handleRearrangeSelectionChange"
+        @rearrange-drag-move="coordinator.handleRearrangeDragMove"
+        @rearrange-drag-end="coordinator.handleRearrangeDragEnd"
       />
 
       <!-- Measurement mode — full-viewport overlay with pointer handling -->
@@ -1408,23 +942,7 @@ onMounted(() => {
         @guide-pointerup="measurementMode.handleGuidePointerUp"
       />
 
-      <!-- Rearrange overlay (React 4118-4173) — alongside design overlay -->
-      <RearrangeOverlay
-        v-if="(design.isDesignMode.value || design.designOverlayExiting.value) && design.rearrangeState.value"
-        :rearrange-state="design.rearrangeState.value"
-        :is-dark-mode="isDarkMode"
-        :exiting="design.designOverlayExiting.value"
-        :blank-canvas="design.blankCanvas.value"
-        :extra-snap-rects="design.designPlacements.value.map(p => ({ x: p.x, y: p.y, width: p.width, height: p.height }))"
-        :deselect-signal="design.rearrangeDeselectSignal.value"
-        :clear-signal="design.rearrangeClearSignal.value"
-        @change="(state) => { design.rearrangeState.value = state }"
-        @selection-change="handleRearrangeSelectionChange"
-        @drag-move="handleRearrangeDragMove"
-        @drag-end="handleRearrangeDragEnd"
-      />
-
-      <!-- Draw canvas (React 4176-4181) -->
+      <!-- Draw canvas -->
       <DrawCanvas
         v-if="isActive"
         :is-draw-mode="draw.isDrawMode.value"
