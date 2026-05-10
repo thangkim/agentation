@@ -118,3 +118,34 @@ export type { CustomCssProperty, CustomPropertyType, RegisteredEntry } from './c
 
 // Types
 export type { CssChangeSummary } from './utils/generate-output'
+
+// =============================================================================
+// Adapter API (Phase 03A — Cloudflare D1 + Pages Functions)
+// =============================================================================
+
+export { createAgentationClient } from './sync/client-factory'
+export { CloudflareAdapter } from './sync/adapters/cloudflare-adapter'
+export {
+  AdapterNotConfigured,
+  AuthRequiredError,
+  PermissionDeniedError,
+  RemixNotSupported,
+} from './sync/adapter-types'
+export type {
+  AdapterKind,
+  AgentationClient,
+  AgentationClientConfig,
+  AnnotationFilter,
+  AuthAdapter,
+  FeedbackStatus,
+  LoginCredentials,
+  PersistenceAdapter,
+  RemixDispatchResult,
+  RemixRequest,
+  Reviewer,
+  RoleId,
+  SessionContext,
+  SessionKey,
+  SessionRecord,
+  Unsubscribe,
+} from './sync/adapter-types'
