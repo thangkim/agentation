@@ -2,39 +2,31 @@
 // Vue Source Location Detection Utilities
 // =============================================================================
 //
-// This module provides utilities for detecting Vue component source file
-// locations from DOM elements. It works by accessing Vue 3's internal
-// component instances via __vueParentComponent and extracting __file info
-// that's available in development builds.
-//
-// Mirrors the React version's public API (getSourceLocation, formatSourceLocation,
-// findNearestComponentSource, getComponentHierarchy, checkSourceLocationSupport,
-// getSourceLocations) but uses Vue internals instead of React fibers.
+// Uses vite-plugin-vue-tracer (Vite source maps) for exact line-level
+// precision in development, falling back to __vueParentComponent.__file
+// when the tracer is unavailable.
 //
 // Compatibility:
 // - Vue 3.3+ (Composition API, __vueParentComponent)
 // - Nuxt 3
-// - Vite dev server (preserves __file in development)
+// - Vite dev server with vite-plugin-vue-tracer
 //
 // Limitations:
-// - Only works in development builds (production strips __file)
+// - Only works in development builds (production strips source info)
 // - __vueParentComponent is a Vue internal — may change across versions
-// - Some bundlers may strip __file even in development
 // =============================================================================
 
-// -----------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 // Types
-// -----------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 
-/**
- * Source location information for a Vue component
- */
+/** Source location information for a Vue component */
 export interface SourceLocation {
   /** Absolute or relative file path */
   fileName: string
-  /** Line number (1-indexed, from data-v-inspector if available) */
+  /** Line number (1-indexed) */
   lineNumber: number
-  /** Column number (0-indexed, may be undefined) */
+  /** Column number (1-indexed, may be undefined) */
   columnNumber?: number
   /** Component display name if available */
   componentName?: string
@@ -42,25 +34,15 @@ export interface SourceLocation {
   vueVersion?: string
 }
 
-/**
- * Result of source location detection
- */
+/** Result of source location detection */
 export interface SourceLocationResult {
-  /** Whether source location was found */
   found: boolean
-  /** Source location data (if found) */
   source?: SourceLocation
-  /** Reason if not found */
   reason?: SourceLocationNotFoundReason
-  /** Whether the app appears to be a Vue app */
   isVueApp: boolean
-  /** Whether running in production mode */
   isProduction: boolean
 }
 
-/**
- * Reasons why source location might not be found
- */
 export type SourceLocationNotFoundReason =
   | 'not-vue-app'
   | 'production-build'
@@ -69,9 +51,9 @@ export type SourceLocationNotFoundReason =
   | 'element-not-in-vue-tree'
   | 'unknown'
 
-// -----------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 // Vue internal instance (minimal typing)
-// -----------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 
 interface VueInternalInstance {
   type?: {
@@ -90,141 +72,129 @@ interface VueInternalInstance {
   }
 }
 
-// -----------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 // Instance access
-// -----------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 
-/**
- * Get Vue ComponentInternalInstance from a DOM element.
- * Walks up the DOM to find nearest element with __vueParentComponent.
- */
 function getVueInstance(element: HTMLElement): VueInternalInstance | null {
   let current: HTMLElement | null = element
-
   while (current && current !== document.body) {
     const instance = (current as HTMLElement & { __vueParentComponent?: VueInternalInstance }).__vueParentComponent
     if (instance) return instance
     current = current.parentElement
   }
-
   return null
 }
 
-/**
- * Get component name from a Vue internal instance.
- * Mirrors Vue DevTools' getInstanceName() chain.
- */
 function getComponentName(instance: VueInternalInstance): string | null {
   if (!instance?.type) return null
   const type = instance.type
-
-  // Check common name sources
   if (typeof type === 'string') return null
   const name = type.displayName || type.name || type.__name || type.__VUE_DEVTOOLS_COMPONENT_GUSSED_NAME__
   if (name && name !== 'index') return name
-
-  // Derive from __file
   if (type.__file) {
     const match = type.__file.match(/([^/\\]+)\.vue$/)
     if (match) {
-      // Convert kebab-case to PascalCase
       return match[1]
         .replace(/(?:^|[-_/])(\w)/g, (_, c) => (c ? c.toUpperCase() : ''))
         .replace(/\.\w+$/, '')
     }
   }
+  return null
+}
+
+// ---------------------------------------------------------------------------
+// Source path cleaning
+// ---------------------------------------------------------------------------
+
+function cleanSourcePath(rawPath: string): string {
+  let path = rawPath
+  path = path.replace(/[?#].*$/, '')
+  path = path.replace(/^turbopack:\/\/\/\[project\]\//, '')
+  path = path.replace(/^webpack-internal:\/\/\/\.\//, '')
+  path = path.replace(/^webpack-internal:\/\//, '')
+  path = path.replace(/^webpack:\/\/\/\.\//, '')
+  path = path.replace(/^webpack:\/\//, '')
+  path = path.replace(/^turbopack:\/\//, '')
+  path = path.replace(/^https?:\/\/[^/]+\//, '')
+  path = path.replace(/^file:\/\//, '/')
+  path = path.replace(/^\([^)]+\)\/\.\//, '')
+  path = path.replace(/^\.\//, '')
+  path = path.replace(/^\/@fs\//, '/')
+  if (path.startsWith('/src/')) {
+    path = path.slice(1)
+  }
+  return path
+}
+
+// ---------------------------------------------------------------------------
+// vite-plugin-vue-tracer integration (primary — exact line numbers)
+// ---------------------------------------------------------------------------
+
+let tracerModule: typeof import('vite-plugin-vue-tracer/client/record') | null = null
+let tracerLoadPromise: Promise<void> | null = null
+
+async function loadTracer(): Promise<typeof import('vite-plugin-vue-tracer/client/record') | null> {
+  if (typeof window === 'undefined') return null
+  if (tracerModule) return tracerModule
+  if (tracerLoadPromise) {
+    await tracerLoadPromise
+    return tracerModule
+  }
+
+  // Only attempt in dev mode (Vite HMR present)
+  if (!import.meta.hot) return null
+
+  tracerLoadPromise = (async () => {
+    try {
+      tracerModule = await import('vite-plugin-vue-tracer/client/record')
+    } catch {
+      tracerModule = null
+    }
+  })()
+
+  await tracerLoadPromise
+  return tracerModule
+}
+
+/** Try to get exact source location from vite-plugin-vue-tracer */
+async function getTracerLocation(element: HTMLElement): Promise<SourceLocation | null> {
+  const tracer = await loadTracer()
+  if (!tracer) return null
+
+  const trace = tracer.findTraceFromElement?.(element)
+  if (!trace) return null
+
+  // trace.pos = [filepath, line, column]
+  if (trace.pos && Array.isArray(trace.pos) && trace.pos.length >= 3) {
+    return {
+      fileName: cleanSourcePath(trace.pos[0]),
+      lineNumber: trace.pos[1],
+      columnNumber: trace.pos[2],
+      componentName: trace.name || undefined,
+    }
+  }
+
+  // Fallback: trace.fullpath = "src/app.vue:10:1"
+  if (trace.fullpath) {
+    const match = trace.fullpath.match(/^(.+?):(\d+)(?::(\d+))?$/)
+    if (match) {
+      return {
+        fileName: cleanSourcePath(match[1]),
+        lineNumber: parseInt(match[2], 10),
+        columnNumber: match[3] ? parseInt(match[3], 10) : undefined,
+        componentName: trace.name || undefined,
+      }
+    }
+  }
 
   return null
 }
 
-// -----------------------------------------------------------------------------
-// Inspector attribute parsing
-// -----------------------------------------------------------------------------
-
-/**
- * Parse data-v-inspector or data-v-inspect attribute.
- * Format: "filename.vue:line:column" or just "filename.vue:line"
- */
-function parseInspectorAttribute(raw: string | null): SourceLocation | null {
-  if (!raw || !raw.trim()) return null
-  const trimmed = raw.trim()
-
-  // Try to parse "file:line:col" or "file:line"
-  const match = trimmed.match(/^(.+?):(\d+)(?::(\d+))?$/)
-  if (match) {
-    return {
-      fileName: cleanSourcePath(match[1]),
-      lineNumber: parseInt(match[2], 10),
-      columnNumber: match[3] ? parseInt(match[3], 10) : undefined,
-    }
-  }
-
-  // No line number — just a file path
-  return {
-    fileName: cleanSourcePath(trimmed),
-    lineNumber: 1,
-  }
-}
-
-// -----------------------------------------------------------------------------
-// Source path cleaning (mirrors React version)
-// -----------------------------------------------------------------------------
-
-/**
- * Strip bundler URL prefixes from a raw source path.
- * Handles Vite, webpack, turbopack, and URL-based paths.
- */
-function cleanSourcePath(rawPath: string): string {
-  let path = rawPath
-
-  // 1. Strip query params and hashes
-  path = path.replace(/[?#].*$/, '')
-
-  // 2. Turbopack project prefix
-  path = path.replace(/^turbopack:\/\/\/\[project\]\//, '')
-
-  // 3. webpack-internal
-  path = path.replace(/^webpack-internal:\/\/\/\.\//, '')
-  path = path.replace(/^webpack-internal:\/\/\//, '')
-
-  // 4. webpack
-  path = path.replace(/^webpack:\/\/\/\.\//, '')
-  path = path.replace(/^webpack:\/\/\//, '')
-
-  // 5. turbopack generic
-  path = path.replace(/^turbopack:\/\/\//, '')
-
-  // 6. http(s)://host:port/
-  path = path.replace(/^https?:\/\/[^/]+\//, '')
-
-  // 7. file:///
-  path = path.replace(/^file:\/\/\//, '/')
-
-  // 8. Webpack chunk group prefixes like (app-pages-browser)/./
-  path = path.replace(/^\([^)]+\)\/\.\//, '')
-
-  // 9. Leading ./
-  path = path.replace(/^\.\//, '')
-
-  // 10. Vite /@fs/ prefix (Vite dev server serves files via /@fs/)
-  path = path.replace(/^\/@fs\//, '/')
-
-  // 11. Vite /src/ prefix when served from dev server
-  // (keep the src/ part, just remove the leading /)
-  if (path.startsWith('/src/')) {
-    path = path.slice(1)
-  }
-
-  return path
-}
-
-// -----------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 // Vue app detection
-// -----------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 
-/**
- * Checks if the page appears to be running a Vue application
- */
 export function detectVueApp(): {
   isVue: boolean
   version?: string
@@ -234,7 +204,6 @@ export function detectVueApp(): {
     return { isVue: false, isProduction: true }
   }
 
-  // Check for Vue DevTools hook
   const hook = (window as any).__VUE_DEVTOOLS_GLOBAL_HOOK__
   if (hook) {
     const appRecords = hook.appRecords || hook.apps
@@ -244,12 +213,11 @@ export function detectVueApp(): {
       return {
         isVue: true,
         version: version || 'unknown',
-        isProduction: false, // DevTools hook present = likely dev
+        isProduction: false,
       }
     }
   }
 
-  // Check for __vueParentComponent on common root elements
   const commonRoots = ['#__nuxt', '#app', '#root', '[data-v-app]']
   for (const selector of commonRoots) {
     const el = document.querySelector(selector)
@@ -257,12 +225,11 @@ export function detectVueApp(): {
       return {
         isVue: true,
         version: 'unknown',
-        isProduction: !hook, // No DevTools hook = likely production
+        isProduction: !hook,
       }
     }
   }
 
-  // Scan body children
   if (document.body) {
     for (const child of document.body.children) {
       if ((child as any).__vueParentComponent) {
@@ -275,47 +242,22 @@ export function detectVueApp(): {
 }
 
 // =============================================================================
-// Public API — mirrors React source-location.ts
+// Public API
 // =============================================================================
 
-/**
- * Gets the source file location for a DOM element in a Vue application.
- *
- * Attempts to find the .vue file path (and optionally line number) where a
- * component is defined. Only works in development mode as production builds
- * strip __file information.
- *
- * Detection priority:
- * 1. data-v-inspector attribute (includes line/column from vite-plugin-vue-inspector)
- * 2. data-v-inspect attribute (alternative inspector plugin)
- * 3. __vueParentComponent.type.__file (Vue SFC compiler sets this in dev)
- * 4. Walk up instance.parent chain for nearest component with __file
- */
-export function getSourceLocation(element: HTMLElement): SourceLocationResult {
-  // 1. Check inspector attributes first (most precise — includes line numbers)
-  const inspectorLoc =
-    parseInspectorAttribute(element.getAttribute('data-v-inspector')) ||
-    parseInspectorAttribute(element.getAttribute('data-v-inspect'))
-
-  if (inspectorLoc) {
-    // Try to get component name from Vue instance
-    const instance = getVueInstance(element)
-    const componentName = instance ? getComponentName(instance) : undefined
-    const vueVersion = instance?.appContext?.app?.version
-
+export async function getSourceLocation(element: HTMLElement): Promise<SourceLocationResult> {
+  // 1. Try vite-plugin-vue-tracer first (exact line numbers via Vite source maps)
+  const tracerLoc = await getTracerLocation(element)
+  if (tracerLoc) {
     return {
       found: true,
-      source: {
-        ...inspectorLoc,
-        componentName: componentName || undefined,
-        vueVersion,
-      },
+      source: tracerLoc,
       isVueApp: true,
       isProduction: false,
     }
   }
 
-  // 2. Try Vue instance __file
+  // 2. Fall back to Vue instance __file (file-level only, no line numbers)
   const instance = getVueInstance(element)
 
   if (!instance) {
@@ -329,7 +271,6 @@ export function getSourceLocation(element: HTMLElement): SourceLocationResult {
 
   const vueVersion = instance.appContext?.app?.version
 
-  // Walk up instance chain to find __file
   let current: VueInternalInstance | null | undefined = instance
   let depth = 0
   const maxDepth = 50
@@ -342,7 +283,7 @@ export function getSourceLocation(element: HTMLElement): SourceLocationResult {
         found: true,
         source: {
           fileName: cleaned,
-          lineNumber: 1, // __file doesn't include line numbers
+          lineNumber: 1,
           componentName: getComponentName(current) || undefined,
           vueVersion,
         },
@@ -362,21 +303,15 @@ export function getSourceLocation(element: HTMLElement): SourceLocationResult {
   }
 }
 
-/**
- * Finds the nearest Vue component ancestor that has source info.
- *
- * Useful when clicking on a deeply nested element (like text or an icon)
- * and wanting to find the component that contains it.
- */
-export function findNearestComponentSource(
+export async function findNearestComponentSource(
   element: HTMLElement,
   maxAncestors = 10,
-): SourceLocationResult {
+): Promise<SourceLocationResult> {
   let current: HTMLElement | null = element
   let depth = 0
 
   while (current && depth < maxAncestors) {
-    const result = getSourceLocation(current)
+    const result = await getSourceLocation(current)
     if (result.found) return result
     current = current.parentElement
     depth++
@@ -385,9 +320,6 @@ export function findNearestComponentSource(
   return getSourceLocation(element)
 }
 
-/**
- * Formats a source location as a clickable file path string
- */
 export function formatSourceLocation(
   source: SourceLocation,
   format: 'path' | 'vscode' = 'path',
@@ -406,17 +338,11 @@ export function formatSourceLocation(
   return location
 }
 
-/**
- * Gets source locations for multiple elements at once
- */
-export function getSourceLocations(elements: HTMLElement[]): SourceLocationResult[] {
-  return elements.map((element) => getSourceLocation(element))
+export async function getSourceLocations(elements: HTMLElement[]): Promise<SourceLocationResult[]> {
+  return Promise.all(elements.map((element) => getSourceLocation(element)))
 }
 
-/**
- * Gets all component sources in the ancestor chain
- */
-export function getComponentHierarchy(element: HTMLElement): SourceLocation[] {
+export async function getComponentHierarchy(element: HTMLElement): Promise<SourceLocation[]> {
   const instance = getVueInstance(element)
   if (!instance) return []
 
@@ -451,9 +377,6 @@ export function getComponentHierarchy(element: HTMLElement): SourceLocation[] {
   return sources
 }
 
-/**
- * Checks if source location detection is likely to work in the current environment
- */
 export function checkSourceLocationSupport(): {
   supported: boolean
   reason: string
@@ -475,48 +398,28 @@ export function checkSourceLocationSupport(): {
   if (vueInfo.isProduction) {
     return {
       supported: false,
-      reason: 'Production build detected — __file info is stripped',
+      reason: 'Production build detected — source info is stripped',
       suggestions: [
         'Run the application in development mode',
-        'Ensure your bundler preserves __file in development',
-        'Install vite-plugin-vue-inspector for line-level precision',
-      ],
-    }
-  }
-
-  // Check for vite-plugin-vue-inspector (best experience)
-  const hasInspector = document.querySelector('[data-v-inspector]') !== null
-
-  if (!hasInspector) {
-    return {
-      supported: true,
-      reason: `Vue ${vueInfo.version || 'unknown'} development mode detected, but vite-plugin-vue-inspector not found`,
-      suggestions: [
-        'Install vite-plugin-vue-inspector for line-level precision',
-        'Source detection will work with file-level granularity via __file',
+        'Ensure vite-plugin-vue-tracer is configured in nuxt.config.ts',
       ],
     }
   }
 
   return {
     supported: true,
-    reason: `Vue ${vueInfo.version || 'unknown'} development mode with vite-plugin-vue-inspector`,
+    reason: `Vue ${vueInfo.version || 'unknown'} development mode detected`,
     suggestions: [],
   }
 }
 
 // =============================================================================
-// Convenience wrapper — used by the overlay click handler
+// Convenience wrapper
 // =============================================================================
 
-/**
- * Detect source file for an element — convenience function that combines
- * getSourceLocation + findNearestComponentSource + formatSourceLocation.
- * Returns a formatted path string or undefined.
- */
-export function detectSourceFile(element: HTMLElement): string | undefined {
-  const result = getSourceLocation(element)
-  const loc = result.found ? result : findNearestComponentSource(element)
+export async function detectSourceFile(element: HTMLElement): Promise<string | undefined> {
+  const result = await getSourceLocation(element)
+  const loc = result.found ? result : await findNearestComponentSource(element)
   if (loc.found && loc.source) {
     return formatSourceLocation(loc.source, 'path')
   }

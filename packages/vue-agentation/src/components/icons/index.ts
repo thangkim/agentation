@@ -7,7 +7,10 @@
 // =============================================================================
 
 // SFC icons (already implemented as .vue files)
+export { default as IconClipboard } from "./IconClipboard.vue";
+export { default as IconCopy } from "./IconCopy.vue";
 export { default as IconEdit } from "./IconEdit.vue";
+export { default as IconExternalLink } from "./IconExternalLink.vue";
 export { default as IconHelp } from "./IconHelp.vue";
 export { default as IconPlus } from "./IconPlus.vue";
 export { default as IconSearch } from "./IconSearch.vue";

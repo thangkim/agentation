@@ -47,6 +47,8 @@ import { useShadowAnnotationSync } from '../composables/use-shadow-annotation-sy
 import { useRearrangeDomTransforms } from '../composables/use-rearrange-dom-transforms'
 import { useOverlayInteraction } from '../composables/use-overlay-interaction'
 import type { HoverInfo } from '../composables/use-overlay-interaction'
+import { useContextMenu, type ContextMenuAction, type ContextMenuTarget } from '../composables/use-context-menu'
+import { formatSourceLocation } from '../utils/source-location'
 
 // Agentation-internal composables
 import { useOverlayStyles } from '../composables/agentation/use-overlay-styles'
@@ -63,6 +65,7 @@ import MeasurementOverlay from '../measurement/components/MeasurementOverlay.vue
 import AgentationMarkers from './agentation/AgentationMarkers.vue'
 import AgentationOverlay from './agentation/AgentationOverlay.vue'
 import AgentationDesignLayer from './agentation/AgentationDesignLayer.vue'
+import AgentationContextMenu from './agentation/AgentationContextMenu.vue'
 
 import { VERSION } from '../index'
 import type { CSSProperties } from 'vue'
@@ -537,8 +540,8 @@ useKeyboardShortcuts({
 useModifierTracking({
   isActive,
   pendingMultiSelectCount,
-  onModifiersReleased: () => {
-    createMultiSelectPendingAnnotation()
+  onModifiersReleased: async () => {
+    await createMultiSelectPendingAnnotation()
     pendingMultiSelectCount.value = 0
   },
   clearPendingMultiSelect: () => {
@@ -741,6 +744,59 @@ provide(AGENTATION_KEY, {
   effectiveVueMode,
   colorOptions: COLOR_OPTIONS,
   inspectors: props.inspectors,
+})
+
+// ─── Dev context menu ────────────────────────────────────────────────────────
+
+const contextMenu = useContextMenu({
+  isActive: () => isActive.value,
+  onAction: (action: ContextMenuAction, target: ContextMenuTarget) => {
+    switch (action) {
+      case 'copy-source': {
+        if (target.sourceResult.found && target.sourceResult.source) {
+          const path = formatSourceLocation(target.sourceResult.source, 'path')
+          navigator.clipboard.writeText(path).catch(() => {})
+        }
+        break
+      }
+      case 'copy-context': {
+        const context = {
+          element: target.elementName,
+          path: target.elementPath,
+          source: target.sourceResult.found ? target.sourceResult.source : undefined,
+          nearbyText: target.nearbyText,
+          cssClasses: target.cssClasses,
+          timestamp: Date.now(),
+        }
+        navigator.clipboard.writeText(JSON.stringify(context, null, 2)).catch(() => {})
+        break
+      }
+      case 'open-editor': {
+        // Use server-side endpoint to avoid browser confirm modal
+        // and handle WSL2 path resolution correctly
+        if (target.sourceResult.found && target.sourceResult.source) {
+          const filePath = formatSourceLocation(target.sourceResult.source, 'path')
+          fetch(`/api/open-in-editor?file=${encodeURIComponent(filePath)}`)
+            .then(async (res) => {
+              if (!res.ok) {
+                const err = await res.json().catch(() => ({ message: 'Unknown error' }))
+                console.error('[Agentation] Failed to open editor:', err.message)
+              }
+            })
+            .catch((err) => {
+              console.error('[Agentation] Failed to open editor:', err)
+            })
+        }
+        break
+      }
+    }
+  },
+  hasEditorOpen: () => {
+    // Only enable editor open in dev mode with source info
+    const isDev = typeof window !== 'undefined' &&
+      (window as any).__VUE_DEVTOOLS_GLOBAL_HOOK__ !== undefined
+    return isDev
+  },
 })
 
 // ─── Portal event isolation ──────────────────────────────────────────────────
@@ -988,6 +1044,16 @@ const { portalRef } = usePortalEventIsolation()
         :on-stroke-continue="draw.continueStroke"
         :on-stroke-end="draw.endStroke"
         :on-redraw="draw.redrawCanvas"
+      />
+
+      <!-- Dev context menu for source actions -->
+      <AgentationContextMenu
+        :visible="contextMenu.state.value.visible"
+        :x="contextMenu.state.value.x"
+        :y="contextMenu.state.value.y"
+        :target="contextMenu.state.value.target"
+        :can-open-editor="contextMenu.canOpenEditor.value"
+        @action="contextMenu.triggerAction"
       />
 
       <!-- Extension point: control panel slot -->

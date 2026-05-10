@@ -214,7 +214,7 @@ export function useOverlayInteraction(options: {
     return false
   }
 
-  function buildElementMetadata(target: HTMLElement) {
+  async function buildElementMetadata(target: HTMLElement) {
     return {
       nearbyText: getNearbyText(target),
       cssClasses: getElementClasses(target),
@@ -223,7 +223,7 @@ export function useOverlayInteraction(options: {
       computedStyles: getForensicComputedStyles(target),
       computedStylesObj: getDetailedComputedStyles(target),
       nearbyElements: getNearbyElements(target),
-      sourceFile: detectSourceFile(target),
+      sourceFile: await detectSourceFile(target),
     }
   }
 
@@ -420,14 +420,15 @@ export function useOverlayInteraction(options: {
       return
     }
 
-    // Suppress hover when mouse is over toolbar, panels, markers, or teleported dropdowns
+    // Suppress hover when mouse is over toolbar, panels, markers, teleported dropdowns, or context menu
     const rawTarget = e.target as HTMLElement | null
     if (rawTarget && (
       rawTarget.closest('[data-feedback-toolbar]') ||
       rawTarget.closest('[data-agentation-root]') ||
       rawTarget.closest('[data-control-panel]') ||
       rawTarget.closest('[data-control-panel-dropdown]') ||
-      rawTarget.closest('[data-annotation-popup]')
+      rawTarget.closest('[data-annotation-popup]') ||
+      rawTarget.closest('[data-agentation-context-menu]')
     )) {
       onHover(null)
       return
@@ -458,7 +459,7 @@ export function useOverlayInteraction(options: {
   // Tracks whether a drag just finished so the click event that follows is swallowed
   let justFinishedDrag = false
 
-  function handleCaptureClick(e: MouseEvent): void {
+  async function handleCaptureClick(e: MouseEvent): Promise<void> {
     // React line 1931-1934: swallow click after drag
     if (justFinishedDrag) {
       justFinishedDrag = false
@@ -468,11 +469,12 @@ export function useOverlayInteraction(options: {
     // React line 1937: use composedPath for shadow DOM
     const target = (e.composedPath()[0] || e.target) as HTMLElement
 
-    // React lines 1939-1941: let toolbar/popup/marker/dropdown clicks through
+    // React lines 1939-1941: let toolbar/popup/marker/dropdown/context-menu clicks through
     if (closestCrossingShadow(target, '[data-feedback-toolbar]')) return
     if (closestCrossingShadow(target, '[data-annotation-popup]')) return
     if (closestCrossingShadow(target, '[data-annotation-marker]')) return
     if (closestCrossingShadow(target, '[data-control-panel-dropdown]')) return
+    if (closestCrossingShadow(target, '[data-agentation-context-menu]')) return
 
     // React lines 1943-1980: cmd+shift+click for multi-element selection
     if ((e.metaKey || e.ctrlKey) && e.shiftKey && !hasPopup?.()) {
@@ -575,7 +577,7 @@ export function useOverlayInteraction(options: {
         height: rect.height,
       },
       isFixed,
-      ...buildElementMetadata(elementUnder),
+      ...await buildElementMetadata(elementUnder),
       targetElement: elementUnder,
       cssSelector: getCssSelector(elementUnder),
       vueComponents: presentation.vueComponents,
@@ -601,11 +603,12 @@ export function useOverlayInteraction(options: {
     // React line 2131: use composedPath for shadow DOM
     const target = (e.composedPath()[0] || e.target) as HTMLElement
 
-    // React lines 2133-2135: skip toolbar/marker/popup/dropdown
+    // React lines 2133-2135: skip toolbar/marker/popup/dropdown/context-menu
     if (closestCrossingShadow(target, '[data-feedback-toolbar]')) return
     if (closestCrossingShadow(target, '[data-annotation-marker]')) return
     if (closestCrossingShadow(target, '[data-annotation-popup]')) return
     if (closestCrossingShadow(target, '[data-control-panel-dropdown]')) return
+    if (closestCrossingShadow(target, '[data-agentation-context-menu]')) return
 
     // React lines 2137-2180: don't start drag on text elements - allow native text selection
     if (TEXT_TAGS.has(target.tagName) || target.isContentEditable) {
@@ -662,15 +665,15 @@ export function useOverlayInteraction(options: {
   // Mouse up — ONLY for drag completion (annotation created in capture click)
   // ---------------------------------------------------------------------------
 
-  function handleWindowMouseUp(_e: MouseEvent): void {
+  async function handleWindowMouseUp(_e: MouseEvent): Promise<void> {
     if (isDragging.value) {
-      commitDrag(_e.clientX, _e.clientY)
+      await commitDrag(_e.clientX, _e.clientY)
     }
     // Reset mousedown tracking
     mouseDownPos = null
   }
 
-  function createMultiSelectPendingAnnotation(): void {
+  async function createMultiSelectPendingAnnotation(): Promise<void> {
     if (pendingMultiSelectElements.value.length === 0) return
 
     const firstItem = pendingMultiSelectElements.value[0]
@@ -697,7 +700,7 @@ export function useOverlayInteraction(options: {
           height: rect.height,
         },
         isFixed,
-        ...buildElementMetadata(firstEl),
+        ...await buildElementMetadata(firstEl),
         cssSelector: getCssSelector(firstEl),
         vueComponents: firstItem.vueComponents,
       })
@@ -749,7 +752,7 @@ export function useOverlayInteraction(options: {
         elementBoundingBoxes,
         multiSelectElements: pendingMultiSelectElements.value.map((item) => item.element),
         targetElement: lastEl,
-        ...buildElementMetadata(firstEl),
+        ...await buildElementMetadata(firstEl),
       })
     }
 
@@ -785,7 +788,7 @@ export function useOverlayInteraction(options: {
     }
   }
 
-  function commitDrag(endX: number, endY: number): void {
+  async function commitDrag(endX: number, endY: number): Promise<void> {
     if (!dragState.value) {
       isDragging.value = false
       return
@@ -861,7 +864,7 @@ export function useOverlayInteraction(options: {
         })),
         multiSelectElements: finalElements.map(({ element }) => element),
         targetElement: firstElement,
-        ...buildElementMetadata(firstElement),
+        ...await buildElementMetadata(firstElement),
       })
     } else if (bounds.width > 20 && bounds.height > 20) {
       onClickElement({
