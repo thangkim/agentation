@@ -100,6 +100,12 @@ export interface AgentationProps {
    * markers, history, and settings.
    */
   feedbackMode?: boolean
+  /**
+   * Show a native confirm() before any destructive annotation action
+   * (single delete, marker-click delete, clear-all). Use on production
+   * feedback where the server hard-deletes — no undo is possible.
+   */
+  confirmDelete?: boolean
 }
 
 const props = withDefaults(defineProps<AgentationProps>(), {
@@ -688,8 +694,15 @@ function handleMarkerHoverFromOverlay(annotation: Annotation | null) {
   }
 }
 
+function confirmDestructive(message: string): boolean {
+  if (!props.confirmDelete) return true
+  if (typeof window === 'undefined') return true
+  return window.confirm(message)
+}
+
 function handleMarkerClick(annotation: Annotation) {
   if (settings.value.markerClickBehavior === 'delete') {
+    if (!confirmDestructive('Delete this annotation? This cannot be undone.')) return
     actions.deleteAnnotation(annotation.id)
   } else {
     actions.startEditAnnotation(annotation)
@@ -868,7 +881,7 @@ defineExpose({
         @toggle-inspect="popovers.toggleInspect"
         @copy="actions.copyOutput"
         @send="actions.sendToWebhook"
-        @clear="actions.clearAll"
+        @clear="() => { if (confirmDestructive('Clear all annotations on this page? This cannot be undone.')) actions.clearAll() }"
         @close="actions.deactivate"
         @drag-start="(e: MouseEvent | TouchEvent) => drag.handleToolbarMouseDown(e as MouseEvent)"
         @settings-change="updateSettings"
@@ -987,7 +1000,12 @@ defineExpose({
         @pending-cancel="actions.cancelAnnotation"
         @edit-submit="actions.updateAnnotation"
         @edit-cancel="actions.cancelEditAnnotation"
-        @edit-delete="() => actions.editingAnnotation.value && actions.deleteAnnotation(actions.editingAnnotation.value.id)"
+        @edit-delete="() => {
+          const target = actions.editingAnnotation.value
+          if (!target) return
+          if (!confirmDestructive('Delete this annotation? This cannot be undone.')) return
+          actions.deleteAnnotation(target.id)
+        }"
       />
 
       <!-- Blank canvas + wireframe + DesignMode + RearrangeOverlay -->

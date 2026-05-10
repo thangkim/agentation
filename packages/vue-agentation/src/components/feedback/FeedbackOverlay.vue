@@ -326,6 +326,7 @@ watch(
     v-if="showOverlay"
     ref="agentationRef"
     feedback-mode
+    confirm-delete
     @annotation-add="handleAnnotationAdd"
     @annotation-delete="handleAnnotationDelete"
     @annotation-update="handleAnnotationUpdate"
