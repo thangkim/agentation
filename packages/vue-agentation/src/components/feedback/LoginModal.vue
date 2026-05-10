@@ -167,7 +167,7 @@ const title = computed(() =>
                 v-model="password"
                 type="password"
                 autocomplete="current-password"
-                placeholder="Ask your team lead"
+                placeholder="Check Holistics Prototypes on 1Password"
               />
             </label>
           </template>
