@@ -166,7 +166,17 @@ const { isFrozen, toggleFreeze, setFrozen } = useAnimationPause()
 const markers = useMarkerAnimations()
 const { scrollY, isScrolling } = useScrollTracking()
 
-const drag = useToolbarDrag({ isActive })
+// Read the toolbar's actual rendered width on every drag/resize so the
+// drag bounds track feedbackMode's narrower pill (and any future pinning
+// changes) instead of being clamped to the dev-mode 337px width.
+const drag = useToolbarDrag({
+  isActive,
+  getWrapperWidth: () => {
+    if (typeof document === 'undefined') return 0
+    const el = document.querySelector('[data-agentation-toolbar]') as HTMLElement | null
+    return el?.getBoundingClientRect().width ?? 0
+  },
+})
 const design = useDesignMode({ pathname, isActive })
 const draw = useDrawMode()
 const annotationHistory = useAnnotationHistory()

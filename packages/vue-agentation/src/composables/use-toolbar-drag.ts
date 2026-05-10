@@ -31,13 +31,23 @@ type Position = { x: number; y: number }
 // Helpers
 // ---------------------------------------------------------------------------
 
-function constrainPosition(pos: Position, isActive: boolean): Position {
-  // Content width depends on active state (collapsed circle vs. expanded bar)
-  const contentWidth = isActive ? 257 : 44
-  const contentOffset = TOOLBAR_WRAPPER_WIDTH - contentWidth
+function constrainPosition(
+  pos: Position,
+  isActive: boolean,
+  /**
+   * Live wrapper width when the toolbar trims its content (feedbackMode
+   * hides 3 dev buttons, narrowing the pill from 337 to ~210px). Passing
+   * the actual measured width lets reviewers drag all the way to the
+   * right edge instead of the bounds anchored to the dev-mode width.
+   */
+  wrapperWidth: number = TOOLBAR_WRAPPER_WIDTH,
+): Position {
+  const effectiveWrapperWidth = Math.max(44, wrapperWidth)
+  const contentWidth = isActive ? Math.min(257, effectiveWrapperWidth) : 44
+  const contentOffset = effectiveWrapperWidth - contentWidth
 
   const minX = PADDING - contentOffset
-  const maxX = window.innerWidth - PADDING - TOOLBAR_WRAPPER_WIDTH
+  const maxX = window.innerWidth - PADDING - effectiveWrapperWidth
   const minY = PADDING
   const maxY = window.innerHeight - TOOLBAR_HEIGHT - PADDING
 
@@ -74,8 +84,18 @@ function savePosition(pos: Position): void {
 // Composable
 // ---------------------------------------------------------------------------
 
-export function useToolbarDrag(options: { isActive: Ref<boolean> }) {
-  const { isActive } = options
+export function useToolbarDrag(options: {
+  isActive: Ref<boolean>
+  /**
+   * Optional live wrapper-width getter. When the toolbar shrinks (e.g.
+   * feedback mode hides dev-only buttons), this lets the drag bounds
+   * track the actual rendered width so reviewers aren't blocked from
+   * reaching the right edge.
+   */
+  getWrapperWidth?: () => number
+}) {
+  const { isActive, getWrapperWidth } = options
+  const wrapperWidth = () => getWrapperWidth?.() ?? TOOLBAR_WRAPPER_WIDTH
 
   const toolbarPosition = ref<Position | null>(null)
   const isDragging = ref(false)
@@ -92,7 +112,7 @@ export function useToolbarDrag(options: { isActive: Ref<boolean> }) {
   onMounted(() => {
     const saved = loadSavedPosition()
     if (saved) {
-      toolbarPosition.value = constrainPosition(saved, isActive.value)
+      toolbarPosition.value = constrainPosition(saved, isActive.value, wrapperWidth())
     }
   })
 
@@ -102,7 +122,7 @@ export function useToolbarDrag(options: { isActive: Ref<boolean> }) {
 
   function constrainCurrent() {
     if (!toolbarPosition.value) return
-    const constrained = constrainPosition(toolbarPosition.value, isActive.value)
+    const constrained = constrainPosition(toolbarPosition.value, isActive.value, wrapperWidth())
     if (constrained.x !== toolbarPosition.value.x || constrained.y !== toolbarPosition.value.y) {
       toolbarPosition.value = constrained
     }
@@ -140,7 +160,7 @@ export function useToolbarDrag(options: { isActive: Ref<boolean> }) {
         x: dragStart.toolbarX + deltaX,
         y: dragStart.toolbarY + deltaY,
       }
-      toolbarPosition.value = constrainPosition(raw, isActive.value)
+      toolbarPosition.value = constrainPosition(raw, isActive.value, wrapperWidth())
     }
   }
 
