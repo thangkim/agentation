@@ -359,7 +359,15 @@ onUnmounted(() => {
 
 // ─── Toolbar pinning ─────────────────────────────────────────────────────────
 
-const { isPinned, togglePin, expandedWidth, items: pinnedItemDefs } = useToolbarPinning()
+const { isPinned, togglePin, computeExpandedWidth, items: pinnedItemDefs } = useToolbarPinning()
+
+// Buttons that the template force-hides in feedbackMode. Their pinned slot
+// must not reserve width on the toolbar, otherwise the pill renders with a
+// gap where the dev-only button used to sit.
+const FEEDBACK_HIDDEN_IDS = new Set<ToolbarItemId>(['inspect', 'design', 'measurement'])
+const expandedWidth = computed(() =>
+  computeExpandedWidth(props.feedbackMode ? FEEDBACK_HIDDEN_IDS : new Set()),
+)
 
 // ─── Active dropdown — drives the single AgentationPanel ─────────────────────
 

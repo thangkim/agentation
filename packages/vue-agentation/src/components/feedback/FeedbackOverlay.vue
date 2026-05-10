@@ -16,7 +16,7 @@
 //   • Polling with Page Visibility pause
 //   • Auth-failure replay (no typed text loss on token expiry)
 
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import type { Annotation } from '../../types'
 import type {
@@ -316,6 +316,88 @@ watch(
     }
   },
 )
+
+// ---------------------------------------------------------------------------
+// Draggable chrome bar
+// ---------------------------------------------------------------------------
+// Position is persisted per-origin so reviewers don't have to re-park the
+// bar on every page. Drag handle is the leading "::" grip — buttons stay
+// fully clickable; only mousedown on the handle starts a drag.
+
+type ChromePos = { right: number; top: number }
+const CHROME_POS_KEY = 'agentation:chrome:pos'
+const DEFAULT_POS: ChromePos = { right: 16, top: 16 }
+
+function loadPos(): ChromePos {
+  if (typeof localStorage === 'undefined') return DEFAULT_POS
+  try {
+    const raw = localStorage.getItem(CHROME_POS_KEY)
+    if (!raw) return DEFAULT_POS
+    const parsed = JSON.parse(raw) as Partial<ChromePos>
+    if (typeof parsed.right === 'number' && typeof parsed.top === 'number') {
+      return parsed as ChromePos
+    }
+  } catch {
+    /* ignore */
+  }
+  return DEFAULT_POS
+}
+
+const chromePos = ref<ChromePos>(loadPos())
+const chromeStyle = computed(() => ({
+  top: `${chromePos.value.top}px`,
+  right: `${chromePos.value.right}px`,
+}))
+
+let dragOrigin: { mouseX: number; mouseY: number; right: number; top: number } | null = null
+
+function onDragMove(e: MouseEvent) {
+  if (!dragOrigin) return
+  const dx = e.clientX - dragOrigin.mouseX
+  const dy = e.clientY - dragOrigin.mouseY
+  // We anchor by `right`, so dragging RIGHT (positive dx) reduces the
+  // distance from the right edge (smaller `right` value).
+  const next: ChromePos = {
+    right: Math.max(0, dragOrigin.right - dx),
+    top: Math.max(0, dragOrigin.top + dy),
+  }
+  // Constrain to viewport so the bar can't be lost off-screen.
+  const maxRight = Math.max(0, window.innerWidth - 80)
+  const maxTop = Math.max(0, window.innerHeight - 60)
+  next.right = Math.min(maxRight, next.right)
+  next.top = Math.min(maxTop, next.top)
+  chromePos.value = next
+}
+
+function onDragEnd() {
+  if (!dragOrigin) return
+  dragOrigin = null
+  document.removeEventListener('mousemove', onDragMove)
+  document.removeEventListener('mouseup', onDragEnd)
+  try {
+    localStorage.setItem(CHROME_POS_KEY, JSON.stringify(chromePos.value))
+  } catch {
+    /* ignore */
+  }
+}
+
+function onDragStart(e: MouseEvent) {
+  e.preventDefault()
+  e.stopPropagation()
+  dragOrigin = {
+    mouseX: e.clientX,
+    mouseY: e.clientY,
+    right: chromePos.value.right,
+    top: chromePos.value.top,
+  }
+  document.addEventListener('mousemove', onDragMove)
+  document.addEventListener('mouseup', onDragEnd)
+}
+
+onUnmounted(() => {
+  document.removeEventListener('mousemove', onDragMove)
+  document.removeEventListener('mouseup', onDragEnd)
+})
 </script>
 
 <template>
@@ -339,7 +421,24 @@ watch(
       v-if="isReady"
       data-feedback-overlay-ui
       class="feedback-chrome"
+      :style="chromeStyle"
     >
+      <!-- Drag handle: only this element starts a drag, so buttons stay
+           clickable without a drag-vs-click threshold. -->
+      <button
+        type="button"
+        class="drag-handle"
+        aria-label="Drag feedback bar"
+        title="Drag to move"
+        @mousedown="onDragStart"
+      >
+        <span class="dot" />
+        <span class="dot" />
+        <span class="dot" />
+        <span class="dot" />
+        <span class="dot" />
+        <span class="dot" />
+      </button>
       <!-- Owner with no session yet: enable feedback for this page. -->
       <button
         v-if="showEnableCta"
@@ -405,13 +504,43 @@ watch(
 <style scoped>
 .feedback-chrome {
   position: fixed;
-  bottom: 24px;
-  right: 24px;
+  /* Anchored top-right by default; draggable via the leading grip. */
   z-index: 100002;
   display: flex;
   align-items: center;
   gap: 8px;
   font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  user-select: none;
+}
+
+.drag-handle {
+  display: grid;
+  grid-template-columns: repeat(2, 3px);
+  grid-template-rows: repeat(3, 3px);
+  gap: 2px;
+  padding: 8px 6px;
+  border: none;
+  background: rgb(0 0 0 / 0.6);
+  border-radius: 999px;
+  cursor: grab;
+  align-items: center;
+  justify-items: center;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.25);
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+}
+
+.drag-handle .dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.55);
+}
+
+.drag-handle:hover .dot {
+  background: rgb(255 255 255 / 0.85);
 }
 
 .cta {

@@ -114,22 +114,27 @@ export function useToolbarPinning() {
   /**
    * Compute expanded toolbar width in pixels.
    * Accounts for: pinned buttons + More button + divider + Close button + Send button (conditional).
+   *
+   * @param hiddenIds Item ids whose buttons are *rendered hidden* (e.g.
+   * dev-only buttons in feedbackMode). They stay in `pinnedIds` for user
+   * settings but should NOT reserve toolbar width.
    */
-  const expandedWidth = computed(() => {
-    const pinnedCount = pinnedIds.value.length
-    // Total flex children: pinned buttons + More button (always) + divider + Close button
-    // Send button has its own conditional width via CSS — excluded from base calc
-    const buttonCount = pinnedCount + 1 + 1 // + more + close
+  function computeExpandedWidth(hiddenIds: ReadonlySet<ToolbarItemId> = new Set()): number {
+    const visibleCount = pinnedIds.value.filter((id) => !hiddenIds.has(id)).length
+    const buttonCount = visibleCount + 1 + 1 // + more + close
     const totalButtonWidth = buttonCount * BUTTON_SIZE
     const totalGaps = (buttonCount - 1 + 1) * GAP // +1 gap for divider child
     return PADDING + totalButtonWidth + DIVIDER_WIDTH + totalGaps
-  })
+  }
+
+  const expandedWidth = computed(() => computeExpandedWidth())
 
   return {
     pinnedIds,
     isPinned,
     togglePin,
     expandedWidth,
+    computeExpandedWidth,
     items: TOOLBAR_ITEMS,
   }
 }
