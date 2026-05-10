@@ -14,7 +14,7 @@
           class="context-menu-item"
           @click="emit('action', 'copy-source')"
         >
-          <IconCopy :size="14" />
+          <IconCopy />
           <span class="item-label">Copy source path</span>
           <span class="item-shortcut">{{ sourcePathPreview }}</span>
         </button>
@@ -24,7 +24,7 @@
           class="context-menu-item"
           @click="emit('action', 'copy-context')"
         >
-          <IconClipboard :size="14" />
+          <IconClipboardMenu />
           <span class="item-label">Copy element context</span>
         </button>
 
@@ -37,7 +37,7 @@
           class="context-menu-item"
           @click="emit('action', 'open-editor')"
         >
-          <IconExternalLink :size="14" />
+          <IconExternalLinkMenu />
           <span class="item-label">Open in editor</span>
         </button>
 
@@ -51,10 +51,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, defineComponent } from 'vue'
 import type { CSSProperties } from 'vue'
 import type { ContextMenuAction, ContextMenuTarget } from '../composables/use-context-menu'
-import { IconCopy, IconClipboard, IconExternalLink } from '../icons'
+import { IconCopyAlt, IconClipboard, IconExternalLink } from '../icons'
+
+const IconCopy = defineComponent({ render: () => IconCopyAlt({ size: 24 }) })
+const IconClipboardMenu = defineComponent({ render: () => IconClipboard({ size: 24 }) })
+const IconExternalLinkMenu = defineComponent({ render: () => IconExternalLink({ size: 24 }) })
 
 // ---------------------------------------------------------------------------
 // Props

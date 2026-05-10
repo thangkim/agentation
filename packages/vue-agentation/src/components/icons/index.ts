@@ -7,10 +7,7 @@
 // =============================================================================
 
 // SFC icons (already implemented as .vue files)
-export { default as IconClipboard } from "./IconClipboard.vue";
-export { default as IconCopy } from "./IconCopy.vue";
 export { default as IconEdit } from "./IconEdit.vue";
-export { default as IconExternalLink } from "./IconExternalLink.vue";
 export { default as IconHelp } from "./IconHelp.vue";
 export { default as IconPlus } from "./IconPlus.vue";
 export { default as IconSearch } from "./IconSearch.vue";
@@ -158,6 +155,51 @@ export const IconCopyAlt = ({ size = 16 }: { size?: number } = {}) =>
       stroke: 'currentColor',
       'stroke-width': '1.5',
       'stroke-linecap': 'round',
+    }),
+  ])
+
+// Clipboard icon (board with clip tab)
+export const IconClipboard = ({ size = 16 }: { size?: number } = {}) =>
+  h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none' }, [
+    h('path', {
+      d: 'M9 5.75H7.75C6.64543 5.75 5.75 6.64543 5.75 7.75V18.25C5.75 19.3546 6.64543 20.25 7.75 20.25H16.25C17.3546 20.25 18.25 19.3546 18.25 18.25V7.75C18.25 6.64543 17.3546 5.75 16.25 5.75H15',
+      stroke: 'currentColor',
+      'stroke-width': '1.5',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+    }),
+    h('path', {
+      d: 'M14 4.75H10C9.58579 4.75 9.25 5.08579 9.25 5.5V6.5C9.25 6.91421 9.58579 7.25 10 7.25H14C14.4142 7.25 14.75 6.91421 14.75 6.5V5.5C14.75 5.08579 14.4142 4.75 14 4.75Z',
+      stroke: 'currentColor',
+      'stroke-width': '1.5',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+    }),
+  ])
+
+// External link / open-in-editor icon
+export const IconExternalLink = ({ size = 16 }: { size?: number } = {}) =>
+  h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none' }, [
+    h('path', {
+      d: 'M17.25 14.25V17.75C17.25 18.5784 16.5784 19.25 15.75 19.25H6.25C5.42157 19.25 4.75 18.5784 4.75 17.75V8.25C4.75 7.42157 5.42157 6.75 6.25 6.75H9.75',
+      stroke: 'currentColor',
+      'stroke-width': '1.5',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+    }),
+    h('path', {
+      d: 'M13.75 4.75H19.25V10.25',
+      stroke: 'currentColor',
+      'stroke-width': '1.5',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+    }),
+    h('path', {
+      d: 'M19 5L11.75 12.25',
+      stroke: 'currentColor',
+      'stroke-width': '1.5',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
     }),
   ])
 
@@ -893,6 +935,9 @@ export const IconLayout = ({ size = 24 }: { size?: number } = {}) =>
 // defineComponent wrappers — required when using icons in Vue templates.
 // Plain render functions work fine from other render functions (h() calls).
 // =============================================================================
+
+export const VIconClipboard = defineComponent({ render: () => IconClipboard() })
+export const VIconExternalLink = defineComponent({ render: () => IconExternalLink() })
 
 export const VIconClose = defineComponent({ render: () => IconClose() })
 export const VIconCheck = defineComponent({ render: () => IconCheck() })
