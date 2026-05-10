@@ -56,15 +56,31 @@ const hasContext = computed(
       type="button"
       class="thumb-button"
       :aria-expanded="expanded"
-      @click="expanded = !expanded"
+      @click.stop="expanded = true"
     >
       <img :src="screenshot" alt="annotation snapshot" class="thumb" />
-      <span class="thumb-hint">{{ expanded ? 'Hide' : 'Show' }} snapshot</span>
+      <span class="thumb-hint">Open snapshot</span>
     </button>
 
-    <div v-if="expanded && screenshot" class="thumb-expanded">
-      <img :src="screenshot" alt="annotation snapshot" />
-    </div>
+    <Teleport v-if="screenshot" to="body">
+      <div
+        v-if="expanded"
+        class="thumb-lightbox"
+        role="dialog"
+        aria-label="Annotation snapshot"
+        @click.self="expanded = false"
+      >
+        <button
+          type="button"
+          class="lightbox-close"
+          aria-label="Close"
+          @click="expanded = false"
+        >
+          ×
+        </button>
+        <img :src="screenshot" alt="annotation snapshot" />
+      </div>
+    </Teleport>
 
     <ol v-if="breadcrumbBits.length" class="breadcrumb">
       <li v-if="screenshot" class="bc-icon" aria-hidden="true">📷</li>
@@ -137,10 +153,44 @@ const hasContext = computed(
   opacity: 1;
 }
 
-.thumb-expanded img {
+/* Full-viewport lightbox so wide / tall components can actually be read. */
+.thumb-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 100020;
+  background: rgb(0 0 0 / 0.85);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  cursor: zoom-out;
+}
+
+.thumb-lightbox img {
   max-width: 100%;
-  border-radius: 6px;
-  border: 1px solid rgb(255 255 255 / 0.1);
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 8px;
+  box-shadow: 0 24px 64px rgb(0 0 0 / 0.5);
+  cursor: default;
+}
+
+.lightbox-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: none;
+  background: rgb(255 255 255 / 0.12);
+  color: #fff;
+  font-size: 22px;
+  cursor: pointer;
+}
+
+.lightbox-close:hover {
+  background: rgb(255 255 255 / 0.2);
 }
 
 .breadcrumb {

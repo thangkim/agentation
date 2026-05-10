@@ -126,7 +126,10 @@ export function captureAppContext(target?: HTMLElement | null): AppContext {
 // Lane 1 — element screenshot via modern-screenshot
 // ---------------------------------------------------------------------------
 
-const SCREENSHOT_BYTE_CAP = 500_000
+// Hard cap on the screenshot's data-URL payload size. 1.5 MB lets us keep
+// 1600px-wide retina captures sharp on most components; the encoder still
+// auto-downgrades quality if a particular shot exceeds the cap.
+const SCREENSHOT_BYTE_CAP = 1_500_000
 
 type DomToCanvas = (
   node: Node,
@@ -184,6 +187,12 @@ function unionRect(
 export type CaptureScreenshotInput = {
   /** One or more viewport-relative rects (drag-select supports multiple). */
   rects: Array<{ x: number; y: number; width: number; height: number }>
+  /**
+   * The element the reviewer actually selected. When provided, the screenshot
+   * is bounded by *this* element — not whichever child happens to sit at the
+   * rect's center. Falls back to `elementsFromPoint` only when omitted.
+   */
+  target?: HTMLElement | null
   /** Quality for the first attempt (0..1); auto-downgrades on size cap miss. */
   quality?: number
   /** Output bytes hard cap. Default 500 KB. */
@@ -211,24 +220,97 @@ export async function captureAnnotationScreenshot(
   const rects = input.rects.filter((r) => r.width > 0 && r.height > 0)
   if (!rects.length) return null
 
-  const region = unionRect(rects)
-  const target = pickElementForRegion(rects) ?? document.body
+  // Prefer the element the reviewer actually selected. `elementsFromPoint`
+  // hits the smallest child at the centre of the rect, which is wrong for
+  // wrapper-sized components (cards, sections, etc.) — the reviewer expects
+  // the whole component, not its centre icon.
+  const explicit =
+    input.target instanceof HTMLElement &&
+    !input.target.hasAttribute('data-agentation-root') &&
+    !input.target.closest?.('[data-agentation-root]')
+      ? input.target
+      : null
 
-  // Hide agentation UI so the capture doesn't include the toolbar / popup.
+  const target = explicit ?? pickElementForRegion(rects) ?? document.body
+  // Use the target's own bounding box when we have an explicit element so
+  // the crop aligns with what the reviewer saw highlighted, regardless of
+  // where exactly inside it they clicked.
+  const region = explicit
+    ? (() => {
+        const r = explicit.getBoundingClientRect()
+        return { x: r.left, y: r.top, width: r.width, height: r.height }
+      })()
+    : unionRect(rects)
+
+  // Hide the entire agentation root during capture — selective hiding
+  // accidentally leaves toolbar / chrome in the screenshot. We surface a
+  // top-level loading indicator (mounted outside the hidden root) so the
+  // 1–3s wait while external images round-trip /api/img-proxy doesn't
+  // feel like the UI vanished.
   const root = document.querySelector('[data-agentation-root]') as HTMLElement | null
   const prevVisibility = root?.style.visibility
   if (root) root.style.visibility = 'hidden'
+  const loader = mountCaptureLoader()
 
-  // Wait one rAF so pending CSS settles.
+  // Wait for fonts so the SVG <foreignObject> embedder doesn't fall back to
+  // generic metrics — that's what causes the "text wrap shrinks" mismatch.
+  // Bail after 1.5s so a stuck remote font sheet never freezes the capture.
+  if (document.fonts && document.fonts.ready) {
+    await Promise.race([
+      document.fonts.ready,
+      new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+    ])
+  }
+
+  // Wait one rAF so any pending layout settles.
   await new Promise<void>((resolve) =>
     requestAnimationFrame(() => resolve()),
   )
 
   try {
     const targetRect = target.getBoundingClientRect()
+    // Capture at devicePixelRatio (≥2) so the lightbox can render the
+    // screenshot at native resolution without bilinear softening. Falls
+    // back to 2 on non-retina displays so reviewers still get crisp text.
+    const captureScale = Math.max(2, window.devicePixelRatio || 1)
+
+    // External images (Holistics CDN, Unsplash, GitHub avatars, etc.)
+    // typically refuse `Access-Control-Allow-Origin: *`, which makes the
+    // canvas embedder skip them. Route every cross-origin image through
+    // our same-origin /api/img-proxy so the screenshot includes them.
+    const sameOrigin = (url: string) => {
+      try {
+        return new URL(url, window.location.href).origin === window.location.origin
+      } catch {
+        return true
+      }
+    }
+    const fetchExternal = async (url: string): Promise<string | false> => {
+      if (!url || sameOrigin(url) || url.startsWith('data:') || url.startsWith('blob:')) {
+        return false
+      }
+      try {
+        const res = await fetch(`/api/img-proxy?url=${encodeURIComponent(url)}`)
+        if (!res.ok) return false
+        return await res.text()
+      } catch {
+        return false
+      }
+    }
+
+    // Pin width / height to the live element's box so the SVG embedder
+    // doesn't reflow text to a narrower (default) container. Without this,
+    // the screenshot looks "shrunken" with extra wraps on long lines.
+    const lockedWidth = Math.ceil(target === document.body ? targetRect.width : target.scrollWidth || targetRect.width)
+    const lockedHeight = Math.ceil(target === document.body ? targetRect.height : target.scrollHeight || targetRect.height)
+
     const canvas = await mod.domToCanvas(target, {
       backgroundColor: '#ffffff',
+      scale: captureScale,
       timeout: 5000,
+      fetchFn: fetchExternal,
+      width: lockedWidth,
+      height: lockedHeight,
     })
 
     const ratioX = canvas.width / (target.scrollWidth || targetRect.width)
@@ -242,8 +324,10 @@ export async function captureAnnotationScreenshot(
     const cropH = Math.min(canvas.height - cropY, region.height * ratioY)
     if (cropW < 4 || cropH < 4) return null
 
-    // Cap the long edge to keep payload small.
-    const MAX_DIM = 800
+    // Cap the long edge so big components don't blow the byte cap. 1600px
+    // long edge at retina rendering is still sharp on a 1500px viewport
+    // lightbox; quality auto-downgrade trims further if needed.
+    const MAX_DIM = 1600
     const scale = Math.min(1, MAX_DIM / Math.max(cropW, cropH))
     const outW = Math.max(1, Math.round(cropW * scale))
     const outH = Math.max(1, Math.round(cropH * scale))
@@ -286,6 +370,73 @@ export async function captureAnnotationScreenshot(
     return null
   } finally {
     if (root) root.style.visibility = prevVisibility ?? ''
+    loader.dismiss()
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Visible capture loader
+// ---------------------------------------------------------------------------
+//
+// Mounted outside `[data-agentation-root]` so it stays visible while the
+// agentation root is hidden during capture. Communicates the 1–3s wait
+// (especially while external images round-trip /api/img-proxy) so the
+// vanishing toolbar reads as "working" instead of "broken".
+
+function mountCaptureLoader(): { dismiss: () => void } {
+  if (typeof document === 'undefined') return { dismiss: () => {} }
+
+  const el = document.createElement('div')
+  el.setAttribute('data-agentation-capture-loader', '')
+  el.style.cssText = [
+    'position:fixed',
+    'top:24px',
+    'left:50%',
+    'transform:translateX(-50%)',
+    'z-index:100050',
+    'padding:10px 16px',
+    'background:rgba(20,20,20,0.92)',
+    'color:#fff',
+    'border-radius:999px',
+    'font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif',
+    'font-size:13px',
+    'font-weight:500',
+    'box-shadow:0 8px 24px rgba(0,0,0,0.35)',
+    'display:flex',
+    'align-items:center',
+    'gap:10px',
+    'pointer-events:none',
+  ].join(';')
+
+  const spinner = document.createElement('span')
+  spinner.style.cssText = [
+    'display:inline-block',
+    'width:14px',
+    'height:14px',
+    'border:2px solid rgba(255,255,255,0.3)',
+    'border-top-color:#fff',
+    'border-radius:50%',
+    'animation:agentation-cap-spin 0.8s linear infinite',
+  ].join(';')
+
+  const label = document.createElement('span')
+  label.textContent = 'Capturing snapshot…'
+
+  el.appendChild(spinner)
+  el.appendChild(label)
+
+  if (!document.getElementById('agentation-cap-loader-style')) {
+    const style = document.createElement('style')
+    style.id = 'agentation-cap-loader-style'
+    style.textContent = '@keyframes agentation-cap-spin{to{transform:rotate(360deg)}}'
+    document.head.appendChild(style)
+  }
+  document.body.appendChild(el)
+
+  return {
+    dismiss() {
+      el.remove()
+    },
   }
 }
 
@@ -312,8 +463,11 @@ export async function captureAnnotationContext(
   const appContext = captureAppContext(input.target ?? null)
   const semanticContext = snapshot()
   const screenshot =
-    input.withScreenshot !== false && input.rects.length
-      ? await captureAnnotationScreenshot({ rects: input.rects })
+    input.withScreenshot !== false && (input.rects.length || input.target)
+      ? await captureAnnotationScreenshot({
+          rects: input.rects,
+          target: input.target ?? null,
+        })
       : null
   return { appContext, semanticContext, screenshot }
 }

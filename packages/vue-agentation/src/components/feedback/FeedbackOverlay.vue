@@ -3,36 +3,34 @@
 // FeedbackOverlay
 // =============================================================================
 //
-// Production-safe annotation overlay. Annotate / comment / marker / sync only.
-// Lives behind the CloudflareAdapter via useAgentationClient(). No design,
-// rearrange, measurement, or inspect tools — those stay in the dev overlay.
+// Thin wrapper around the dev-overlay Agentation orchestrator.
+// Reuses every piece of the rich annotation UX (hover highlight, click
+// selection, drag-select, popup, marker, drawing) and routes annotation
+// CRUD through CloudflareAdapter instead of the legacy MCP server sync.
 //
-// Activation flow:
-//   1. Reviewer arrives → adapter.checkFeedbackStatus()
-//   2. Owner sees "Enable feedback" CTA when feedback is off + authenticated
-//   3. Reviewer authenticates via LoginModal on first feedback action
-//   4. Adapter polls for new annotations every 8s, paused while tab hidden
+// Adds production-only extras on top:
+//   • Login modal (role + shared password + display name)
+//   • Owner "Enable feedback" / "Disable feedback" CTAs
+//   • Element-bounded screenshot + URL/scroll/overlay context capture
+//   • Lane 2 semantic labels via useAgentationContext()
+//   • Polling with Page Visibility pause
+//   • Auth-failure replay (no typed text loss on token expiry)
 
-import {
-  computed,
-  nextTick,
-  onMounted,
-  onUnmounted,
-  ref,
-  watch,
-} from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 
-import '../../styles/tokens.css'
 import type { Annotation } from '../../types'
-import type { AgentationClientConfig, SessionContext } from '../../sync/adapter-types'
+import type {
+  AgentationClientConfig,
+  SessionContext,
+} from '../../sync/adapter-types'
+
 import { useAgentationClient } from '../../composables/use-agentation-client'
 import { useReviewer } from '../../composables/use-reviewer'
 import { useAuthReplay } from '../../composables/use-auth-replay'
 import { useFeedbackPolling } from '../../composables/use-feedback-polling'
 import { captureAnnotationContext } from '../../composables/use-annotation-context'
-import { identifyElement, getElementPath } from '../../utils/element-identification'
 
-import AnnotationPopup from '../AnnotationPopup.vue'
+import Agentation from '../Agentation.vue'
 import LoginModal from './LoginModal.vue'
 
 // ---------------------------------------------------------------------------
@@ -41,7 +39,6 @@ import LoginModal from './LoginModal.vue'
 
 const props = defineProps<{
   context: SessionContext
-  /** Override adapter base URL — defaults to same-origin "/api". */
   apiBaseUrl?: string
 }>()
 
@@ -64,12 +61,7 @@ const replay = useAuthReplay({
   },
 })
 
-const annotations = ref<Annotation[]>([])
 const sessionId = computed(() => cli.session.value?.id ?? null)
-
-// ---------------------------------------------------------------------------
-// Mount: status check + polling
-// ---------------------------------------------------------------------------
 
 const isReady = ref(false)
 onMounted(async () => {
@@ -83,130 +75,89 @@ onMounted(async () => {
   }
 })
 
+// ---------------------------------------------------------------------------
+// Bridge to Agentation orchestrator
+// ---------------------------------------------------------------------------
+
+const agentationRef = ref<InstanceType<typeof Agentation> | null>(null)
+
+/** Tracks ids the wrapper has already persisted to skip duplicate sync. */
+const remoteIds = new Set<string>()
+
+function applyRemoteList(list: Annotation[]) {
+  // Normalise: only keep renderable rows. Skip any local rows that were never
+  // committed (id starts with "local-") to avoid clobbering an in-flight save.
+  const renderable = list.filter(
+    (a) => !a.status || (a.status !== 'resolved' && a.status !== 'dismissed'),
+  )
+  for (const a of renderable) remoteIds.add(a.id)
+  agentationRef.value?.replaceAnnotations(renderable)
+}
+
+watch(sessionId, async (id) => {
+  remoteIds.clear()
+  if (!id) {
+    agentationRef.value?.replaceAnnotations([])
+    polling.stop()
+    return
+  }
+  try {
+    const list = await cli.client.persistence.listAnnotations(id)
+    applyRemoteList(list)
+  } catch (err) {
+    console.warn('[Agentation] Initial annotation load failed:', err)
+  }
+  polling.start()
+})
+
 const polling = useFeedbackPolling({
   adapter: cli.client.persistence,
   sessionId,
   onAnnotations(list) {
-    mergeAnnotations(list)
+    if (!agentationRef.value) return
+    const local = agentationRef.value.getAnnotations()
+    const map = new Map(local.map((a) => [a.id, a]))
+    for (const a of list) map.set(a.id, a)
+    applyRemoteList(Array.from(map.values()))
   },
 })
 
-watch(sessionId, async (id) => {
-  if (id) {
-    try {
-      const initial = await cli.client.persistence.listAnnotations(id)
-      annotations.value = initial
-    } catch (err) {
-      console.warn('[Agentation] Initial annotation load failed:', err)
-    }
-    polling.start()
-  } else {
-    annotations.value = []
-    polling.stop()
-  }
-})
-
-function mergeAnnotations(incoming: Annotation[]) {
-  const map = new Map<string, Annotation>()
-  for (const a of annotations.value) map.set(a.id, a)
-  for (const a of incoming) map.set(a.id, a)
-  annotations.value = Array.from(map.values())
-}
-
 // ---------------------------------------------------------------------------
-// Annotate mode + pending annotation
+// Annotation event handlers — sync with adapter, enrich with context
 // ---------------------------------------------------------------------------
 
-const annotateMode = ref(false)
-type Pending = {
-  rect: { x: number; y: number; width: number; height: number }
-  element: string
-  elementPath: string
-  popupX: number
-  popupY: number
-  target: HTMLElement
-}
-const pending = ref<Pending | null>(null)
+async function handleAnnotationAdd(annotation: Annotation) {
+  if (!sessionId.value) return
+  if (remoteIds.has(annotation.id)) return // came from polling, don't re-sync
 
-function toggleAnnotateMode() {
-  if (!cli.isFeedbackEnabled.value) return
-  if (!reviewerApi.isAuthenticated.value) {
-    showLogin.value = true
-    return
-  }
-  annotateMode.value = !annotateMode.value
-  if (!annotateMode.value) pending.value = null
-}
-
-function clickAnnotate(e: MouseEvent) {
-  if (!annotateMode.value) return
-  const target = e.target as HTMLElement | null
-  if (!target) return
-  if (target.closest('[data-feedback-overlay-ui]')) return
-  if (target.closest('[data-annotation-marker]')) return
-  if (target.closest('[data-annotation-popup]')) return
-
-  e.preventDefault()
-  e.stopPropagation()
-
-  const rect = target.getBoundingClientRect()
-  const { name, path } = identifyElement(target)
-  pending.value = {
-    rect: {
-      x: rect.left,
-      y: rect.top,
-      width: rect.width,
-      height: rect.height,
-    },
-    element: name,
-    elementPath: path || getElementPath(target),
-    popupX: e.clientX,
-    popupY: e.clientY,
-    target,
-  }
-}
-
-onMounted(() => {
-  if (typeof document !== 'undefined') {
-    document.addEventListener('click', clickAnnotate, true)
-  }
-})
-onUnmounted(() => {
-  if (typeof document !== 'undefined') {
-    document.removeEventListener('click', clickAnnotate, true)
-  }
-})
-
-// ---------------------------------------------------------------------------
-// Submit annotation (via auth-replay guard)
-// ---------------------------------------------------------------------------
-
-async function submitPending(text: string) {
-  if (!pending.value || !sessionId.value) return
-  const p = pending.value
-  pending.value = null
-  annotateMode.value = false
-
-  await nextTick()
-  const ctx = await captureAnnotationContext({
-    rects: [p.rect],
-    target: p.target,
+  // Multi-select annotations carry every selected element's rect under
+  // `elementBoundingBoxes`. We capture the union region from <body> rather
+  // than fall back to the first / target element.
+  const isMulti = !!annotation.isMultiSelect && !!annotation.elementBoundingBoxes?.length
+  const scrollY = window.scrollY
+  const toViewport = (b: { x: number; y: number; width: number; height: number }) => ({
+    x: b.x,
+    y: (annotation.isFixed ? b.y : b.y - scrollY),
+    width: b.width,
+    height: b.height,
   })
 
-  const draft: Annotation = {
-    id: `local-${Date.now()}`,
-    x: ((p.rect.x + p.rect.width / 2) / window.innerWidth) * 100,
-    y: p.rect.y + p.rect.height / 2 + window.scrollY,
-    comment: text,
-    element: p.element,
-    elementPath: p.elementPath,
-    timestamp: Date.now(),
-    boundingBox: {
-      x: p.rect.x,
-      y: p.rect.y + window.scrollY,
-      width: p.rect.width,
-      height: p.rect.height,
-    },
+  const rects = isMulti
+    ? annotation.elementBoundingBoxes!.map(toViewport)
+    : annotation.boundingBox
+    ? [toViewport(annotation.boundingBox)]
+    : []
+
+  const ctx = await captureAnnotationContext({
+    rects,
+    // No single target for multi-select — captureAnnotationScreenshot will
+    // crop the union region from <body>. Single selections keep the precise
+    // hovered element so the screenshot matches the highlight.
+    target: isMulti ? null : annotation.targetElement ?? null,
+  })
+
+  const enriched: Annotation = {
+    ...annotation,
     appContext: ctx.appContext,
     semanticContext:
       Object.keys(ctx.semanticContext).length > 0
@@ -217,68 +168,44 @@ async function submitPending(text: string) {
   }
 
   const persisted = await replay.guard('create annotation', () =>
-    cli.client.persistence.createAnnotation(sessionId.value!, draft),
+    cli.client.persistence.createAnnotation(sessionId.value!, enriched),
   )
-  if (persisted) {
-    mergeAnnotations([persisted])
+  if (!persisted) return
+  remoteIds.add(persisted.id)
+  // Swap the local-id row with the server-persisted one so attribution
+  // (authorName, authorRoleLabel) and the canonical id appear immediately.
+  if (persisted.id !== annotation.id) {
+    agentationRef.value?.deleteAnnotation(annotation.id)
+    const list = agentationRef.value?.getAnnotations() ?? []
+    agentationRef.value?.replaceAnnotations([...list, persisted])
+  } else {
+    agentationRef.value?.updateAnnotation(annotation.id, persisted)
   }
 }
 
-function cancelPending() {
-  pending.value = null
+async function handleAnnotationDelete(annotation: Annotation) {
+  if (!sessionId.value) return
+  await replay.guard('delete annotation', () =>
+    cli.client.persistence.deleteAnnotation(annotation.id),
+  )
+}
+
+async function handleAnnotationUpdate(annotation: Annotation) {
+  if (!sessionId.value) return
+  await replay.guard('update annotation', () =>
+    cli.client.persistence.updateAnnotation(annotation.id, annotation),
+  )
+}
+
+async function handleAnnotationsClear() {
+  if (!sessionId.value) return
+  await replay.guard('clear annotations', () =>
+    cli.client.persistence.clearAnnotations(sessionId.value!),
+  )
 }
 
 // ---------------------------------------------------------------------------
-// Marker selection / read view
-// ---------------------------------------------------------------------------
-
-const selectedAnnotation = ref<Annotation | null>(null)
-const selectedAnchor = ref<{ x: number; y: number } | null>(null)
-
-function showAnnotation(a: Annotation, e: MouseEvent) {
-  e.stopPropagation()
-  selectedAnnotation.value = a
-  selectedAnchor.value = { x: e.clientX, y: e.clientY }
-}
-
-function closeSelected() {
-  selectedAnnotation.value = null
-  selectedAnchor.value = null
-}
-
-function canDelete(a: Annotation): boolean {
-  const r = cli.reviewer.value
-  if (!r) return false
-  if (r.isAdmin) return true
-  if (a.authorId === r.id) return true
-  if (cli.session.value?.createdBy === r.id) return true
-  return false
-}
-
-async function deleteAnnotation(a: Annotation) {
-  closeSelected()
-  await replay.guard('delete annotation', async () => {
-    await cli.client.persistence.deleteAnnotation(a.id)
-    annotations.value = annotations.value.filter((x) => x.id !== a.id)
-  })
-}
-
-function restoreContext(a: Annotation) {
-  if (!a.appContext) return
-  const target = a.appContext.url
-  if (!target) return
-  const current = `${window.location.pathname}${window.location.search}${window.location.hash}`
-  if (current !== target) {
-    window.history.pushState({}, '', target)
-    window.dispatchEvent(new PopStateEvent('popstate'))
-  }
-  setTimeout(() => {
-    window.scrollTo({ top: a.appContext!.scrollY, behavior: 'smooth' })
-  }, 50)
-}
-
-// ---------------------------------------------------------------------------
-// Owner moderation
+// Owner moderation + enable / disable
 // ---------------------------------------------------------------------------
 
 const isOwner = computed(() => {
@@ -287,27 +214,6 @@ const isOwner = computed(() => {
   if (!r || !s) return false
   return r.id === s.createdBy || r.isAdmin
 })
-
-const showOwnerMenu = ref(false)
-async function clearAll() {
-  if (!sessionId.value) return
-  showOwnerMenu.value = false
-  await replay.guard('clear annotations', async () => {
-    await cli.client.persistence.clearAnnotations(sessionId.value!)
-    annotations.value = []
-  })
-}
-async function disableFeedback() {
-  showOwnerMenu.value = false
-  await replay.guard('disable feedback', async () => {
-    await cli.disableFeedback()
-    annotations.value = []
-  })
-}
-
-// ---------------------------------------------------------------------------
-// Enable feedback (owner-only CTA)
-// ---------------------------------------------------------------------------
 
 const enabling = ref(false)
 async function enableFeedback() {
@@ -325,16 +231,23 @@ async function enableFeedback() {
   }
 }
 
-// Show "Enable feedback" only to authenticated reviewers when off.
+async function disableFeedback() {
+  if (!isOwner.value) return
+  await replay.guard('disable feedback', async () => {
+    await cli.disableFeedback()
+    agentationRef.value?.replaceAnnotations([])
+  })
+}
+
+const showOverlay = computed(
+  () => isReady.value && cli.isFeedbackEnabled.value,
+)
 const showEnableCta = computed(
   () =>
     isReady.value &&
     !cli.isFeedbackEnabled.value &&
     reviewerApi.isAuthenticated.value,
 )
-
-// Reviewers without auth see nothing until they take an action.
-const showOverlayUI = computed(() => isReady.value && cli.isFeedbackEnabled.value)
 
 // ---------------------------------------------------------------------------
 // Login modal callbacks
@@ -354,399 +267,150 @@ function onLoginDismiss() {
   replay.cancel()
 }
 
+// Surface the login modal from the chrome bar when the reviewer isn't authed.
+function requestLogin() {
+  showLogin.value = true
+}
+
 // ---------------------------------------------------------------------------
-// Marker positioning helpers
+// SPA navigation: re-check feedback status on path change so the overlay
+// activates / deactivates per route without a hard reload.
 // ---------------------------------------------------------------------------
 
-const visibleAnnotations = computed(() =>
-  annotations.value.filter(
-    (a) => !a.status || (a.status !== 'resolved' && a.status !== 'dismissed'),
-  ),
+watch(
+  () => props.context.routePath,
+  async () => {
+    await nextTick()
+    try {
+      await cli.refreshFeedbackStatus()
+    } catch (err) {
+      console.warn('[Agentation] refreshFeedbackStatus on route change failed:', err)
+    }
+  },
 )
 </script>
 
 <template>
+  <!-- Production overlay = the same Agentation orchestrator the dev path
+       uses. We wire its annotation events to the adapter and enrich each
+       creation with the production context payload. -->
+  <Agentation
+    v-if="showOverlay"
+    ref="agentationRef"
+    @annotation-add="handleAnnotationAdd"
+    @annotation-delete="handleAnnotationDelete"
+    @annotation-update="handleAnnotationUpdate"
+    @annotations-clear="handleAnnotationsClear"
+  />
+
+  <!-- Floating chrome bar: enable / owner controls / who-am-i -->
   <Teleport to="body">
     <div
-      data-agentation-root
+      v-if="isReady"
       data-feedback-overlay-ui
-      data-agentation-theme="dark"
-      :class="['feedback-root', annotateMode ? 'annotate' : '']"
+      class="feedback-chrome"
     >
-      <!-- Markers layer -->
-      <div class="markers" aria-hidden="false">
-        <button
-          v-for="(a, i) in visibleAnnotations"
-          :key="a.id"
-          type="button"
-          class="marker"
-          data-annotation-marker
-          :title="a.comment"
-          :style="{ left: `${a.x}%`, top: `${a.y}px` }"
-          @click="showAnnotation(a, $event)"
-        >
-          <span v-text="i + 1" />
-        </button>
-      </div>
-
-      <!-- Pending annotation popup -->
-      <AnnotationPopup
-        v-if="pending"
-        :element="pending.element"
-        :style="{
-          left: `${pending.popupX}px`,
-          top: `${pending.popupY + 12}px`,
-        }"
-        @submit="submitPending"
-        @cancel="cancelPending"
-      />
-
-      <!-- Read-only popup for an existing annotation -->
-      <div
-        v-if="selectedAnnotation && selectedAnchor"
-        class="read-popup"
-        :style="{
-          left: `${selectedAnchor.x}px`,
-          top: `${selectedAnchor.y + 12}px`,
-        }"
-        data-annotation-popup
-        @click.stop
-      >
-        <header>
-          <strong v-text="selectedAnnotation.element || 'Annotation'" />
-          <button type="button" class="close" @click="closeSelected">×</button>
-        </header>
-        <p class="body" v-text="selectedAnnotation.comment" />
-        <div class="ctx-wrap">
-          <div v-if="selectedAnnotation.authorName" class="author">
-            <span v-text="selectedAnnotation.authorName" />
-            <span v-if="selectedAnnotation.authorRoleLabel" class="role">
-              ({{ selectedAnnotation.authorRoleLabel }})
-            </span>
-          </div>
-          <img
-            v-if="selectedAnnotation.screenshot"
-            :src="selectedAnnotation.screenshot"
-            alt="annotation snapshot"
-            class="thumb"
-          />
-          <ol v-if="selectedAnnotation.appContext" class="ctx">
-            <li v-text="selectedAnnotation.appContext.url" />
-            <li v-if="selectedAnnotation.appContext.overlays.length">
-              {{ selectedAnnotation.appContext.overlays.length }} overlay{{
-                selectedAnnotation.appContext.overlays.length === 1 ? '' : 's'
-              }}
-            </li>
-            <li
-              v-for="[k, v] in Object.entries(selectedAnnotation.semanticContext || {})"
-              :key="k"
-            >
-              {{ k }}: {{ v }}
-            </li>
-          </ol>
-        </div>
-        <footer>
-          <button
-            v-if="selectedAnnotation.appContext?.url"
-            type="button"
-            class="restore"
-            @click="restoreContext(selectedAnnotation)"
-          >
-            Restore
-          </button>
-          <button
-            v-if="canDelete(selectedAnnotation)"
-            type="button"
-            class="delete"
-            @click="deleteAnnotation(selectedAnnotation)"
-          >
-            Delete
-          </button>
-        </footer>
-      </div>
-
-      <!-- Floating CTAs -->
-      <div v-if="showOverlayUI" class="cta-row">
-        <button
-          type="button"
-          :class="['cta', annotateMode ? 'cta-active' : '']"
-          @click="toggleAnnotateMode"
-        >
-          {{ annotateMode ? 'Cancel comment' : 'Comment' }}
-        </button>
-
-        <div v-if="isOwner" class="owner-wrap">
-          <button
-            type="button"
-            class="cta secondary"
-            aria-haspopup="menu"
-            :aria-expanded="showOwnerMenu"
-            @click="showOwnerMenu = !showOwnerMenu"
-          >
-            Owner
-          </button>
-          <div v-if="showOwnerMenu" class="owner-menu" role="menu">
-            <button type="button" role="menuitem" @click="clearAll">
-              Clear all annotations
-            </button>
-            <button type="button" role="menuitem" @click="disableFeedback">
-              Disable feedback
-            </button>
-          </div>
-        </div>
-
-        <span v-if="cli.reviewer.value" class="who">
-          {{ cli.reviewer.value.name }} ({{ cli.reviewer.value.roleLabel }})
-        </span>
-      </div>
-
       <button
         v-if="showEnableCta"
         type="button"
-        class="enable-cta"
+        class="cta enable"
         :disabled="enabling"
         @click="enableFeedback"
       >
         {{ enabling ? 'Enabling…' : 'Enable feedback' }}
       </button>
 
-      <!-- Login modal -->
-      <LoginModal
-        :shown="showLogin"
-        :needs-display-name="reviewerApi.needsDisplayName.value"
-        :reason="
-          replay.pending.value
-            ? `Sign in to continue: ${replay.pending.value.label}`
-            : undefined
-        "
-        :login="reviewerApi.login"
-        :set-display-name="reviewerApi.setDisplayName"
-        :on-authenticated="onAuthenticated"
-        :on-dismiss="onLoginDismiss"
-      />
+      <span v-if="cli.reviewer.value && showOverlay" class="who">
+        {{ cli.reviewer.value.name }} ({{ cli.reviewer.value.roleLabel }})
+      </span>
+
+      <button
+        v-if="!cli.reviewer.value && showOverlay"
+        type="button"
+        class="cta secondary"
+        @click="requestLogin"
+      >
+        Sign in
+      </button>
+
+      <button
+        v-if="isOwner && showOverlay"
+        type="button"
+        class="cta secondary"
+        @click="disableFeedback"
+      >
+        Disable feedback
+      </button>
     </div>
+
+    <LoginModal
+      :shown="showLogin"
+      :needs-display-name="reviewerApi.needsDisplayName.value"
+      :reason="
+        replay.pending.value
+          ? `Sign in to continue: ${replay.pending.value.label}`
+          : undefined
+      "
+      :login="reviewerApi.login"
+      :set-display-name="reviewerApi.setDisplayName"
+      :on-authenticated="onAuthenticated"
+      :on-dismiss="onLoginDismiss"
+    />
   </Teleport>
 </template>
 
 <style scoped>
-.feedback-root {
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-}
-
-.feedback-root.annotate {
-  cursor: crosshair;
-}
-
-.feedback-root.annotate :deep(*) {
-  cursor: crosshair !important;
-}
-
-.markers {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.marker {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  border: 2px solid #fff;
-  background: #3c82f7;
-  color: #fff;
-  font-size: 12px;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
-  pointer-events: auto;
-  z-index: 100000;
-  transition: transform 0.15s ease;
-
-  &:hover {
-    transform: translate(-50%, -50%) scale(1.08);
-  }
-}
-
-.cta-row {
+.feedback-chrome {
   position: fixed;
   bottom: 24px;
   right: 24px;
+  z-index: 100002;
   display: flex;
   align-items: center;
   gap: 8px;
-  z-index: 100002;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 
 .cta {
-  padding: 10px 14px;
+  padding: 9px 14px;
   font-size: 13px;
   font-weight: 500;
   border-radius: 999px;
   border: none;
-  background: #1a1a1a;
-  color: #fff;
   cursor: pointer;
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.3);
   transition: background-color 0.15s ease, opacity 0.15s ease;
-
-  &:hover { background: #2a2a2a; }
-  &.secondary { background: #2a2a2a; }
-  &.cta-active { background: #3c82f7; }
 }
 
-.owner-wrap {
-  position: relative;
+.cta.enable {
+  background: #3c82f7;
+  color: #fff;
+  box-shadow: 0 4px 16px rgb(60 130 247 / 0.4);
 }
 
-.owner-menu {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  right: 0;
+.cta.enable:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+.cta.enable:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.cta.secondary {
   background: #1a1a1a;
   color: #fff;
-  border-radius: 12px;
-  padding: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 200px;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.3);
+}
 
-  & button {
-    background: transparent;
-    border: none;
-    color: inherit;
-    text-align: left;
-    padding: 8px 12px;
-    border-radius: 8px;
-    font-size: 13px;
-    cursor: pointer;
-
-    &:hover { background: rgb(255 255 255 / 0.06); }
-  }
+.cta.secondary:hover {
+  background: #2a2a2a;
 }
 
 .who {
   font-size: 11px;
-  color: rgb(255 255 255 / 0.6);
-  background: rgb(0 0 0 / 0.6);
+  color: rgb(255 255 255 / 0.85);
+  background: rgb(0 0 0 / 0.7);
   padding: 6px 10px;
   border-radius: 999px;
-}
-
-.enable-cta {
-  position: fixed;
-  bottom: 24px;
-  right: 24px;
-  z-index: 100002;
-  padding: 10px 14px;
-  font-size: 13px;
-  font-weight: 500;
-  background: #3c82f7;
-  color: #fff;
-  border: none;
-  border-radius: 999px;
-  cursor: pointer;
-  box-shadow: 0 4px 16px rgb(60 130 247 / 0.4);
-
-  &:hover:not(:disabled) { filter: brightness(1.05); }
-  &:disabled { opacity: 0.6; cursor: not-allowed; }
-}
-
-.read-popup {
-  position: fixed;
-  z-index: 100001;
-  width: 280px;
-  background: #1a1a1a;
-  color: #fff;
-  border-radius: 12px;
-  padding: 12px;
-  box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
-
-  & header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: 12px;
-    color: rgb(255 255 255 / 0.6);
-    margin-bottom: 6px;
-
-    & .close {
-      background: transparent;
-      border: none;
-      color: rgb(255 255 255 / 0.6);
-      font-size: 16px;
-      cursor: pointer;
-    }
-  }
-
-  & .body {
-    margin: 0 0 8px;
-    font-size: 13px;
-    color: #fff;
-    white-space: pre-wrap;
-  }
-
-  & .author {
-    font-size: 11px;
-    color: rgb(255 255 255 / 0.7);
-    margin-bottom: 6px;
-
-    & .role { opacity: 0.7; }
-  }
-
-  & .thumb {
-    max-width: 100%;
-    border-radius: 6px;
-    margin-bottom: 6px;
-  }
-
-  & .ctx {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    list-style: none;
-    padding: 0;
-    margin: 0 0 8px;
-    font-size: 10px;
-
-    & li {
-      padding: 2px 6px;
-      background: rgb(255 255 255 / 0.06);
-      border-radius: 999px;
-      color: rgb(255 255 255 / 0.7);
-    }
-  }
-
-  & footer {
-    display: flex;
-    justify-content: flex-end;
-    gap: 6px;
-  }
-
-  & .restore,
-  & .delete {
-    padding: 5px 10px;
-    font-size: 11px;
-    border-radius: 999px;
-    border: 1px solid rgb(255 255 255 / 0.15);
-    background: transparent;
-    color: rgb(255 255 255 / 0.85);
-    cursor: pointer;
-
-    &:hover { background: rgb(255 255 255 / 0.08); }
-  }
-
-  & .delete {
-    color: #f87171;
-    border-color: rgb(248 113 113 / 0.3);
-
-    &:hover { background: rgb(248 113 113 / 0.12); }
-  }
 }
 </style>

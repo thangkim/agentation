@@ -395,6 +395,11 @@ defineExpose({ shake });
   position: fixed;
   transform: translateX(-50%);
   width: 280px;
+  /* Cap height so tall annotations (long context chip, expanded snapshot)
+     don't run off the viewport with the close button out of reach. */
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0.75rem 1rem 14px;
   background: #1a1a1a;
   border-radius: 16px;
@@ -411,6 +416,13 @@ defineExpose({ shake });
     sans-serif;
   will-change: transform, opacity;
   opacity: 0;
+
+  &::-webkit-scrollbar { width: 6px; }
+  &::-webkit-scrollbar-track { background: transparent; }
+  &::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.18);
+    border-radius: 3px;
+  }
 
   &.enter {
     animation: popup-enter 0.2s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;

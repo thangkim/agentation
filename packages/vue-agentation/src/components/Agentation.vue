@@ -802,6 +802,20 @@ const contextMenu = useContextMenu({
 // ─── Portal event isolation ──────────────────────────────────────────────────
 
 const { portalRef } = usePortalEventIsolation()
+
+// ─── Imperative API for host wrappers (e.g. FeedbackOverlay adapter sync) ────
+// Hosts that drive annotations from a remote adapter need to push the polled
+// list into the local store and subscribe to local edits via the existing
+// emits. `replaceAnnotations` does an in-place swap that the marker layer
+// reacts to. `updateAnnotation` rewrites a single row by id (used to swap a
+// local-id annotation with the server-persisted one after createAnnotation).
+defineExpose({
+  replaceAnnotations: annotationStore.replaceAnnotations,
+  updateAnnotation: annotationStore.updateAnnotation,
+  deleteAnnotation: annotationStore.deleteAnnotation,
+  addAnnotation: annotationStore.addAnnotation,
+  getAnnotations: () => annotations.value,
+})
 </script>
 
 <template>
