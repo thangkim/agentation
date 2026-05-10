@@ -255,13 +255,11 @@ const showEnableCta = computed(
     !cli.isFeedbackEnabled.value &&
     reviewerApi.isAuthenticated.value,
 )
-// Feedback enabled by an owner but reviewer hasn't logged in yet.
-// Show only a Sign-in CTA, no toolbar.
+// Sign-in CTA always available to anonymous visitors so the would-be
+// owner has an entry point on a page that doesn't have a session yet.
+// (Reviewers arriving on an already-enabled page also use this.)
 const showSignInCta = computed(
-  () =>
-    isReady.value &&
-    cli.isFeedbackEnabled.value &&
-    !reviewerApi.isAuthenticated.value,
+  () => isReady.value && !reviewerApi.isAuthenticated.value,
 )
 
 async function handleLogout() {
@@ -344,15 +342,16 @@ watch(
         {{ enabling ? 'Enabling…' : 'Enable feedback' }}
       </button>
 
-      <!-- Reviewer arrived after enable but hasn't signed in. No toolbar
-           shows until they authenticate, just this CTA. -->
+      <!-- Anonymous visitors get a sign-in entry point regardless of
+           whether feedback is enabled. The would-be owner uses it to
+           enable feedback; reviewers use it to start commenting. -->
       <button
         v-if="showSignInCta"
         type="button"
         class="cta enable"
         @click="requestLogin"
       >
-        Sign in to leave feedback
+        {{ cli.isFeedbackEnabled.value ? 'Sign in to leave feedback' : 'Sign in' }}
       </button>
 
       <!-- Authenticated reviewer: identity + logout + owner controls. -->
