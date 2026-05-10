@@ -73,6 +73,19 @@ export type Annotation = {
   resolvedBy?: "human" | "agent";
   authorId?: string;
 
+  // Author attribution (Cloudflare adapter — feedback mode)
+  authorName?: string;
+  authorRoleLabel?: string;
+
+  // Lane 1 context capture (auto, no HDS cooperation)
+  /** Element-bounded screenshot as data URL (WebP @ 0.8, capped 500 KB). */
+  screenshot?: string;
+  screenshotMime?: string;
+  appContext?: AppContext;
+
+  // Lane 2 context (opt-in semantic labels from useAgentationContext) */
+  semanticContext?: Record<string, string>;
+
   // Local-only sync tracking (not sent to server)
   _syncedTo?: string; // Session ID this annotation was synced to
 };
@@ -84,6 +97,20 @@ export type Annotation = {
 export type AnnotationIntent = "fix" | "change" | "question" | "approve";
 export type AnnotationSeverity = "blocking" | "important" | "suggestion";
 export type AnnotationStatus = "pending" | "acknowledged" | "resolved" | "dismissed";
+
+// -----------------------------------------------------------------------------
+// App context (Lane 1 capture)
+// -----------------------------------------------------------------------------
+
+export type AppContext = {
+  url: string;            // pathname + search + hash
+  scrollY: number;        // window.scrollY + closest scrollable ancestor
+  viewport: { w: number; h: number };
+  overlays: Array<{
+    rect: { x: number; y: number; width: number; height: number };
+    zIndex: number;
+  }>;
+};
 
 // -----------------------------------------------------------------------------
 // Session

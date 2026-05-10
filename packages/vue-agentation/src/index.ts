@@ -6,7 +6,7 @@
 export const VERSION = '0.1.0'
 
 // Types
-export type { Annotation, Session, SessionWithAnnotations, ThreadMessage } from './types'
+export type { Annotation, AppContext, Session, SessionWithAnnotations, ThreadMessage } from './types'
 export type { VueComponentInfo, VueDetectionConfig } from './utils/vue-detection'
 export type { OutputDetailLevel, VueComponentMode } from './utils/generate-output'
 
@@ -122,6 +122,29 @@ export type { CssChangeSummary } from './utils/generate-output'
 // =============================================================================
 // Adapter API (Phase 03A — Cloudflare D1 + Pages Functions)
 // =============================================================================
+
+// Composables (Phase 03B — production feedback)
+export { useAgentationClient } from './composables/use-agentation-client'
+export { useReviewer } from './composables/use-reviewer'
+export {
+  useAgentationContext,
+  captureAnnotationContext,
+  captureAnnotationScreenshot,
+  captureAppContext,
+} from './composables/use-annotation-context'
+export type {
+  AnnotationContextSnapshot,
+  CaptureAnnotationContextInput,
+  CaptureScreenshotInput,
+  CaptureScreenshotResult,
+} from './composables/use-annotation-context'
+export { useFeedbackPolling } from './composables/use-feedback-polling'
+export { useAuthReplay } from './composables/use-auth-replay'
+
+// Components (Phase 03B — production feedback)
+export { default as FeedbackOverlay } from './components/feedback/FeedbackOverlay.vue'
+export { default as LoginModal } from './components/feedback/LoginModal.vue'
+export { default as AnnotationContextChip } from './components/feedback/AnnotationContextChip.vue'
 
 export { createAgentationClient } from './sync/client-factory'
 export { CloudflareAdapter } from './sync/adapters/cloudflare-adapter'

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref, watch, onMounted, onBeforeUnmount, type CSSProperties } from "vue";
 import { originalSetTimeout } from "../utils/freeze-animations";
+import AnnotationContextChip from "./feedback/AnnotationContextChip.vue";
+import type { AppContext } from "../types";
 
 // =============================================================================
 // Helpers
@@ -38,6 +40,13 @@ const props = withDefaults(
     computedStyles?: Record<string, string>;
     showDelete?: boolean;
     cssChanges?: Array<{ property: string; value: string }>;
+    // Feedback context (production overlay) — optional everywhere else
+    authorName?: string;
+    authorRoleLabel?: string;
+    appContext?: AppContext;
+    semanticContext?: Record<string, string>;
+    screenshot?: string;
+    onRestoreContext?: () => void;
   }>(),
   {
     placeholder: "What should change?",
@@ -265,6 +274,16 @@ defineExpose({ shake });
       @focus="isFocused = true"
       @blur="isFocused = false"
       @keydown="handleKeyDown"
+    />
+
+    <!-- Feedback context chip (author + screenshot + breadcrumb) -->
+    <AnnotationContextChip
+      :author-name="authorName"
+      :author-role-label="authorRoleLabel"
+      :app-context="appContext"
+      :semantic-context="semanticContext"
+      :screenshot="screenshot"
+      :on-restore="onRestoreContext"
     />
 
     <!-- CSS Changes (from control panel) -->
