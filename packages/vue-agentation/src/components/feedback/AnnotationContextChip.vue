@@ -94,12 +94,6 @@ const hasContext = computed(
   gap: 6px;
   font-size: 11px;
   color: rgb(255 255 255 / 0.7);
-
-  .light & {
-    background: rgb(0 0 0 / 0.04);
-    border-color: rgb(0 0 0 / 0.08);
-    color: rgb(0 0 0 / 0.65);
-  }
 }
 
 .author {
@@ -108,8 +102,6 @@ const hasContext = computed(
   font-size: 11px;
   font-weight: 500;
   color: rgb(255 255 255 / 0.85);
-
-  .light & { color: rgb(0 0 0 / 0.78); }
 }
 
 .author-role {
@@ -126,33 +118,29 @@ const hasContext = computed(
   border: none;
   cursor: pointer;
   color: inherit;
-
-  & .thumb {
-    width: 56px;
-    height: 32px;
-    object-fit: cover;
-    border-radius: 4px;
-    border: 1px solid rgb(255 255 255 / 0.1);
-
-    .light & { border-color: rgb(0 0 0 / 0.1); }
-  }
-
-  & .thumb-hint {
-    font-size: 10px;
-    opacity: 0.7;
-  }
-
-  &:hover .thumb-hint { opacity: 1; }
 }
 
-.thumb-expanded {
-  & img {
-    max-width: 100%;
-    border-radius: 6px;
-    border: 1px solid rgb(255 255 255 / 0.1);
+.thumb-button .thumb {
+  width: 56px;
+  height: 32px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+}
 
-    .light & { border-color: rgb(0 0 0 / 0.1); }
-  }
+.thumb-button .thumb-hint {
+  font-size: 10px;
+  opacity: 0.7;
+}
+
+.thumb-button:hover .thumb-hint {
+  opacity: 1;
+}
+
+.thumb-expanded img {
+  max-width: 100%;
+  border-radius: 6px;
+  border: 1px solid rgb(255 255 255 / 0.1);
 }
 
 .breadcrumb {
@@ -162,20 +150,18 @@ const hasContext = computed(
   margin: 0;
   padding: 0;
   list-style: none;
+}
 
-  & li {
-    padding: 2px 6px;
-    background: rgb(255 255 255 / 0.05);
-    border-radius: 999px;
-    font-size: 10px;
+.breadcrumb li {
+  padding: 2px 6px;
+  background: rgb(255 255 255 / 0.05);
+  border-radius: 999px;
+  font-size: 10px;
+}
 
-    .light & { background: rgb(0 0 0 / 0.05); }
-
-    &.bc-icon {
-      padding: 2px 4px;
-      background: transparent;
-    }
-  }
+.breadcrumb li.bc-icon {
+  padding: 2px 4px;
+  background: transparent;
 }
 
 .restore {
@@ -187,13 +173,9 @@ const hasContext = computed(
   padding: 3px 8px;
   border-radius: 999px;
   cursor: pointer;
+}
 
-  .light & { border-color: rgb(0 0 0 / 0.15); }
-
-  &:hover {
-    background: rgb(255 255 255 / 0.08);
-
-    .light & { background: rgb(0 0 0 / 0.06); }
-  }
+.restore:hover {
+  background: rgb(255 255 255 / 0.08);
 }
 </style>

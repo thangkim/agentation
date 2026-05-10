@@ -246,9 +246,9 @@ function onCanvasOpacityInput(e: Event) {
     transition: background 0.15s ease;
   }
 
-  /* CSS relative color syntax replaces color.adjust(#f97316, $lightness: -8%) */
+  /* color-mix darkens #f97316 by ~8% (replaces SCSS color.adjust). */
   &::-webkit-slider-thumb:hover {
-    background: hsl(from #f97316 h s calc(l - 8%));
+    background: color-mix(in srgb, #f97316, black 8%);
   }
 
   &::-moz-range-thumb {

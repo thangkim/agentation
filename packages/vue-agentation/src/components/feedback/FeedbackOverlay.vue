@@ -596,7 +596,7 @@ const visibleAnnotations = computed(() =>
 
   &:hover { background: #2a2a2a; }
   &.secondary { background: #2a2a2a; }
-  &-active { background: #3c82f7; }
+  &.cta-active { background: #3c82f7; }
 }
 
 .owner-wrap {
