@@ -265,6 +265,13 @@ export interface AgentationToolbarProps {
   /** Layout-mode palette is open — drives the 5th slot of the shared dropdown shell. */
   showPalette?: boolean
   annotationCount?: number
+  /**
+   * Trim the toolbar to feedback-only features. Hides design palette, draw,
+   * measurement, inspect, hide-toolbar, and other dev-only buttons. Used
+   * by the production FeedbackOverlay so reviewers only see annotation
+   * tools + history.
+   */
+  feedbackMode?: boolean
 }
 
 const props = defineProps<AgentationToolbarProps>()
@@ -513,8 +520,8 @@ function handleButton(action: () => void) {
         @mouseenter="onControlsEnter"
         @mouseleave="onControlsLeave"
       >
-        <!-- Inspect (CSS property editor) -->
-        <div v-if="isPinned('inspect')" :class="['button-wrapper', isNearLeftEdge ? 'button-wrapper-align-left' : '']">
+        <!-- Inspect (CSS property editor) — dev only -->
+        <div v-if="isPinned('inspect') && !feedbackMode" :class="['button-wrapper', isNearLeftEdge ? 'button-wrapper-align-left' : '']">
           <button
             class="control-button"
             :data-active="showInspect"
@@ -544,8 +551,8 @@ function handleButton(action: () => void) {
           </span>
         </div>
 
-        <!-- Layout mode -->
-        <div v-if="isPinned('design')" class="button-wrapper">
+        <!-- Layout mode — dev only -->
+        <div v-if="isPinned('design') && !feedbackMode" class="button-wrapper">
           <button
             class="control-button"
             :data-active="isDesignMode"
@@ -559,8 +566,8 @@ function handleButton(action: () => void) {
           </span>
         </div>
 
-        <!-- Measurement mode -->
-        <div v-if="isPinned('measurement')" class="button-wrapper">
+        <!-- Measurement mode — dev only -->
+        <div v-if="isPinned('measurement') && !feedbackMode" class="button-wrapper">
           <button
             class="control-button"
             :data-active="isMeasurementMode"

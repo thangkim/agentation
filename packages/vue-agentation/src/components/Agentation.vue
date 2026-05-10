@@ -93,6 +93,13 @@ export interface AgentationProps {
   enableDemoMode?: boolean
   /** CSS changes from control panel for the inspected element */
   cssChanges?: Array<{ property: string; value: string }>
+  /**
+   * Trim the toolbar to feedback-only features. Hides design palette,
+   * measurement, inspect, drawing, dev context menu, and any source
+   * actions that don't belong on a deployed preview. Keeps annotation,
+   * markers, history, and settings.
+   */
+  feedbackMode?: boolean
 }
 
 const props = withDefaults(defineProps<AgentationProps>(), {
@@ -748,8 +755,10 @@ provide(AGENTATION_KEY, {
 
 // ─── Dev context menu ────────────────────────────────────────────────────────
 
+// Feedback mode disables the dev-only context menu (Open in editor, copy
+// source, etc.) — those have no meaning on a deployed preview.
 const contextMenu = useContextMenu({
-  isActive: () => isActive.value,
+  isActive: () => isActive.value && !props.feedbackMode,
   onAction: (action: ContextMenuAction, target: ContextMenuTarget) => {
     switch (action) {
       case 'copy-source': {
@@ -831,6 +840,7 @@ defineExpose({
       <AgentationToolbar
         :is-active="isActive"
         :annotations="annotations"
+        :feedback-mode="props.feedbackMode"
         :is-frozen="isFrozen"
         :show-markers="showMarkers"
         :is-design-mode="design.isDesignMode.value"
@@ -1060,8 +1070,9 @@ defineExpose({
         :on-redraw="draw.redrawCanvas"
       />
 
-      <!-- Dev context menu for source actions -->
+      <!-- Dev context menu for source actions — hidden in feedback mode -->
       <AgentationContextMenu
+        v-if="!props.feedbackMode"
         :visible="contextMenu.state.value.visible"
         :x="contextMenu.state.value.x"
         :y="contextMenu.state.value.y"

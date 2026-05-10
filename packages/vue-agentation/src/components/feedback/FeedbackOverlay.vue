@@ -239,8 +239,15 @@ async function disableFeedback() {
   })
 }
 
+// Toolbar only renders for authenticated reviewers — anonymous visitors
+// just see the chrome bar with a Sign-in CTA. This is what keeps the
+// production preview clean: visitors who haven't been invited to leave
+// feedback don't see a comment toolbar at all.
 const showOverlay = computed(
-  () => isReady.value && cli.isFeedbackEnabled.value,
+  () =>
+    isReady.value &&
+    cli.isFeedbackEnabled.value &&
+    reviewerApi.isAuthenticated.value,
 )
 const showEnableCta = computed(
   () =>
@@ -248,6 +255,21 @@ const showEnableCta = computed(
     !cli.isFeedbackEnabled.value &&
     reviewerApi.isAuthenticated.value,
 )
+// Feedback enabled by an owner but reviewer hasn't logged in yet.
+// Show only a Sign-in CTA, no toolbar.
+const showSignInCta = computed(
+  () =>
+    isReady.value &&
+    cli.isFeedbackEnabled.value &&
+    !reviewerApi.isAuthenticated.value,
+)
+
+async function handleLogout() {
+  await reviewerApi.logout()
+  // Reset the local state so polling stops and markers clear.
+  agentationRef.value?.replaceAnnotations([])
+  remoteIds.clear()
+}
 
 // ---------------------------------------------------------------------------
 // Login modal callbacks
@@ -297,19 +319,21 @@ watch(
   <Agentation
     v-if="showOverlay"
     ref="agentationRef"
+    feedback-mode
     @annotation-add="handleAnnotationAdd"
     @annotation-delete="handleAnnotationDelete"
     @annotation-update="handleAnnotationUpdate"
     @annotations-clear="handleAnnotationsClear"
   />
 
-  <!-- Floating chrome bar: enable / owner controls / who-am-i -->
+  <!-- Floating chrome bar: enable / sign-in / who-am-i / logout / owner -->
   <Teleport to="body">
     <div
       v-if="isReady"
       data-feedback-overlay-ui
       class="feedback-chrome"
     >
+      <!-- Owner with no session yet: enable feedback for this page. -->
       <button
         v-if="showEnableCta"
         type="button"
@@ -320,27 +344,38 @@ watch(
         {{ enabling ? 'Enabling…' : 'Enable feedback' }}
       </button>
 
-      <span v-if="cli.reviewer.value && showOverlay" class="who">
-        {{ cli.reviewer.value.name }} ({{ cli.reviewer.value.roleLabel }})
-      </span>
-
+      <!-- Reviewer arrived after enable but hasn't signed in. No toolbar
+           shows until they authenticate, just this CTA. -->
       <button
-        v-if="!cli.reviewer.value && showOverlay"
+        v-if="showSignInCta"
         type="button"
-        class="cta secondary"
+        class="cta enable"
         @click="requestLogin"
       >
-        Sign in
+        Sign in to leave feedback
       </button>
 
-      <button
-        v-if="isOwner && showOverlay"
-        type="button"
-        class="cta secondary"
-        @click="disableFeedback"
-      >
-        Disable feedback
-      </button>
+      <!-- Authenticated reviewer: identity + logout + owner controls. -->
+      <template v-if="showOverlay && cli.reviewer.value">
+        <span class="who">
+          {{ cli.reviewer.value.name }} ({{ cli.reviewer.value.roleLabel }})
+        </span>
+        <button
+          type="button"
+          class="cta secondary"
+          @click="handleLogout"
+        >
+          Sign out
+        </button>
+        <button
+          v-if="isOwner"
+          type="button"
+          class="cta secondary"
+          @click="disableFeedback"
+        >
+          Disable feedback
+        </button>
+      </template>
     </div>
 
     <LoginModal
