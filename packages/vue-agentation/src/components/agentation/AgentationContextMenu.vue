@@ -53,7 +53,7 @@
 <script setup lang="ts">
 import { computed, defineComponent } from 'vue'
 import type { CSSProperties } from 'vue'
-import type { ContextMenuAction, ContextMenuTarget } from '../composables/use-context-menu'
+import type { ContextMenuAction, ContextMenuTarget } from '../../composables/use-context-menu'
 import { IconCopyAlt, IconClipboard, IconExternalLink } from '../icons'
 
 const IconCopy = defineComponent({ render: () => IconCopyAlt({ size: 24 }) })

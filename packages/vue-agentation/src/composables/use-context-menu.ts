@@ -17,7 +17,7 @@ export interface ContextMenuTarget {
   elementName: string
   elementPath: string
   nearbyText?: string
-  cssClasses?: string[]
+  cssClasses?: string
 }
 
 export interface ContextMenuState {
