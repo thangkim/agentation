@@ -67,7 +67,7 @@ const isReady = ref(false)
 onMounted(async () => {
   try {
     await cli.readyPromise
-    await cli.refreshFeedbackStatus()
+    await cli.refreshFeedbackStatus(props.context)
   } catch (err) {
     console.warn('[Agentation] Initial status check failed:', err)
   } finally {
@@ -224,7 +224,7 @@ async function enableFeedback() {
   enabling.value = true
   try {
     await replay.guard('enable feedback', async () => {
-      await cli.enableFeedback()
+      await cli.enableFeedback(props.context)
     })
   } finally {
     enabling.value = false
@@ -278,7 +278,7 @@ async function onAuthenticated() {
   if (replay.pending.value) {
     await replay.replay()
   } else {
-    await cli.refreshFeedbackStatus()
+    await cli.refreshFeedbackStatus(props.context)
   }
 }
 
@@ -299,10 +299,18 @@ function requestLogin() {
 
 watch(
   () => props.context.routePath,
-  async () => {
+  async (newPath, oldPath) => {
+    if (newPath === oldPath) return
     await nextTick()
+    // Clear local annotation state immediately so the previous page's
+    // markers don't bleed onto the new page during the status fetch.
+    agentationRef.value?.replaceAnnotations([])
+    remoteIds.clear()
+    polling.stop()
     try {
-      await cli.refreshFeedbackStatus()
+      // Pass the live context — refreshFeedbackStatus uses whatever we
+      // hand it (otherwise the closure freezes the initial routePath).
+      await cli.refreshFeedbackStatus(props.context)
     } catch (err) {
       console.warn('[Agentation] refreshFeedbackStatus on route change failed:', err)
     }

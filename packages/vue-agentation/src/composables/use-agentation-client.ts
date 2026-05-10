@@ -74,8 +74,14 @@ export interface UseAgentationClientReturn {
   feedbackStatus: Readonly<Ref<FeedbackStatus | null>>
   isFeedbackEnabled: Readonly<Ref<boolean>>
   session: Readonly<Ref<SessionRecord | null>>
-  refreshFeedbackStatus(): Promise<FeedbackStatus>
-  enableFeedback(): Promise<SessionRecord>
+  /**
+   * Pass the current SessionContext on every call. SPA navigation changes
+   * `routePath`, and the host (FeedbackOverlay) re-reads `props.context`
+   * on route change — capturing the closure once at setup would freeze
+   * the path to whichever route the component first mounted on.
+   */
+  refreshFeedbackStatus(ctx?: SessionContext): Promise<FeedbackStatus>
+  enableFeedback(ctx?: SessionContext): Promise<SessionRecord>
   disableFeedback(): Promise<void>
 }
 
@@ -86,14 +92,14 @@ export function useAgentationClient(
 
   const feedbackStatus = ref<FeedbackStatus | null>(null)
 
-  async function refreshFeedbackStatus(): Promise<FeedbackStatus> {
-    const next = await client.persistence.checkFeedbackStatus(config.context)
+  async function refreshFeedbackStatus(ctx?: SessionContext): Promise<FeedbackStatus> {
+    const next = await client.persistence.checkFeedbackStatus(ctx ?? config.context)
     feedbackStatus.value = next
     return next
   }
 
-  async function enableFeedback(): Promise<SessionRecord> {
-    const session = await client.persistence.enableFeedback(config.context)
+  async function enableFeedback(ctx?: SessionContext): Promise<SessionRecord> {
+    const session = await client.persistence.enableFeedback(ctx ?? config.context)
     feedbackStatus.value = { enabled: true, session }
     return session
   }
