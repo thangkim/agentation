@@ -1269,7 +1269,13 @@ function handleButton(action: () => void) {
   line-height: 14px;
   text-align: center;
   pointer-events: none;
+  /* Ring matches the toolbar surface so the badge reads as cut-out, not a
+     floating pill. Dark default; light override below. */
   box-shadow: 0 0 0 1.5px #1a1a1a;
+}
+
+[data-agentation-theme="light"] .handoff-count-badge {
+  box-shadow: 0 0 0 1.5px #fff;
 }
 
 .control-button {

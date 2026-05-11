@@ -27,6 +27,17 @@ const props = defineProps<{
   y: number
   /** True when the composer is open editing this note — keep marker subdued. */
   active?: boolean
+  /**
+   * Flash this marker briefly — used when a left-click on the target element
+   * redirected to editing this existing note (instead of creating a duplicate).
+   * Set transiently by useHandoffMode and reset after ~900ms.
+   */
+  pulse?: boolean
+  /**
+   * Hide the built-in mini tooltip — set when the overlay renders a richer
+   * HandoffReadCard on hover and the tooltip would just duplicate it.
+   */
+  suppressTooltip?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -85,7 +96,7 @@ function onHoverEnd(): void {
 <template>
   <div
     class="handoff-marker"
-    :class="{ active }"
+    :class="{ active, pulse }"
     data-handoff-marker
     data-annotation-marker
     :style="markerStyle"
@@ -95,7 +106,7 @@ function onHoverEnd(): void {
   >
     <span class="marker-index">{{ index + 1 }}</span>
 
-    <div v-if="hovered && !active" class="marker-tooltip">
+    <div v-if="hovered && !active && !suppressTooltip" class="marker-tooltip">
       <span class="tooltip-quote">{{ tooltipLabel }}</span>
       <span v-if="tooltipPreview" class="tooltip-body">{{ tooltipPreview }}</span>
     </div>
@@ -136,6 +147,35 @@ function onHoverEnd(): void {
 .handoff-marker.active {
   outline: 2px solid rgba(255, 255, 255, 0.85);
   outline-offset: 2px;
+}
+
+/* Brief pulse when the user clicked the underlying element and we redirected
+   them to this existing note instead of creating a duplicate. */
+.handoff-marker.pulse {
+  animation:
+    handoff-marker-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both,
+    handoff-marker-pulse 0.9s ease-out;
+}
+
+@keyframes handoff-marker-pulse {
+  0% {
+    box-shadow:
+      0 0 0 0 currentColor,
+      0 2px 6px rgba(0, 0, 0, 0.25),
+      inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+  }
+  60% {
+    box-shadow:
+      0 0 0 8px transparent,
+      0 2px 6px rgba(0, 0, 0, 0.25),
+      inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+  }
+  100% {
+    box-shadow:
+      0 0 0 0 transparent,
+      0 2px 6px rgba(0, 0, 0, 0.25),
+      inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+  }
 }
 
 .marker-index {

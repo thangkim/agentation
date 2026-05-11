@@ -16,6 +16,9 @@ const emit = defineEmits<{
 const pickerOpen = ref(false)
 // Picker needs a modelValue; default to 'development' — not reflected as "selected"
 const pickerValue = ref<HandoffSectionType>('development')
+// Anchor for the teleported picker so it floats over the popup instead of
+// stretching its scroll height.
+const triggerRef = ref<HTMLButtonElement | null>(null)
 
 function onTypePick(type: HandoffSectionType) {
   pickerValue.value = type
@@ -27,6 +30,7 @@ function onTypePick(type: HandoffSectionType) {
 <template>
   <div class="add-section-wrapper">
     <button
+      ref="triggerRef"
       class="add-section-btn"
       type="button"
       @click.stop="pickerOpen = !pickerOpen"
@@ -39,6 +43,7 @@ function onTypePick(type: HandoffSectionType) {
     <HandoffSectionTypePicker
       :model-value="pickerValue"
       :open="pickerOpen"
+      :anchor-el="triggerRef"
       @update:model-value="onTypePick"
       @update:open="pickerOpen = $event"
     />
@@ -72,6 +77,18 @@ function onTypePick(type: HandoffSectionType) {
     color: rgb(255 255 255 / 0.75);
     border-color: rgb(255 255 255 / 0.25);
     background: rgb(255 255 255 / 0.05);
+  }
+}
+
+/* --- Light theme override --- */
+[data-agentation-theme='light'] .add-section-btn {
+  color: rgb(0 0 0 / 0.5);
+  border-color: rgb(0 0 0 / 0.15);
+
+  &:hover {
+    color: rgb(0 0 0 / 0.8);
+    border-color: rgb(0 0 0 / 0.3);
+    background: rgb(0 0 0 / 0.04);
   }
 }
 </style>

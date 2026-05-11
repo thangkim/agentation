@@ -102,7 +102,6 @@ defineExpose({ focusLastTextarea })
   font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
   font-size: 10px;
   font-weight: 600;
-  text-transform: lowercase;
   padding: 1px 5px;
   border-radius: 4px;
   background: rgb(255 255 255 / 0.08);

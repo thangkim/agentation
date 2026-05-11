@@ -20,6 +20,7 @@ import { register } from '../../measurement/composables/use-live-element-trackin
 import type { Rect } from '../../measurement/types'
 
 import HandoffMarker from './HandoffMarker.vue'
+import HandoffReadCard from './HandoffReadCard.vue'
 import HandoffConnector, { type ConnectorPoint } from './HandoffConnector.vue'
 import HandoffComposerPopup from './HandoffComposerPopup.vue'
 
@@ -33,43 +34,81 @@ const props = defineProps<{
 }>()
 
 // ---------------------------------------------------------------------------
-// Marker geometry — sits to the right of the element's top-right corner.
-// Flips to the left when the right side would overflow the viewport.
+// Marker + read-card geometry.
+//
+// Three coordinated pieces (right side; mirror for left):
+//
+//                  ┌──────────────┐    ┌──────────────────────────┐
+//   element ▶─ ─ ─•│ marker (idx) │    │ read card (on hover)     │
+//                  └──────────────┘    │ identity                  │
+//                  ↑                   │ sections …                │
+//          marker.x = r.right          │                          │
+//             + MARKER_GAP             └──────────────────────────┘
+//                                       ↑
+//                              cardAnchorX = marker.right
+//                                            + CARD_GAP
+//
+// - Connector terminates at marker NEAR edge (short line at marker y).
+// - Read card's element-facing edge sits one CARD_GAP past the marker FAR
+//   edge. On left-flip, card uses translateX(-100%) so its right edge lands
+//   at cardAnchorX — connector-card alignment stays exact regardless of how
+//   wide the card actually renders inside its max-width cap.
 // ---------------------------------------------------------------------------
 
 const MARKER_SIZE = 22
 const MARKER_GAP = 10
+const CARD_GAP = 8
+/** Card cap — used only to decide right vs left flip, never for anchoring. */
+const CARD_WIDTH_CAP = 320
 
-type MarkerPlacement = {
+type Placement = {
   /** Marker center x in viewport coords. */
   cx: number
   /** Marker center y in viewport coords. */
   cy: number
-  /** Side of the element the marker sits on. */
+  /**
+   * X at which the read card's element-facing edge sits. On `side: 'right'`
+   * this is the card's LEFT edge; on `'left'` it's the card's RIGHT edge
+   * (the card uses translateX(-100%) to flip).
+   */
+  cardAnchorX: number
+  /** Top y for the card (element top). */
+  cardTop: number
+  /** Side of the element the marker + card sit on. */
   side: 'right' | 'left'
 }
 
-function placementFor(noteId: string): MarkerPlacement | null {
+function placementFor(noteId: string): Placement | null {
   const r = props.tracking.rects.get(noteId)
   if (!r) return null
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1024
 
-  // Prefer right side; flip to left when the marker would overflow.
-  let cx = r.left + r.width + MARKER_GAP + MARKER_SIZE / 2
-  let side: 'right' | 'left' = 'right'
-  if (cx + MARKER_SIZE / 2 > vw - 4) {
+  // Decide which side first by checking if the right-side marker + card
+  // chain would overflow. Worst case extent on the right:
+  //   r.right + MARKER_GAP + MARKER_SIZE + CARD_GAP + CARD_WIDTH_CAP
+  const rightExtent =
+    r.left + r.width + MARKER_GAP + MARKER_SIZE + CARD_GAP + CARD_WIDTH_CAP
+  let side: 'right' | 'left' = rightExtent > vw - 8 ? 'left' : 'right'
+
+  let cx: number
+  let cardAnchorX: number
+  if (side === 'right') {
+    // Marker just outside element's right edge.
+    cx = r.left + r.width + MARKER_GAP + MARKER_SIZE / 2
+    // Card sits past the marker's far edge.
+    cardAnchorX = cx + MARKER_SIZE / 2 + CARD_GAP
+  } else {
     cx = r.left - MARKER_GAP - MARKER_SIZE / 2
-    side = 'left'
+    cardAnchorX = cx - MARKER_SIZE / 2 - CARD_GAP
   }
-  // Vertically align with the element's top, offset down half marker size so
-  // it sits on the top corner rather than above it.
+
   const cy = r.top + MARKER_SIZE / 2
-  return { cx, cy, side }
+  return { cx, cy, cardAnchorX, cardTop: r.top, side }
 }
 
 /**
- * Connector endpoints: a point on the element edge (gets the anchor dot) and
- * a point on the marker side (where the dashed line terminates).
+ * Connector endpoints — element edge → marker NEAR edge, both at marker y.
+ * Short clean horizontal line that visibly seats the marker on the element.
  */
 function connectorPointsFor(
   noteId: string,
@@ -78,10 +117,10 @@ function connectorPointsFor(
   const p = placementFor(noteId)
   if (!r || !p) return null
   const elementEdgeX = p.side === 'right' ? r.left + r.width : r.left
-  const markerEdgeX = p.side === 'right' ? p.cx - MARKER_SIZE / 2 : p.cx + MARKER_SIZE / 2
+  const markerNearEdgeX = p.side === 'right' ? p.cx - MARKER_SIZE / 2 : p.cx + MARKER_SIZE / 2
   return {
     from: { x: elementEdgeX, y: p.cy },
-    to: { x: markerEdgeX, y: p.cy },
+    to: { x: markerNearEdgeX, y: p.cy },
   }
 }
 
@@ -183,12 +222,30 @@ function onMarkerClick(note: HandoffNote): void {
   props.handoff.openComposer(el, note.id)
 }
 
+// Hover lifecycle — marker → read card is a two-element hover area separated
+// by a small gap. We hold `hoveredNoteId` open through a short close delay
+// so cursor travel across the gap (marker → card) doesn't flicker the card
+// shut. Either element re-entering clears the pending close.
+let leaveTimer: number | null = null
+
+function clearLeaveTimer() {
+  if (leaveTimer !== null) {
+    window.clearTimeout(leaveTimer)
+    leaveTimer = null
+  }
+}
+
 function onMarkerHoverStart(note: HandoffNote): void {
+  clearLeaveTimer()
   hoveredNoteId.value = note.id
 }
 
 function onMarkerHoverEnd(): void {
-  hoveredNoteId.value = null
+  clearLeaveTimer()
+  leaveTimer = window.setTimeout(() => {
+    hoveredNoteId.value = null
+    leaveTimer = null
+  }, 120)
 }
 
 function onSave(note: HandoffNote): void {
@@ -234,15 +291,41 @@ function onDelete(): void {
         />
       </template>
 
-      <!-- Markers — hidden when target element is detached from the DOM. -->
+      <!-- Markers — always-on numbered badge per note. Hidden when target
+           element is detached, or while composing this note (the composer
+           popup takes over the visual slot). -->
       <template v-for="(note, i) in handoff.notes.value" :key="`mk-${note.id}`">
         <HandoffMarker
-          v-if="placementFor(note.id)"
+          v-if="placementFor(note.id) && !isComposerForNote(note)"
           :note="note"
           :index="i"
           :x="placementFor(note.id)!.cx"
           :y="placementFor(note.id)!.cy"
           :active="isComposerForNote(note)"
+          :pulse="handoff.recentlyRedirectedNoteId.value === note.id"
+          suppress-tooltip
+          @marker-click="onMarkerClick"
+          @hover-start="onMarkerHoverStart"
+          @hover-end="onMarkerHoverEnd"
+        />
+      </template>
+
+      <!-- Read card — appears on marker hover. Richer engineer-facing view
+           that mirrors the composer's structure. Designer's edit flow is
+           untouched; clicking the marker (or this card) still opens the
+           composer.
+
+           TODO[phase-09]: gate by feedback/prod mode so designers don't see
+           the hover card during compose, but engineers viewing a published
+           preview do. See plans/handoff-plans/phase-09-edge-cases-polish.md.
+      -->
+      <template v-for="note in handoff.notes.value" :key="`rc-${note.id}`">
+        <HandoffReadCard
+          v-if="placementFor(note.id) && hoveredNoteId === note.id && !isComposerForNote(note)"
+          :note="note"
+          :x="placementFor(note.id)!.cardAnchorX"
+          :y="placementFor(note.id)!.cardTop"
+          :side="placementFor(note.id)!.side"
           @marker-click="onMarkerClick"
           @hover-start="onMarkerHoverStart"
           @hover-end="onMarkerHoverEnd"

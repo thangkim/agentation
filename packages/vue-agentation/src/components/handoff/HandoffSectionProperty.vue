@@ -128,4 +128,33 @@ function onValueKeydown(e: KeyboardEvent) {
     color: rgb(255 255 255 / 0.75);
   }
 }
+
+/* --- Light theme overrides --- */
+[data-agentation-theme='light'] .property-input {
+  background: rgb(0 0 0 / 0.04);
+  border-color: rgb(0 0 0 / 0.1);
+  color: rgb(0 0 0 / 0.88);
+
+  &::placeholder {
+    color: rgb(0 0 0 / 0.3);
+  }
+
+  &:focus {
+    border-color: rgb(0 0 0 / 0.25);
+    background: rgb(0 0 0 / 0.06);
+  }
+}
+
+[data-agentation-theme='light'] .property-sep {
+  color: rgb(0 0 0 / 0.3);
+}
+
+[data-agentation-theme='light'] .property-remove {
+  color: rgb(0 0 0 / 0.35);
+
+  &:hover {
+    background: rgb(0 0 0 / 0.06);
+    color: rgb(0 0 0 / 0.75);
+  }
+}
 </style>

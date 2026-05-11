@@ -7,14 +7,16 @@
 // Copy semantics (per the in-app handoff contract):
 //   - Tailwind chip click  → copies the class name (e.g. `px-6`)
 //   - Token chip click     → copies the HDS token name (e.g. `text-default`)
-//   - Row right-side copy  → copies a proper CSS declaration
-//                            (`padding: 40px 24px;`) for the rare case where
-//                            the engineer needs raw CSS instead of Tailwind.
+//   - Row right-side copy  → format depends on `kind`:
+//       * 'css'  → CSS declaration (`padding: 40px 24px;`)
+//       * 'prop' → Vue template prop (`size="sm"` or `:icon-only="true"` for
+//         non-string literal values). Always kebab-case so the snippet pastes
+//         straight into a `<HButton …>` template.
 //
 // Every clickable surface has a native `title` tooltip explaining the action.
 // =============================================================================
 
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import AgentationTooltip from '../AgentationTooltip.vue'
 
 const props = defineProps<{
@@ -28,7 +30,48 @@ const props = defineProps<{
   cssDeclaration?: string
   /** Show value in monospace (numeric / hex / class-like values). */
   monospace?: boolean
+  /**
+   * 'css' (default) — copy renders as `${label}: ${value};` CSS declaration.
+   * 'prop' — copy renders as a Vue template prop attribute (e.g.
+   * `size="sm"`, `:disabled="true"`). Used for component-prop rows where a
+   * CSS declaration doesn't make sense.
+   */
+  kind?: 'css' | 'prop'
 }>()
+
+// ---------------------------------------------------------------------------
+// Copy payload — derived from `kind`. 'prop' uses Vue template prop syntax
+// (kebab-cased key, quoted string value, `:key="literal"` for non-strings so
+// numbers / booleans / null aren't quoted).
+// ---------------------------------------------------------------------------
+
+function toKebab(name: string): string {
+  return name.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase())
+}
+
+/**
+ * True when `value` reads as a non-string JS literal (number, boolean, null).
+ * Used to decide between `prop="..."` and `:prop="..."` in Vue templates.
+ */
+function isNonStringLiteral(v: string): boolean {
+  return /^(true|false|null|-?\d+(\.\d+)?)$/.test(v)
+}
+
+function propDeclaration(label: string, value: string): string {
+  const key = toKebab(label)
+  if (isNonStringLiteral(value)) return `:${key}="${value}"`
+  // Escape embedded double quotes so the snippet is paste-safe.
+  return `${key}="${value.replace(/"/g, '&quot;')}"`
+}
+
+const copyPayload = computed(() => {
+  if (props.kind === 'prop') return propDeclaration(props.label, props.value)
+  return props.cssDeclaration ?? `${props.label}: ${props.value};`
+})
+
+const copyTooltipIdle = computed(() =>
+  props.kind === 'prop' ? 'Copy prop' : 'Copy raw CSS value',
+)
 
 const emit = defineEmits<{
   copy: [payload: { label: string; value: string }]
@@ -43,9 +86,8 @@ const rowCopyFailed = ref(false)
 let rowResetTimer: ReturnType<typeof setTimeout> | null = null
 
 async function handleRowCopy() {
-  // Fall back to the legacy `label: value` only if no cssDeclaration provided —
-  // every row builder should produce one, so this is purely defensive.
-  const payload = props.cssDeclaration ?? `${props.label}: ${props.value};`
+  // Payload format depends on `kind` — CSS declaration vs Vue template prop.
+  const payload = copyPayload.value
   if (rowResetTimer) clearTimeout(rowResetTimer)
   const ok = await writeClipboard(payload)
   if (ok) {
@@ -147,14 +189,14 @@ async function writeClipboard(text: string): Promise<boolean> {
     <AgentationTooltip
       placement="top"
       :delay="100"
-      :content="rowCopyFailed ? 'Copy failed' : rowCopied ? 'Copied' : 'Copy raw CSS value'"
+      :content="rowCopyFailed ? 'Copy failed' : rowCopied ? 'Copied' : copyTooltipIdle"
       class="row-copy-tooltip-host"
     >
     <button
       class="spec-copy"
       :class="{ 'spec-copy-failed': rowCopyFailed }"
       type="button"
-      :aria-label="rowCopyFailed ? 'Copy failed' : (rowCopied ? 'Copied' : 'Copy raw CSS')"
+      :aria-label="rowCopyFailed ? 'Copy failed' : (rowCopied ? 'Copied' : copyTooltipIdle)"
       @click.stop="handleRowCopy"
     >
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none">

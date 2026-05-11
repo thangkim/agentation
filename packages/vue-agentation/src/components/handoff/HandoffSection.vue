@@ -40,6 +40,9 @@ const emit = defineEmits<{
 // ---------------------------------------------------------------------------
 
 const propertyPickerOpen = ref(false)
+// Anchor for the teleported property picker — without this the picker
+// renders absolute inside the popover and bloats its scroll height.
+const addPropertyBtnRef = ref<HTMLButtonElement | null>(null)
 
 /** Picker entries: detected component props that aren't already attached. */
 const availableProps = computed(() => {
@@ -63,6 +66,20 @@ function formatPropValue(value: unknown): string {
 
 function onPickProperty(prefill: HandoffSectionProperty) {
   emit('add-property', prefill)
+  // Keep picker open — designer can rapid-pick multiple props without
+  // re-clicking "+ Property". The picker auto-closes when `available`
+  // empties (watched in HandoffPropertyPicker).
+}
+
+function onPickAll() {
+  // Snapshot availableProps before emitting — each add mutates props.section,
+  // which feeds back through componentProps → availableProps. Iterating the
+  // live computed during emit risks skipping entries.
+  const snapshot = availableProps.value.slice()
+  for (const item of snapshot) {
+    emit('add-property', { key: item.key, value: item.value })
+  }
+  // No more props left → close.
   propertyPickerOpen.value = false
 }
 
@@ -86,6 +103,9 @@ function onAddPropertyClick() {
 // ---------------------------------------------------------------------------
 
 const typePickerOpen = ref(false)
+// Anchor element for the teleported type picker — refs the section's type
+// pill button so the menu floats over the composer rather than expanding it.
+const typePillRef = ref<HTMLButtonElement | null>(null)
 
 function onTypeChange(type: HandoffSectionType) {
   emit('update', { type })
@@ -139,6 +159,7 @@ function onTextareaMount(el: Element | null) {
     <div class="section-header">
       <div class="type-pill-wrapper">
         <button
+          ref="typePillRef"
           class="type-pill"
           type="button"
           :style="{ '--pill-color': TYPE_COLORS[section.type] }"
@@ -154,6 +175,7 @@ function onTextareaMount(el: Element | null) {
         <HandoffSectionTypePicker
           :model-value="section.type"
           :open="typePickerOpen"
+          :anchor-el="typePillRef"
           @update:model-value="onTypeChange"
           @update:open="typePickerOpen = $event"
         />
@@ -199,6 +221,7 @@ function onTextareaMount(el: Element | null) {
          back to immediate freeform add otherwise. -->
     <div class="property-picker-wrapper">
       <button
+        ref="addPropertyBtnRef"
         class="add-property-btn"
         type="button"
         @click.stop="onAddPropertyClick"
@@ -208,7 +231,9 @@ function onTextareaMount(el: Element | null) {
       <HandoffPropertyPicker
         :open="propertyPickerOpen"
         :available="availableProps"
+        :anchor-el="addPropertyBtnRef"
         @pick="onPickProperty"
+        @pick-all="onPickAll"
         @pick-custom="onPickCustom"
         @update:open="propertyPickerOpen = $event"
       />
@@ -354,6 +379,42 @@ function onTextareaMount(el: Element | null) {
   &:hover {
     color: rgb(255 255 255 / 0.75);
     background: rgb(255 255 255 / 0.06);
+  }
+}
+
+/* --- Light theme overrides --- */
+[data-agentation-theme='light'] .section-block {
+  background: rgb(0 0 0 / 0.03);
+  border-color: rgb(0 0 0 / 0.07);
+}
+
+[data-agentation-theme='light'] .remove-section {
+  color: rgb(0 0 0 / 0.35);
+
+  &:hover {
+    background: rgb(0 0 0 / 0.06);
+    color: rgb(0 0 0 / 0.7);
+  }
+}
+
+[data-agentation-theme='light'] .section-textarea {
+  color: rgb(0 0 0 / 0.88);
+
+  &::placeholder {
+    color: rgb(0 0 0 / 0.3);
+  }
+
+  &:focus {
+    background: rgb(0 0 0 / 0.03);
+  }
+}
+
+[data-agentation-theme='light'] .add-property-btn {
+  color: rgb(0 0 0 / 0.45);
+
+  &:hover {
+    color: rgb(0 0 0 / 0.75);
+    background: rgb(0 0 0 / 0.05);
   }
 }
 </style>

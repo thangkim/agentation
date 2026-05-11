@@ -348,36 +348,46 @@ defineExpose({ shake, cancel });
 
 /* =============================================================================
    Light Mode (chrome only — body content handles its own light variants)
+   Two entry points:
+     1. `.light` class — explicit opt-in via the `lightMode` prop (legacy)
+     2. `[data-agentation-theme="light"]` ancestor — auto-applied by
+        Agentation.vue mirroring isDarkMode onto <body>, so callers that
+        forget to pass `lightMode` still get themed correctly.
    ============================================================================= */
 
-.light {
-  &.popup {
-    background: #fff;
-    box-shadow:
-      0 4px 24px rgba(0, 0, 0, 0.12),
-      0 0 0 1px rgba(0, 0, 0, 0.06);
+.popup.light,
+[data-agentation-theme="light"] .popup {
+  background: #fff;
+  box-shadow:
+    0 4px 24px rgba(0, 0, 0, 0.12),
+    0 0 0 1px rgba(0, 0, 0, 0.06);
+
+  &::-webkit-scrollbar-thumb {
+    background: rgba(0, 0, 0, 0.18);
   }
+}
 
-  & .cancel {
-    color: rgba(0, 0, 0, 0.5);
+.popup.light .cancel,
+[data-agentation-theme="light"] .popup .cancel {
+  color: rgba(0, 0, 0, 0.5);
 
-    &:hover {
-      background: rgba(0, 0, 0, 0.06);
-      color: rgba(0, 0, 0, 0.75);
-    }
+  &:hover {
+    background: rgba(0, 0, 0, 0.06);
+    color: rgba(0, 0, 0, 0.75);
   }
+}
 
-  & .delete-button {
-    color: rgba(0, 0, 0, 0.4);
+.popup.light .delete-button,
+[data-agentation-theme="light"] .popup .delete-button {
+  color: rgba(0, 0, 0, 0.4);
 
-    &:hover {
-      background-color: color-mix(
-        in srgb,
-        var(--agentation-color-red) 25%,
-        transparent
-      );
-      color: var(--agentation-color-red);
-    }
+  &:hover {
+    background-color: color-mix(
+      in srgb,
+      var(--agentation-color-red) 25%,
+      transparent
+    );
+    color: var(--agentation-color-red);
   }
 }
 </style>

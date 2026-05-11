@@ -132,14 +132,16 @@ function onCopy(payload: { label: string; value: string }) {
     </header>
 
     <div v-if="!collapsed" class="spec-body">
-      <!-- Component props -->
+      <!-- Component props — Vue-prop rows; copy yields `key="value"`. -->
       <template v-if="propRows.length > 0">
+        <div class="spec-group-label">Component</div>
         <div class="spec-section">
           <template v-for="row in propRows" :key="`prop-${row.label}`">
             <HandoffSpecRow
               v-if="row.kind === 'primitive'"
               :label="row.label"
               :value="row.value"
+              kind="prop"
               monospace
               @copy="onCopy"
             />
@@ -154,7 +156,8 @@ function onCopy(payload: { label: string; value: string }) {
         <div class="spec-divider" />
       </template>
 
-      <!-- Box-model spec -->
+      <!-- Box-model spec — CSS rows; copy yields `prop: value;`. -->
+      <div class="spec-group-label">CSS</div>
       <div class="spec-section">
         <HandoffSpecRow
           v-for="row in specRowSet.rows"
@@ -273,6 +276,23 @@ function onCopy(payload: { label: string; value: string }) {
 .spec-section {
   display: flex;
   flex-direction: column;
+}
+
+/* Group header — sits above each spec section so the Component (prop) and
+   CSS (box-model) groups read as distinct categories rather than a single
+   flat list. Mirrors Figma's "Properties" / "Layout" section banners. */
+.spec-group-label {
+  margin: 2px 4px 0;
+  padding-bottom: 2px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgb(255 255 255 / 0.42);
+}
+
+[data-agentation-theme="light"] .spec-group-label {
+  color: rgb(0 0 0 / 0.45);
 }
 
 .spec-divider {

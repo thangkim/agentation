@@ -42,6 +42,36 @@ export function useHandoffMode(options: UseHandoffModeOptions) {
   const elementContext = ref<HandoffElementContext | null>(null)
   const composerOpen = ref(false)
   const editingNoteId = ref<string | null>(null)
+  /**
+   * Note id flashed when a redirect happened — e.g. user left-clicked an
+   * element that already had a note, so we opened that note for editing
+   * instead of creating a duplicate. Cleared after a short pulse so the
+   * marker can briefly highlight itself.
+   */
+  const recentlyRedirectedNoteId = ref<string | null>(null)
+
+  /**
+   * Find an existing note targeting the same DOM element as `el`. Matches by
+   * resolving the stored cssSelector and comparing element identity — robust
+   * across re-renders that change cached HTMLElement references.
+   *
+   * Returns the matching note id or null.
+   */
+  function findNoteForElement(el: HTMLElement): string | null {
+    for (const note of draft.notes.value) {
+      const sel = note.element.cssSelector
+      if (!sel) continue
+      let match: Element | null = null
+      try {
+        match = document.querySelector(sel)
+      } catch {
+        // Invalid selector — skip rather than throw.
+        continue
+      }
+      if (match === el) return note.id
+    }
+    return null
+  }
 
   // Generation counter — every openComposer call bumps this and captures its
   // local copy. After the async getElementContext resolves we compare; if it
@@ -66,8 +96,27 @@ export function useHandoffMode(options: UseHandoffModeOptions) {
 
   async function openComposer(el: HTMLElement, existingId?: string): Promise<void> {
     const myGeneration = ++generation
+
+    // One-note-per-element rule: if the caller didn't explicitly target an
+    // existing note and the clicked element already has one, redirect to
+    // edit it instead of creating a duplicate. Flash the existing marker
+    // briefly so the redirect is visible.
+    let resolvedExistingId = existingId ?? null
+    if (!resolvedExistingId) {
+      const existingForElement = findNoteForElement(el)
+      if (existingForElement) {
+        resolvedExistingId = existingForElement
+        recentlyRedirectedNoteId.value = existingForElement
+        setTimeout(() => {
+          if (recentlyRedirectedNoteId.value === existingForElement) {
+            recentlyRedirectedNoteId.value = null
+          }
+        }, 900)
+      }
+    }
+
     selectedElement.value = el
-    editingNoteId.value = existingId ?? null
+    editingNoteId.value = resolvedExistingId
     elementContext.value = null
     composerOpen.value = false
 
@@ -162,6 +211,7 @@ export function useHandoffMode(options: UseHandoffModeOptions) {
     editingNote,
     notes: draft.notes,
     preferences: draft.preferences,
+    recentlyRedirectedNoteId,
     openComposer,
     closeComposer,
     saveNote,

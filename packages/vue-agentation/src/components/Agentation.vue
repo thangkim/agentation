@@ -543,9 +543,28 @@ onMounted(() => {
   }, 100)
 })
 
-// Unmount safety — unfreeze the page
+// Mirror the current theme onto <body data-agentation-theme="..."> so that
+// teleported overlays which mount as siblings of the Agentation portal —
+// HandoffOverlay, FloatingAnchoredMenu, HandoffInspectOverlay, etc — inherit
+// the theme attribute via the descendant combinator their CSS already uses.
+// Without this, `[data-agentation-theme="light"] .foo` rules never match for
+// teleported `.foo` because the attribute lives only on the Agentation
+// portal div (a sibling, not an ancestor of the other teleports).
+watch(
+  isDarkMode,
+  (dark) => {
+    if (typeof document === 'undefined') return
+    document.body.setAttribute('data-agentation-theme', dark ? 'dark' : 'light')
+  },
+  { immediate: true },
+)
+
+// Unmount safety — unfreeze the page and clean up the body attribute.
 onUnmounted(() => {
   unfreezeAll()
+  if (typeof document !== 'undefined') {
+    document.body.removeAttribute('data-agentation-theme')
+  }
 })
 
 // ─── Escape closes any open toolbar panel ────────────────────────────────────
