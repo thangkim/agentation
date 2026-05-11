@@ -166,6 +166,13 @@ export type {
   UseHandoffDraftReturn,
 } from './composables/use-handoff-draft'
 
+export { matchTailwindClasses } from './handoff/tailwind-match'
+export { recognizeSemanticTokens } from './handoff/design-system-context'
+export { detectComponent, extractComponentProps } from './handoff/component-detection'
+export { getHandoffBoxModel } from './handoff/box-model'
+export { getElementContext } from './handoff/element-context'
+export type { GetElementContextOptions } from './handoff/element-context'
+
 // =============================================================================
 // Adapter API (Phase 03A — Cloudflare D1 + Pages Functions)
 // =============================================================================
