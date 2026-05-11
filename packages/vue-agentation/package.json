@@ -17,9 +17,14 @@
     "typecheck": "vue-tsc --noEmit"
   },
   "peerDependencies": {
+    "@holistics/configs": "^1.2.0",
     "vue": "^3.5.0"
   },
+  "peerDependenciesMeta": {
+    "@holistics/configs": { "optional": true }
+  },
   "devDependencies": {
+    "@holistics/configs": "^1.2.0",
     "modern-screenshot": "^4.6.8",
     "vue-tsc": "^2.2.0"
   }

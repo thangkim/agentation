@@ -1,57 +1,85 @@
 // =============================================================================
 // Handoff — HDS semantic-token recognition
 //
-// Explicit allowlist of Holistics Design System (HDS) semantic class roots.
-// We never regex on color names: `bg-blue-500` is NOT a token, `bg-default` is.
-// Add new tokens here as the design system evolves.
+// Recognises Holistics Design System (HDS) semantic Tailwind utility classes
+// against the actual token dictionaries shipped by @holistics/configs. The
+// dictionary keys are the authoritative root names — we never regex on color
+// strings (`bg-blue-500` is NOT a token, `bg-default` is).
+//
+// Typography classes live in the consumer's tailwind.config.ts (not in
+// @holistics/configs), so we encode the stable HDS *role* set inline and
+// match `text-{role}-{size}`. New roles need a one-line addition here.
 // =============================================================================
 
 import type { HandoffMatchedToken } from './types'
+import { stripModifiers } from './tailwind-match'
+// @ts-expect-error — @holistics/configs ships JS-only, no .d.ts. Keys are stable strings.
+import { backgroundColors, textColors, borderColors, iconColors } from '@holistics/configs/tailwind.tokens.mjs'
 
-const DEFAULT_GROUP_ROOTS = [
-  // Text (default group — no named semantic)
-  'text-default', 'text-weak', 'text-strong',
-  'text-inverted-default', 'text-inverted-weak', 'text-inverted-strong',
+// CSS property each group surfaces — Spec card uses these to look up tokens by
+// their target property (e.g. fillRow asks for `background-color`).
+const GROUP_PROPERTY = {
+  bg: 'background-color',
+  text: 'color',
+  border: 'border-color',
+  icon: 'color',
+} as const
 
-  // Background
-  'bg-default', 'bg-hover', 'bg-active',
-  'bg-inverted-default', 'bg-inverted-hover', 'bg-inverted-active',
+type GroupKey = keyof typeof GROUP_PROPERTY
 
-  // Border
-  'border-default', 'border-strong',
+// Root sets derived from @holistics/configs. Includes both light- and dark-
+// prefixed roots (e.g. `bg-default` and `bg-dark-default`) since both appear
+// on prototype DOM.
+const ROOT_SETS: Record<GroupKey, Set<string>> = {
+  bg:     new Set<string>(Object.keys(backgroundColors as Record<string, unknown>)),
+  text:   new Set<string>(Object.keys(textColors as Record<string, unknown>)),
+  border: new Set<string>(Object.keys(borderColors as Record<string, unknown>)),
+  icon:   new Set<string>(Object.keys(iconColors as Record<string, unknown>)),
+}
 
-  // Icon
-  'icon-default', 'icon-weak', 'icon-hover',
-] as const
+// HDS typography roles (from `fontSize` in the host tailwind.config.ts).
+// `text-{role}-{size}` ⇒ encodes font-size + line-height + weight together.
+const TYPOGRAPHY_ROLES = new Set(['heading', 'title', 'body', 'description', 'link', 'data', 'code'])
 
-const DEFAULT_ROOT_SET = new Set<string>(DEFAULT_GROUP_ROOTS)
+function matchTypography(cls: string, base: string): HandoffMatchedToken | null {
+  if (!base.startsWith('text-')) return null
+  const rest = base.slice('text-'.length)
+  const dash = rest.indexOf('-')
+  if (dash < 0) return null
+  const role = rest.slice(0, dash)
+  if (!TYPOGRAPHY_ROLES.has(role)) return null
+  return { class: cls, tokenName: cls, cssProperty: 'font' }
+}
 
-// Named semantic pattern: {prefix}-{intent}-{weight}
-// e.g. text-highlight-default, bg-danger-weak, border-success-strong
-const NAMED_SEMANTIC_RE = /^(text|bg|border|icon)-(highlight|danger|success|warning)-(default|weak|strong)$/
-
-function cssPropertyFor(prefix: string): string {
-  switch (prefix) {
-    case 'bg': return 'background-color'
-    case 'border': return 'border-color'
-    case 'icon': return 'color'
-    case 'text':
-    default: return 'color'
-  }
+function matchColorGroup(cls: string, base: string, group: GroupKey): HandoffMatchedToken | null {
+  const prefix = group + '-'
+  if (!base.startsWith(prefix)) return null
+  const root = base.slice(prefix.length)
+  if (!ROOT_SETS[group].has(root)) return null
+  return { class: cls, tokenName: cls, cssProperty: GROUP_PROPERTY[group] }
 }
 
 export function recognizeSemanticTokens(classList: string[]): HandoffMatchedToken[] {
   const matched: HandoffMatchedToken[] = []
   for (const cls of classList) {
-    if (DEFAULT_ROOT_SET.has(cls)) {
-      const prefix = cls.split('-', 1)[0]
-      matched.push({ class: cls, tokenName: cls, cssProperty: cssPropertyFor(prefix) })
-      continue
-    }
-    const m = cls.match(NAMED_SEMANTIC_RE)
-    if (m) {
-      matched.push({ class: cls, tokenName: cls, cssProperty: cssPropertyFor(m[1]) })
-    }
+    // Strip Tailwind modifier segments so `md:bg-default` is recognized like
+    // `bg-default`. The original (with modifier) is preserved in the output.
+    const base = stripModifiers(cls)
+    if (!base) continue
+
+    // Color match first — the `link` role overlaps between textColors
+    // (text-link-default / text-link-hover / text-link-active) and the
+    // typography role set (text-link-xs / text-link-2xs). textColors is the
+    // source of truth for the color variants; typography catches the rest.
+    const color =
+      matchColorGroup(cls, base, 'bg') ??
+      matchColorGroup(cls, base, 'text') ??
+      matchColorGroup(cls, base, 'border') ??
+      matchColorGroup(cls, base, 'icon')
+    if (color) { matched.push(color); continue }
+
+    const typo = matchTypography(cls, base)
+    if (typo) matched.push(typo)
   }
   return matched
 }

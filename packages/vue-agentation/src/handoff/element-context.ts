@@ -68,6 +68,7 @@ export async function getElementContext(
 
   return {
     elementName: ident.name,
+    tagName: el.tagName.toLowerCase(),
     elementPath: ident.path,
     cssSelector: getCssSelector(el),
     sourceFile,

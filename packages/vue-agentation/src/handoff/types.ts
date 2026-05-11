@@ -42,6 +42,7 @@ export type HandoffComputedStyles = {
   margin: HandoffBoxSides
   border: HandoffBoxSides
   borderRadius: string
+  display?: string
   gap?: string
   flexDirection?: string
   justifyContent?: string
@@ -63,7 +64,11 @@ export type HandoffBoxModel = {
 }
 
 export type HandoffElementContext = {
+  /** Human-readable identifier ("button \"Save\"", "paragraph: \"Welcome…\""). */
   elementName: string
+  /** Raw lowercase HTML tag (`button`, `div`, …) — used by the Spec card's
+   *  fallback Element header when no HDS component is detected. */
+  tagName: string
   elementPath: string
   cssSelector: string
   sourceFile?: string

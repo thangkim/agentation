@@ -227,8 +227,10 @@ function validateElement(input: unknown): HandoffElementContext | null {
   const elementPath = capString(input.elementPath, HANDOFF_LIMITS.sourceFileMax)
   const cssSelector = capString(input.cssSelector, HANDOFF_LIMITS.sourceFileMax)
   if (!elementName && !elementPath && !cssSelector) return null
+  const tagName = capString(input.tagName, HANDOFF_LIMITS.classNameMax)
   const out: HandoffElementContext = {
     elementName,
+    tagName,
     elementPath,
     cssSelector,
     boxModel: validateBoxModel(input.boxModel),
@@ -287,7 +289,7 @@ function validateComputed(input: unknown): HandoffComputedStyles {
     border: validateSides(input.border),
     borderRadius: capString(input.borderRadius, HANDOFF_LIMITS.classNameMax) || '0px',
   }
-  const optionalStrings = ['gap', 'flexDirection', 'justifyContent', 'alignItems', 'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'color', 'backgroundColor'] as const
+  const optionalStrings = ['display', 'gap', 'flexDirection', 'justifyContent', 'alignItems', 'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'color', 'backgroundColor'] as const
   for (const key of optionalStrings) {
     const value = capString(input[key], HANDOFF_LIMITS.classNameMax)
     if (value) out[key] = value

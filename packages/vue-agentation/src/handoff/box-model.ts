@@ -45,6 +45,7 @@ function snapshotComputed(el: HTMLElement): HandoffComputedStyles {
     margin:  sides(styles, 'marginTop',  'marginRight',  'marginBottom',  'marginLeft'),
     border:  sides(styles, 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth'),
     borderRadius: styles.borderRadius || '0px',
+    display: optionalString(styles.display),
     gap: optionalString(styles.gap),
     flexDirection: optionalString(styles.flexDirection),
     justifyContent: optionalString(styles.justifyContent),
