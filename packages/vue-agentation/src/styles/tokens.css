@@ -117,3 +117,9 @@
     transform: scale(0.8);
   }
 }
+
+/* Inspect mode — crosshair cursor applied to <html> element */
+html.agentation-inspect-cursor,
+html.agentation-inspect-cursor * {
+  cursor: crosshair !important;
+}

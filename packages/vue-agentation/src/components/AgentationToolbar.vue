@@ -215,6 +215,20 @@ const IconRuler = defineComponent({
   },
 })
 
+const IconCrosshair = defineComponent({
+  props: { size: { type: Number, default: 24 } },
+  setup(props) {
+    return () => h('svg', { width: props.size, height: props.size, viewBox: '0 0 24 24', fill: 'none' }, [
+      h('circle', { cx: 12, cy: 12, r: 7.25, stroke: 'currentColor', ...sw15 }),
+      h('circle', { cx: 12, cy: 12, r: 1.5, fill: 'currentColor' }),
+      h('path', { d: 'M12 4.75V3', stroke: 'currentColor', ...sw15NoJoin }),
+      h('path', { d: 'M12 21L12 19.25', stroke: 'currentColor', ...sw15NoJoin }),
+      h('path', { d: 'M19.25 12H21', stroke: 'currentColor', ...sw15NoJoin }),
+      h('path', { d: 'M3 12H4.75', stroke: 'currentColor', ...sw15NoJoin }),
+    ])
+  },
+})
+
 const IconMoreHorizontal = defineComponent({
   props: { size: { type: Number, default: 24 } },
   setup(props) {
@@ -259,6 +273,7 @@ export interface AgentationToolbarProps {
   needsCopyAttention?: boolean
   isMeasurementMode?: boolean
   measurementGuideSubMode?: boolean
+  isInspectMode?: boolean
   showHistory?: boolean
   showMore?: boolean
   showMeasureShortcuts?: boolean
@@ -300,6 +315,7 @@ const emit = defineEmits<{
   'history-delete': [id: string]
   'history-clear': []
   'toggle-measurement-mode': []
+  'toggle-inspect-mode': []
   'toggle-history': []
   'toggle-more': []
   'toggle-measure-shortcuts': []
@@ -364,7 +380,7 @@ const { isPinned, togglePin, computeExpandedWidth, items: pinnedItemDefs } = use
 // Buttons that the template force-hides in feedbackMode. Their pinned slot
 // must not reserve width on the toolbar, otherwise the pill renders with a
 // gap where the dev-only button used to sit.
-const FEEDBACK_HIDDEN_IDS = new Set<ToolbarItemId>(['inspect', 'design', 'measurement'])
+const FEEDBACK_HIDDEN_IDS = new Set<ToolbarItemId>(['inspect', 'design', 'measurement', 'devmode'])
 const expandedWidth = computed(() =>
   computeExpandedWidth(props.feedbackMode ? FEEDBACK_HIDDEN_IDS : new Set()),
 )
@@ -595,6 +611,22 @@ function handleButton(action: () => void) {
               ? (measurementGuideSubMode ? 'Guide mode (G to switch)' : 'Measure (S for shortcuts)')
               : 'Measure' }}
             <span class="shortcut">M</span>
+          </span>
+        </div>
+
+        <!-- Inspect element (DevMode) — dev only -->
+        <div v-if="isPinned('devmode') && !feedbackMode" class="button-wrapper">
+          <button
+            class="control-button"
+            :data-active="isInspectMode"
+            :disabled="!isActive"
+            @click.stop="handleButton(() => emit('toggle-inspect-mode'))"
+          >
+            <IconCrosshair :size="20" />
+          </button>
+          <span class="button-tooltip">
+            Inspect element (DevMode)
+            <span class="shortcut">D</span>
           </span>
         </div>
 

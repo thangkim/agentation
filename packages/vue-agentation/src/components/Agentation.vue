@@ -50,6 +50,9 @@ import type { HoverInfo } from '../composables/use-overlay-interaction'
 import { useContextMenu, type ContextMenuAction, type ContextMenuTarget } from '../composables/use-context-menu'
 import { formatSourceLocation } from '../utils/source-location'
 
+// Inspect mode (Figma DevMode-style element inspection)
+import { useInspectMode } from '../composables/use-inspect-mode'
+
 // Agentation-internal composables
 import { useOverlayStyles } from '../composables/agentation/use-overlay-styles'
 import { usePortalEventIsolation } from '../composables/agentation/use-portal-event-isolation'
@@ -66,6 +69,7 @@ import AgentationMarkers from './agentation/AgentationMarkers.vue'
 import AgentationOverlay from './agentation/AgentationOverlay.vue'
 import AgentationDesignLayer from './agentation/AgentationDesignLayer.vue'
 import AgentationContextMenu from './agentation/AgentationContextMenu.vue'
+import HandoffInspectOverlay from './handoff/HandoffInspectOverlay.vue'
 
 import { VERSION } from '../index'
 import type { CSSProperties } from 'vue'
@@ -182,6 +186,7 @@ const draw = useDrawMode()
 const annotationHistory = useAnnotationHistory()
 
 const isMeasurementMode = computed(() => mode.value === 'measurement')
+const isInspectModeActive = computed(() => mode.value === 'inspect')
 
 useEventIsolation({
   isActive,
@@ -192,6 +197,42 @@ useEventIsolation({
 const measurementMode = useMeasurementMode({
   isMeasurementMode,
   pathname,
+})
+
+// ─── Inspect mode (Figma DevMode) ───────────────────────────────────────────
+
+const { state: inspectState, reset: resetInspectState } = useInspectMode(isInspectModeActive)
+
+function toggleInspectMode() {
+  if (mode.value === 'inspect') {
+    resetInspectState()
+    setMode('annotate')
+  } else {
+    // Exit other exclusive modes when entering inspect
+    if (design.isDesignMode.value) design.closeDesignMode()
+    if (draw.isDrawMode.value) draw.isDrawMode.value = false
+    if (isMeasurementMode.value) { measurementMode.setToolMode('select'); setMode('annotate') }
+    if (actions.showSettings.value) actions.showSettings.value = false
+    if (popovers.showInspect.value) popovers.showInspect.value = false
+    setMode('inspect')
+  }
+}
+
+// Toggle crosshair cursor on <html> when inspect mode is active
+watch(isInspectModeActive, (active) => {
+  if (typeof document === 'undefined') return
+  if (active) {
+    document.documentElement.classList.add('agentation-inspect-cursor')
+  } else {
+    document.documentElement.classList.remove('agentation-inspect-cursor')
+  }
+})
+
+// Clean up cursor class on unmount
+onUnmounted(() => {
+  if (typeof document !== 'undefined') {
+    document.documentElement.classList.remove('agentation-inspect-cursor')
+  }
 })
 
 // Blank canvas state
@@ -907,7 +948,9 @@ defineExpose({
         :needs-copy-attention="needsCopyAttention"
         :is-measurement-mode="isMeasurementMode"
         :measurement-guide-sub-mode="measurementGuideSubMode"
+        :is-inspect-mode="isInspectModeActive"
         @toggle-measurement-mode="toggleMeasurementMode"
+        @toggle-inspect-mode="toggleInspectMode"
         :show-history="popovers.showHistory.value"
         :show-more="popovers.showMore.value"
         :show-measure-shortcuts="popovers.showMeasureShortcuts.value"
@@ -1107,6 +1150,13 @@ defineExpose({
         :target="contextMenu.state.value.target"
         :can-open-editor="contextMenu.canOpenEditor.value"
         @action="contextMenu.triggerAction"
+      />
+
+      <!-- Inspect mode overlay (Figma DevMode) — shown when mode === 'inspect' -->
+      <HandoffInspectOverlay
+        v-if="isInspectModeActive"
+        :state="inspectState"
+        :feedback-published="false"
       />
 
       <!-- Extension point: control panel slot -->

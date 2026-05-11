@@ -18,6 +18,7 @@ export type ToolbarItemId =
   | 'freeze'
   | 'design'
   | 'measurement'
+  | 'devmode'
   | 'markers'
   | 'copy'
   | 'history'
@@ -37,6 +38,7 @@ export const TOOLBAR_ITEMS: ToolbarItemDef[] = [
   { id: 'freeze',      label: 'Pause animations', shortcut: 'P', defaultPinned: false },
   { id: 'design',      label: 'Layout mode',      shortcut: 'L', defaultPinned: true },
   { id: 'measurement', label: 'Measure',           shortcut: 'M', defaultPinned: false },
+  { id: 'devmode',     label: 'Inspect element',   shortcut: 'D', defaultPinned: false },
   { id: 'markers',     label: 'Show/hide markers', shortcut: 'H', defaultPinned: false },
   { id: 'copy',        label: 'Copy feedback',     shortcut: 'C', defaultPinned: true },
   { id: 'history',     label: 'Annotation history', shortcut: '',  defaultPinned: true },
