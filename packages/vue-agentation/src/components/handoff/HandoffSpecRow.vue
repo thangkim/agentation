@@ -182,13 +182,17 @@ async function writeClipboard(text: string): Promise<boolean> {
 
 <style scoped>
 .spec-row {
+  /* Flex (not grid) — needed because each row can have N chips (multi-chip
+     padding rendering: px-6 + pt-10 + pb-10 …). Original used a fixed
+     5-column grid which couldn't accommodate the variable chip count.
+     Sizing/gap/height match the original grid layout for visual parity. */
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 4px;
+  gap: 8px;
+  min-height: 28px;
+  padding-inline: 2px;
   border-radius: 4px;
   transition: background var(--ag-duration-fast) ease;
-  min-height: 22px;
 }
 
 .spec-row:hover {
@@ -196,15 +200,20 @@ async function writeClipboard(text: string): Promise<boolean> {
 }
 
 [data-agentation-theme="light"] .spec-row:hover {
-  background: rgb(0 0 0 / 0.03);
+  background: rgb(0 0 0 / 0.035);
 }
 
 .spec-label {
   flex: 0 0 96px;
-  font-size: 12px;
-  color: rgb(255 255 255 / 0.5);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 400;
+  letter-spacing: -0.0094em;
   text-align: right;
-  letter-spacing: -0.005em;
+  color: rgb(255 255 255 / 0.5);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 [data-agentation-theme="light"] .spec-label {
@@ -212,17 +221,19 @@ async function writeClipboard(text: string): Promise<boolean> {
 }
 
 .spec-value {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 12px;
-  color: rgb(255 255 255 / 0.92);
-  letter-spacing: -0.005em;
+  line-height: 18px;
+  letter-spacing: -0.0094em;
+  color: rgb(255 255 255 / 0.9);
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 100%;
 }
 
 [data-agentation-theme="light"] .spec-value {
-  color: rgb(0 0 0 / 0.88);
+  color: rgb(0 0 0 / 0.85);
 }
 
 .spec-value-mono {
