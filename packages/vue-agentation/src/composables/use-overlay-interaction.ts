@@ -108,6 +108,64 @@ function isNativeInteractive(el: HTMLElement): boolean {
   return false
 }
 
+// ---------------------------------------------------------------------------
+// Overlay target resolution (exported for handoff / multi-select reuse)
+// ---------------------------------------------------------------------------
+
+/** Semantic tags preferred for annotation targeting (matches CLAUDE.md). */
+const SEMANTIC_TAGS = new Set([
+  'BUTTON', 'A', 'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+  'LI', 'LABEL', 'IMG', 'INPUT', 'TD', 'TH',
+])
+
+/** Walk up to the nearest semantic ancestor. div/span counts only when cursor:pointer. */
+function findSemanticAncestor(el: HTMLElement | null): HTMLElement | null {
+  if (!el) return null
+  let current: HTMLElement | null = el
+  while (current && current !== document.body) {
+    if (SEMANTIC_TAGS.has(current.tagName)) return current
+    if (current.tagName === 'DIV' || current.tagName === 'SPAN') {
+      const cursor = window.getComputedStyle(current).cursor
+      if (cursor === 'pointer') return current
+    }
+    current = current.parentElement
+  }
+  return el
+}
+
+export type Point = { x: number; y: number }
+
+export type ResolveOverlayTargetOptions = {
+  /** Walk up to nearest semantic ancestor (button, a, p, h1-h6, li, label, img, input, td, th)
+   * or cursor:pointer div/span. Default: false. */
+  semanticTagPreference?: boolean
+}
+
+/**
+ * Resolve the topmost page-content element at a viewport point, skipping
+ * Agentation UI (toolbar, popup, marker, control panel, etc.).
+ * Used by hover tracking and reused by handoff/multi-select code paths.
+ */
+export function resolveOverlayTarget(
+  point: Point,
+  opts: ResolveOverlayTargetOptions = {},
+): HTMLElement | null {
+  const els = document.elementsFromPoint(point.x, point.y)
+  const found = (els.find(
+    (el) =>
+      !closestCrossingShadow(el, '[data-feedback-toolbar]') &&
+      !closestCrossingShadow(el, '[data-agentation-root]') &&
+      !closestCrossingShadow(el, '[data-annotation-marker]') &&
+      !closestCrossingShadow(el, '[data-annotation-popup]') &&
+      !closestCrossingShadow(el, '[data-control-panel]') &&
+      !closestCrossingShadow(el, '[data-control-panel-dropdown]'),
+  ) as HTMLElement | undefined) ?? null
+
+  if (!found) return null
+  if (opts.semanticTagPreference) return findSemanticAncestor(found)
+  return found
+}
+
 export function useOverlayInteraction(options: {
   /** Returns true when overlay is in an interactive state (not frozen, not design mode, not draw mode) */
   isInteractive: () => boolean
@@ -168,23 +226,6 @@ export function useOverlayInteraction(options: {
       element = deeper
     }
     return element
-  }
-
-  /**
-   * Returns the topmost non-toolbar element at viewport coords (x, y).
-   * Uses deepElementFromPoint for shadow DOM piercing, then filters toolbar elements.
-   */
-  function elementFromPoint(x: number, y: number): HTMLElement | null {
-    const els = document.elementsFromPoint(x, y)
-    return (els.find(
-      (el) =>
-        !closestCrossingShadow(el, '[data-feedback-toolbar]') &&
-        !closestCrossingShadow(el, '[data-agentation-root]') &&
-        !closestCrossingShadow(el, '[data-annotation-marker]') &&
-        !closestCrossingShadow(el, '[data-annotation-popup]') &&
-        !closestCrossingShadow(el, '[data-control-panel]') &&
-        !closestCrossingShadow(el, '[data-control-panel-dropdown]'),
-    ) as HTMLElement) ?? null
   }
 
   function getElementPresentation(target: HTMLElement, rawName: string): ElementPresentation {
@@ -434,7 +475,7 @@ export function useOverlayInteraction(options: {
       return
     }
 
-    const target = elementFromPoint(e.clientX, e.clientY)
+    const target = resolveOverlayTarget({ x: e.clientX, y: e.clientY })
     if (!target) {
       onHover(null)
       return
