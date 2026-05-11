@@ -1,6 +1,9 @@
 <template>
   <!-- Trigger wrapper — default slot is the trigger content (matches the
-       original AgentationTooltip API used by HelpTooltip and the spec card). -->
+       original AgentationTooltip API used by HelpTooltip and the spec card).
+       The Teleport lives INSIDE the trigger so this component stays
+       single-root — parent scoped-CSS attributes (data-v-…) propagate to the
+       span via Vue's automatic single-root scope inheritance. -->
   <span
     ref="triggerRef"
     v-bind="$attrs"
@@ -10,26 +13,29 @@
     @focusout="handleMouseLeave"
   >
     <slot />
-  </span>
 
-  <!-- Tooltip portal rendered into document.body so ancestor overflow can't clip it. -->
-  <Teleport to="body">
-    <div
-      v-if="shouldRender"
-      :class="[
-        'ag-tooltip-portal',
-        `ag-tooltip-portal--${props.placement}`,
-        isDarkMode ? 'ag-tooltip-portal--dark' : 'ag-tooltip-portal--light',
-      ]"
-      data-feedback-toolbar
-      :style="portalStyle"
-      role="tooltip"
-    >
-      <!-- Rich tooltip body via `#content` slot, or fall back to the simple
-           `content` prop. Default slot is reserved for the TRIGGER above. -->
-      <slot name="content">{{ content }}</slot>
-    </div>
-  </Teleport>
+    <!-- Tooltip portal rendered into document.body so ancestor overflow can't
+         clip it. Teleport children render at the target; the Teleport itself
+         contributes nothing to the inline DOM, so nesting it inside the span
+         is purely a template-structure detail. -->
+    <Teleport to="body">
+      <div
+        v-if="shouldRender"
+        :class="[
+          'ag-tooltip-portal',
+          `ag-tooltip-portal--${props.placement}`,
+          isDarkMode ? 'ag-tooltip-portal--dark' : 'ag-tooltip-portal--light',
+        ]"
+        data-feedback-toolbar
+        :style="portalStyle"
+        role="tooltip"
+      >
+        <!-- Rich tooltip body via `#content` slot, or fall back to the simple
+             `content` prop. Default slot is reserved for the TRIGGER above. -->
+        <slot name="content">{{ content }}</slot>
+      </div>
+    </Teleport>
+  </span>
 </template>
 
 <script setup lang="ts">
