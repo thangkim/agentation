@@ -49,6 +49,8 @@ export type KeyboardShortcutHandlers = {
   showInspect: Ref<boolean>
   /** Inspect mode (DevMode-style element inspection, distinct from the inspect panel above). */
   toggleInspectMode: () => void
+  /** Handoff mode — note authoring overlay. */
+  toggleHandoffMode: () => void
   isMeasurementMode: Ref<boolean>
   toggleMeasurementMode: () => void
   measurementGuideSubMode: Ref<boolean>
@@ -98,6 +100,7 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     toggleInspect,
     showInspect,
     toggleInspectMode,
+    toggleHandoffMode,
     isMeasurementMode,
     toggleMeasurementMode,
     measurementGuideSubMode,
@@ -209,6 +212,14 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     if (e.key === 'd' || e.key === 'D') {
       e.preventDefault()
       toggleInspectMode()
+      return
+    }
+
+    // "N" — toggle handoff mode. Per phase 5 red team [C3], shortcut moved
+    // from D (collided with draw mode/devmode) to N ("Note").
+    if (e.key === 'n' || e.key === 'N') {
+      e.preventDefault()
+      toggleHandoffMode()
       return
     }
 

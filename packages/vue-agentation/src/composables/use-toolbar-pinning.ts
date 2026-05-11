@@ -19,6 +19,7 @@ export type ToolbarItemId =
   | 'design'
   | 'measurement'
   | 'devmode'
+  | 'handoff'
   | 'markers'
   | 'copy'
   | 'history'
@@ -39,6 +40,7 @@ export const TOOLBAR_ITEMS: ToolbarItemDef[] = [
   { id: 'design',      label: 'Layout mode',      shortcut: 'L', defaultPinned: true },
   { id: 'measurement', label: 'Measure',           shortcut: 'M', defaultPinned: false },
   { id: 'devmode',     label: 'Inspect element',   shortcut: 'D', defaultPinned: false },
+  { id: 'handoff',     label: 'Handoff notes',     shortcut: 'N', defaultPinned: true },
   { id: 'markers',     label: 'Show/hide markers', shortcut: 'H', defaultPinned: false },
   { id: 'copy',        label: 'Copy feedback',     shortcut: 'C', defaultPinned: true },
   { id: 'history',     label: 'Annotation history', shortcut: '',  defaultPinned: true },

@@ -8,6 +8,7 @@
 
 import { ref, watch, nextTick } from 'vue'
 import { HANDOFF_SECTION_TYPES, type HandoffSectionType } from '../../handoff/types'
+import { SECTION_TONE_COLORS } from '../../handoff/section-tone'
 
 const props = defineProps<{
   modelValue: HandoffSectionType
@@ -25,13 +26,21 @@ const emit = defineEmits<{
 
 type TypeMeta = { type: HandoffSectionType; label: string; color: string }
 
-const TYPE_META: TypeMeta[] = [
-  { type: 'development',   label: 'Development',   color: '#22c55e' },
-  { type: 'accessibility', label: 'Accessibility', color: '#ec4899' },
-  { type: 'design',        label: 'Design',        color: '#a855f7' },
-  { type: 'question',      label: 'Question',      color: '#f59e0b' },
-  { type: 'asset',         label: 'Asset',         color: '#06b6d4' },
-]
+// Colors come from the shared SECTION_TONE_COLORS map (`--agentation-color-*`
+// CSS tokens), so dots, marker, connector, and section pill stay in lock-step.
+const TYPE_LABELS: Record<HandoffSectionType, string> = {
+  development:   'Development',
+  accessibility: 'Accessibility',
+  design:        'Design',
+  question:      'Question',
+  asset:         'Asset',
+}
+
+const TYPE_META: TypeMeta[] = HANDOFF_SECTION_TYPES.map((type) => ({
+  type,
+  label: TYPE_LABELS[type],
+  color: SECTION_TONE_COLORS[type],
+}))
 
 // ---------------------------------------------------------------------------
 // State

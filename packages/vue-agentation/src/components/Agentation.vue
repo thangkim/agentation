@@ -53,6 +53,11 @@ import { formatSourceLocation } from '../utils/source-location'
 // Inspect mode (Figma DevMode-style element inspection)
 import { useInspectMode } from '../composables/use-inspect-mode'
 
+// Handoff mode (DevMode-style note authoring)
+import { useHandoffDraft } from '../composables/use-handoff-draft'
+import { useHandoffMode } from '../composables/use-handoff-mode'
+import { useHandoffElementTracking } from '../composables/use-handoff-element-tracking'
+
 // Agentation-internal composables
 import { useOverlayStyles } from '../composables/agentation/use-overlay-styles'
 import { usePortalEventIsolation } from '../composables/agentation/use-portal-event-isolation'
@@ -70,6 +75,7 @@ import AgentationOverlay from './agentation/AgentationOverlay.vue'
 import AgentationDesignLayer from './agentation/AgentationDesignLayer.vue'
 import AgentationContextMenu from './agentation/AgentationContextMenu.vue'
 import HandoffInspectOverlay from './handoff/HandoffInspectOverlay.vue'
+import HandoffOverlay from './handoff/HandoffOverlay.vue'
 
 import { VERSION } from '../index'
 import type { CSSProperties } from 'vue'
@@ -187,6 +193,7 @@ const annotationHistory = useAnnotationHistory()
 
 const isMeasurementMode = computed(() => mode.value === 'measurement')
 const isInspectModeActive = computed(() => mode.value === 'inspect')
+const isHandoffMode = computed(() => mode.value === 'handoff')
 
 useEventIsolation({
   isActive,
@@ -222,6 +229,31 @@ function toggleInspectMode() {
 // crosshair while the toolbar is active and correctly excludes
 // [data-agentation-root] — so the spec card popup keeps its native `pointer`
 // cursor on buttons. No inspect-specific cursor override needed here.
+
+// ─── Handoff mode ───────────────────────────────────────────────────────────
+
+const handoffDraft = useHandoffDraft(pathname)
+const handoff = useHandoffMode({ isHandoffMode, draft: handoffDraft })
+const handoffTracking = useHandoffElementTracking({
+  notes: handoffDraft.notes,
+  enabled: isHandoffMode,
+})
+
+function toggleHandoffMode() {
+  if (mode.value === 'handoff') {
+    handoff.closeComposer()
+    setMode('annotate')
+    return
+  }
+  // Exit other exclusive modes before entering handoff
+  if (design.isDesignMode.value) design.closeDesignMode()
+  if (draw.isDrawMode.value) draw.isDrawMode.value = false
+  if (isMeasurementMode.value) { measurementMode.setToolMode('select') }
+  if (isInspectModeActive.value) { resetInspectState() }
+  if (actions.showSettings.value) actions.showSettings.value = false
+  if (popovers.showInspect.value) popovers.showInspect.value = false
+  setMode('handoff')
+}
 
 // Blank canvas state
 const canvasReady = ref(false)
@@ -487,6 +519,11 @@ watch(isActive, (active) => {
       resetInspectState()
       setMode('annotate')
     }
+    // Exit handoff — dismiss composer; markers are mode-gated so they hide.
+    if (isHandoffMode.value) {
+      handoff.closeComposer()
+      setMode('annotate')
+    }
   }
 })
 
@@ -527,6 +564,7 @@ function closeAnyOpenPanel(): boolean {
     closed = true
   }
   if (popovers.showInspect.value) { popovers.showInspect.value = false; closed = true }
+  if (handoff.composerOpen.value) { handoff.closeComposer(); closed = true }
   return closed
 }
 
@@ -584,6 +622,7 @@ useKeyboardShortcuts({
   toggleInspect: popovers.toggleInspect,
   showInspect: popovers.showInspect,
   toggleInspectMode,
+  toggleHandoffMode,
   isMeasurementMode,
   toggleMeasurementMode,
   measurementGuideSubMode,
@@ -646,6 +685,10 @@ const {
     !isInspectModeActive.value &&
     !pendingAnnotation.value &&
     !actions.editingAnnotation.value,
+  // Note on handoff mode: we deliberately KEEP isInteractive=true so the hover
+  // highlight + element preview still render under the cursor. Left-click,
+  // however, must NOT create a pending annotation — that gating happens in
+  // `onClickElement` below.
   // Note on inspect mode: isInteractive returns false, so handleMouseMove +
   // handleCaptureClick in useOverlayInteraction skip entirely. The dedicated
   // hover preview and click-to-select behaviour is owned by useInspectMode.
@@ -663,6 +706,15 @@ const {
   onHover: (info) => { hoverInfo.value = info },
   onHoverPosition: (x, y) => { hoverPosition.value = { x, y } },
   onClickElement: (pending) => {
+    // In handoff mode, left-click is the primary action: it opens the
+    // handoff composer for the clicked element. Multi-select (cmd+shift+
+    // click drag finalize) is intentionally ignored — phase 6 was cancelled.
+    if (isHandoffMode.value) {
+      if (!pending.isMultiSelect && pending.targetElement) {
+        handoff.openComposer(pending.targetElement)
+      }
+      return
+    }
     if (pending.isMultiSelect) {
       inspectedElement.value = null
     } else if (pending.targetElement) {
@@ -948,8 +1000,11 @@ defineExpose({
         :is-measurement-mode="isMeasurementMode"
         :measurement-guide-sub-mode="measurementGuideSubMode"
         :is-inspect-mode="isInspectModeActive"
+        :is-handoff-mode="isHandoffMode"
+        :handoff-count="handoffDraft.notes.value.length"
         @toggle-measurement-mode="toggleMeasurementMode"
         @toggle-inspect-mode="toggleInspectMode"
+        @toggle-handoff-mode="toggleHandoffMode"
         :show-history="popovers.showHistory.value"
         :show-more="popovers.showMore.value"
         :show-measure-shortcuts="popovers.showMeasureShortcuts.value"
@@ -1157,6 +1212,13 @@ defineExpose({
         :state="inspectState"
         :hovered-el="inspectHoveredEl"
         :feedback-published="false"
+      />
+
+      <!-- Handoff overlay — markers, connectors, composer -->
+      <HandoffOverlay
+        v-if="isHandoffMode"
+        :handoff="handoff"
+        :tracking="handoffTracking"
       />
 
       <!-- Extension point: control panel slot -->

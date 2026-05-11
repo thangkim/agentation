@@ -1,26 +1,24 @@
 <script setup lang="ts">
 // =============================================================================
-// HandoffSectionList — layout wrapper: sections + add button + spec card.
+// HandoffSectionList — layout wrapper: element-identity strip + sections +
+// "+ Add section" control. All mutations are emitted up — pure layout.
 //
-// Sections go first, then the "+ Add section" control, then a collapsible
-// HandoffSpecCard driven by `specCardOpen`. All mutations are emitted up —
-// this component is pure layout/delegation.
+// The full spec card (computed/Tailwind/HDS-token table) now lives only in
+// inspect mode (toolbar shortcut: D). The composer is purely about *intent* —
+// what the designer wants the engineer to do.
 // =============================================================================
 
-import { ref, nextTick } from 'vue'
+import { computed, ref, nextTick } from 'vue'
 import type { HandoffSection, HandoffSectionType, HandoffSectionProperty, HandoffElementContext } from '../../handoff/types'
 import HandoffSectionBlock from './HandoffSection.vue'
 import HandoffAddSection from './HandoffAddSection.vue'
-import HandoffSpecCard from './HandoffSpecCard.vue'
 
 const props = defineProps<{
   sections: HandoffSection[]
   context: HandoffElementContext
-  specCardOpen: boolean
 }>()
 
 const emit = defineEmits<{
-  'update:spec-card-open': [open: boolean]
   'add-section': [type: HandoffSectionType]
   'remove-section': [id: string]
   'update-section': [id: string, patch: Partial<Omit<HandoffSection, 'id' | 'properties'>>]
@@ -30,6 +28,12 @@ const emit = defineEmits<{
 }>()
 
 const rootRef = ref<HTMLDivElement | null>(null)
+
+/** Identity strip label — prefers detected HDS component, falls back to tag. */
+const identityLabel = computed(() => {
+  const componentName = props.context.boxModel.component?.name
+  return componentName ?? props.context.tagName
+})
 
 /** Focus the textarea in the last section — called after addSection(). */
 function focusLastTextarea() {
@@ -44,6 +48,13 @@ defineExpose({ focusLastTextarea })
 
 <template>
   <div ref="rootRef" class="section-list">
+    <!-- Element-identity strip — minimal "what am I annotating?" header.
+         Full spec breakdown lives in inspect mode (toolbar shortcut D). -->
+    <div class="identity-strip" :title="context.elementPath">
+      <span class="identity-tag">{{ identityLabel }}</span>
+      <span class="identity-name">{{ context.elementName }}</span>
+    </div>
+
     <!-- Sections -->
     <HandoffSectionBlock
       v-for="section in sections"
@@ -59,16 +70,6 @@ defineExpose({ focusLastTextarea })
 
     <!-- Add section -->
     <HandoffAddSection @add="emit('add-section', $event)" />
-
-    <!-- Spec card (collapsible) -->
-    <div class="spec-card-wrapper">
-      <HandoffSpecCard
-        :context="context"
-        collapsible
-        :initially-collapsed="!specCardOpen"
-        @click.stop
-      />
-    </div>
   </div>
 </template>
 
@@ -79,7 +80,51 @@ defineExpose({ focusLastTextarea })
   gap: 8px;
 }
 
-.spec-card-wrapper {
-  margin-top: 4px;
+.identity-strip {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 2px 8px;
+  border-bottom: 1px solid rgb(255 255 255 / 0.07);
+  font-size: 11px;
+  line-height: 1.3;
+  color: rgb(255 255 255 / 0.55);
+  overflow: hidden;
+}
+
+.identity-tag {
+  flex-shrink: 0;
+  font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: lowercase;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgb(255 255 255 / 0.08);
+  color: rgb(255 255 255 / 0.72);
+}
+
+.identity-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  color: rgb(255 255 255 / 0.78);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+[data-agentation-theme='light'] .identity-strip {
+  border-bottom-color: rgb(0 0 0 / 0.07);
+  color: rgb(0 0 0 / 0.55);
+}
+
+[data-agentation-theme='light'] .identity-tag {
+  background: rgb(0 0 0 / 0.06);
+  color: rgb(0 0 0 / 0.72);
+}
+
+[data-agentation-theme='light'] .identity-name {
+  color: rgb(0 0 0 / 0.78);
 }
 </style>

@@ -230,6 +230,19 @@ const IconCrosshair = defineComponent({
   },
 })
 
+const IconNote = defineComponent({
+  props: { size: { type: Number, default: 24 } },
+  setup(props) {
+    return () => h('svg', { width: props.size, height: props.size, viewBox: '0 0 24 24', fill: 'none' }, [
+      // Document outline with corner pin
+      h('path', { d: 'M14.25 4.75H6.75C5.92 4.75 5.25 5.42 5.25 6.25V17.75C5.25 18.58 5.92 19.25 6.75 19.25H17.25C18.08 19.25 18.75 18.58 18.75 17.75V9.25L14.25 4.75Z', stroke: 'currentColor', ...sw15 }),
+      h('path', { d: 'M14.25 4.75V9.25H18.75', stroke: 'currentColor', ...sw15 }),
+      h('path', { d: 'M8.5 12.5H15', stroke: 'currentColor', ...sw15NoJoin }),
+      h('path', { d: 'M8.5 15.5H13', stroke: 'currentColor', ...sw15NoJoin }),
+    ])
+  },
+})
+
 const IconMoreHorizontal = defineComponent({
   props: { size: { type: Number, default: 24 } },
   setup(props) {
@@ -275,6 +288,8 @@ export interface AgentationToolbarProps {
   isMeasurementMode?: boolean
   measurementGuideSubMode?: boolean
   isInspectMode?: boolean
+  isHandoffMode?: boolean
+  handoffCount?: number
   showHistory?: boolean
   showMore?: boolean
   showMeasureShortcuts?: boolean
@@ -317,6 +332,7 @@ const emit = defineEmits<{
   'history-clear': []
   'toggle-measurement-mode': []
   'toggle-inspect-mode': []
+  'toggle-handoff-mode': []
   'toggle-history': []
   'toggle-more': []
   'toggle-measure-shortcuts': []
@@ -350,7 +366,7 @@ const { isPinned, togglePin, computeExpandedWidth, items: pinnedItemDefs } = use
 // Buttons that the template force-hides in feedbackMode. Their pinned slot
 // must not reserve width on the toolbar, otherwise the pill renders with a
 // gap where the dev-only button used to sit.
-const FEEDBACK_HIDDEN_IDS = new Set<ToolbarItemId>(['inspect', 'design', 'measurement', 'devmode'])
+const FEEDBACK_HIDDEN_IDS = new Set<ToolbarItemId>(['inspect', 'design', 'measurement', 'devmode', 'handoff'])
 const expandedWidth = computed(() =>
   computeExpandedWidth(props.feedbackMode ? FEEDBACK_HIDDEN_IDS : new Set()),
 )
@@ -633,6 +649,35 @@ function handleButton(action: () => void) {
           <template #content>
             Inspect element (DevMode)
             <span class="shortcut">D</span>
+          </template>
+        </AgentationTooltip>
+
+        <!-- Handoff notes — dev only -->
+        <AgentationTooltip
+          v-if="isPinned('handoff') && !feedbackMode"
+          class="button-wrapper"
+          :placement="isNearTop ? 'bottom' : 'top'"
+          :delay="200"
+          :disabled="tooltipsSuppressed"
+          :is-dark-mode="isDarkMode"
+          content=""
+        >
+          <button
+            class="control-button"
+            data-toolbar-item="handoff"
+            :data-active="isHandoffMode"
+            :disabled="!isActive"
+            @click.stop="handleButton(() => emit('toggle-handoff-mode'))"
+          >
+            <IconNote :size="20" />
+            <span
+              v-if="(handoffCount ?? 0) > 0"
+              class="handoff-count-badge"
+            >{{ handoffCount }}</span>
+          </button>
+          <template #content>
+            {{ isHandoffMode ? 'Exit handoff mode' : 'Handoff notes' }}
+            <span class="shortcut">N</span>
           </template>
         </AgentationTooltip>
 
@@ -1208,6 +1253,24 @@ function handleButton(action: () => void) {
 /* =============================================================================
    Control buttons
    ============================================================================= */
+
+.handoff-count-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 4px;
+  border-radius: 7px;
+  background: var(--agentation-color-accent, #3c82f7);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+  box-shadow: 0 0 0 1.5px #1a1a1a;
+}
 
 .control-button {
   position: relative;

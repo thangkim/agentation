@@ -13,6 +13,7 @@
 
 import { ref } from 'vue'
 import type { HandoffSection, HandoffSectionType, HandoffSectionProperty } from '../../handoff/types'
+import { SECTION_TONE_COLORS } from '../../handoff/section-tone'
 import HandoffSectionTypePicker from './HandoffSectionTypePicker.vue'
 import HandoffSectionPropertyRow from './HandoffSectionProperty.vue'
 
@@ -43,13 +44,7 @@ function onTypeChange(type: HandoffSectionType) {
 // Type metadata
 // ---------------------------------------------------------------------------
 
-const TYPE_COLORS: Record<HandoffSectionType, string> = {
-  development:   '#22c55e',
-  accessibility: '#ec4899',
-  design:        '#a855f7',
-  question:      '#f59e0b',
-  asset:         '#06b6d4',
-}
+const TYPE_COLORS = SECTION_TONE_COLORS
 
 const TYPE_LABELS: Record<HandoffSectionType, string> = {
   development:   'Development',
