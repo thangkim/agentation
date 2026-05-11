@@ -3,6 +3,7 @@ import { ref, type Ref } from 'vue'
 export type PopoverKey =
   | 'settings'
   | 'history'
+  | 'handoff'
   | 'inspect'
   | 'more'
   | 'measure-shortcuts'
@@ -28,6 +29,7 @@ export interface UseToolbarPopoversOptions {
  */
 export function useToolbarPopovers(opts: UseToolbarPopoversOptions) {
   const showHistory = ref(false)
+  const showHandoff = ref(false)
   const showInspect = ref(false)
   const showMore = ref(false)
   const showMeasureShortcuts = ref(false)
@@ -35,6 +37,7 @@ export function useToolbarPopovers(opts: UseToolbarPopoversOptions) {
   function closeOtherPopovers(except?: PopoverKey) {
     if (except !== 'settings') opts.showSettings.value = false
     if (except !== 'history') showHistory.value = false
+    if (except !== 'handoff') showHandoff.value = false
     if (except !== 'inspect') showInspect.value = false
     if (except !== 'more') showMore.value = false
     if (except !== 'measure-shortcuts') showMeasureShortcuts.value = false
@@ -53,6 +56,18 @@ export function useToolbarPopovers(opts: UseToolbarPopoversOptions) {
     showHistory.value = !showHistory.value
   }
 
+  /**
+   * Toggle the handoff notes panel. Unlike `toggleHandoffMode`, this does NOT
+   * touch the mode itself — it only opens/closes the dropdown sharing the
+   * AgentationPanel shell. The toolbar button's click handler decides which
+   * to call based on whether handoff mode is already active (measurement-
+   * button pattern).
+   */
+  function toggleHandoff() {
+    closeOtherPopovers('handoff')
+    showHandoff.value = !showHandoff.value
+  }
+
   function toggleMore() {
     closeOtherPopovers('more')
     showMore.value = !showMore.value
@@ -67,6 +82,7 @@ export function useToolbarPopovers(opts: UseToolbarPopoversOptions) {
   function toggleMeasureShortcuts() {
     opts.showSettings.value = false
     showHistory.value = false
+    showHandoff.value = false
     showInspect.value = false
     showMore.value = false
     showMeasureShortcuts.value = !showMeasureShortcuts.value
@@ -74,12 +90,14 @@ export function useToolbarPopovers(opts: UseToolbarPopoversOptions) {
 
   return {
     showHistory,
+    showHandoff,
     showInspect,
     showMore,
     showMeasureShortcuts,
     closeOtherPopovers,
     toggleSettings,
     toggleHistory,
+    toggleHandoff,
     toggleMore,
     toggleInspect,
     toggleMeasureShortcuts,

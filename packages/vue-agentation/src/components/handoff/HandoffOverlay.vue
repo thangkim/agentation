@@ -208,6 +208,10 @@ const highlightedNotes = computed<HandoffNote[]>(() => {
   const ids = new Set<string>()
   if (hoveredNoteId.value) ids.add(hoveredNoteId.value)
   if (composerOpen.value && editingNoteId.value) ids.add(editingNoteId.value)
+  // Pulse channel doubles as the "just located" cue — outline the target so
+  // post-scroll the user can spot it without hunting for the marker.
+  const pulsing = props.handoff.recentlyRedirectedNoteId.value
+  if (pulsing) ids.add(pulsing)
   if (ids.size === 0) return []
   return props.handoff.notes.value.filter((n) => ids.has(n.id))
 })

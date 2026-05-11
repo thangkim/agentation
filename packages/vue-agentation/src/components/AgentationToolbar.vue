@@ -290,6 +290,7 @@ export interface AgentationToolbarProps {
   isInspectMode?: boolean
   isHandoffMode?: boolean
   handoffCount?: number
+  showHandoff?: boolean
   showHistory?: boolean
   showMore?: boolean
   showMeasureShortcuts?: boolean
@@ -333,6 +334,7 @@ const emit = defineEmits<{
   'toggle-measurement-mode': []
   'toggle-inspect-mode': []
   'toggle-handoff-mode': []
+  'toggle-handoff': []
   'toggle-history': []
   'toggle-more': []
   'toggle-measure-shortcuts': []
@@ -373,10 +375,11 @@ const expandedWidth = computed(() =>
 
 // ─── Active dropdown — drives the single AgentationPanel ─────────────────────
 
-const activeDropdown = computed<'settings' | 'history' | 'more' | 'measure' | 'palette' | null>(() => {
+const activeDropdown = computed<'settings' | 'history' | 'handoff' | 'more' | 'measure' | 'palette' | null>(() => {
   if (!props.isActive) return null
   if (props.showSettings) return 'settings'
   if (props.showHistory) return 'history'
+  if (props.showHandoff) return 'handoff'
   if (props.showMore) return 'more'
   if (props.showMeasureShortcuts && props.isMeasurementMode) return 'measure'
   if (props.showPalette) return 'palette'
@@ -665,9 +668,15 @@ function handleButton(action: () => void) {
           <button
             class="control-button"
             data-toolbar-item="handoff"
-            :data-active="isHandoffMode"
+            :data-active="isHandoffMode || showHandoff"
             :disabled="!isActive"
-            @click.stop="handleButton(() => emit('toggle-handoff-mode'))"
+            @click.stop="handleButton(() => {
+              if (isHandoffMode) {
+                emit('toggle-handoff')
+              } else {
+                emit('toggle-handoff-mode')
+              }
+            })"
           >
             <IconNote :size="20" />
             <span
@@ -676,7 +685,9 @@ function handleButton(action: () => void) {
             >{{ handoffCount }}</span>
           </button>
           <template #content>
-            {{ isHandoffMode ? 'Exit handoff mode' : 'Handoff notes' }}
+            {{ isHandoffMode
+              ? (showHandoff ? 'Hide handoff notes' : 'Show handoff notes')
+              : 'Handoff notes' }}
             <span class="shortcut">N</span>
           </template>
         </AgentationTooltip>
@@ -918,6 +929,13 @@ function handleButton(action: () => void) {
             @clear-all="emit('history-clear')"
             @close="emit('toggle-history')"
           />
+        </template>
+
+        <template #handoff>
+          <!-- HandoffPanel content lives in Agentation.vue so it can wire
+               draft notes + jump-to-element + delete handlers without
+               re-piping all of useHandoffMode through toolbar props. -->
+          <slot name="handoff" />
         </template>
 
         <template #more>

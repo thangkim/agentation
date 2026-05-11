@@ -76,6 +76,7 @@ import AgentationDesignLayer from './agentation/AgentationDesignLayer.vue'
 import AgentationContextMenu from './agentation/AgentationContextMenu.vue'
 import HandoffInspectOverlay from './handoff/HandoffInspectOverlay.vue'
 import HandoffOverlay from './handoff/HandoffOverlay.vue'
+import HandoffPanel from './handoff/HandoffPanel.vue'
 
 import { VERSION } from '../index'
 import type { CSSProperties } from 'vue'
@@ -242,6 +243,9 @@ const handoffTracking = useHandoffElementTracking({
 function toggleHandoffMode() {
   if (mode.value === 'handoff') {
     handoff.closeComposer()
+    // Close the panel when exiting handoff mode — otherwise the dropdown
+    // sticks around after the toolbar button reverts to the off state.
+    if (popovers.showHandoff.value) popovers.showHandoff.value = false
     setMode('annotate')
     return
   }
@@ -253,6 +257,83 @@ function toggleHandoffMode() {
   if (actions.showSettings.value) actions.showSettings.value = false
   if (popovers.showInspect.value) popovers.showInspect.value = false
   setMode('handoff')
+}
+
+/**
+ * Scroll the element targeted by `note.id` into view, outline+pulse its
+ * marker. Wired to HandoffPanel's per-row Jump action.
+ *
+ * Closes the panel first — otherwise the dropdown covers the element after
+ * scrollIntoView and the user sees no visible jump. The flash is delayed
+ * past the smooth-scroll so the rect tracker has the post-scroll position
+ * when the outline renders.
+ */
+function handleHandoffJump(id: string): void {
+  const note = handoffDraft.notes.value.find((n) => n.id === id)
+  if (!note) return
+  popovers.showHandoff.value = false
+  const sel = note.element.cssSelector
+  let el: HTMLElement | null = null
+  if (sel) {
+    try { el = document.querySelector(sel) as HTMLElement | null } catch { el = null }
+  }
+  if (el) {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+  // 320ms gives smooth-scroll time to settle on most pages; flash lasts
+  // ~900ms after that. If the element wasn't found we still flash the
+  // marker — its tracked rect is the next best locator.
+  setTimeout(() => handoff.flashNote(id, 1400), 320)
+}
+
+/**
+ * Format a single note as markdown and copy to clipboard. Note-first: the
+ * designer's section content (intent) leads, with the box-model + Tailwind/
+ * HDS spec appended as supporting context. Useful when pasted into Slack,
+ * Notion, or a ticket. The full multi-note packet formatter lives in phase 8.
+ */
+async function handleHandoffCopySpec(id: string): Promise<void> {
+  const note = handoffDraft.notes.value.find((n) => n.id === id)
+  if (!note) return
+
+  const elementName = note.element.elementName || note.element.tagName
+  const lines: string[] = [`### Handoff note — ${elementName}`, '']
+
+  // Sections — the actual designer intent. Each section gets a sub-heading,
+  // its body, and any key/value properties as a bullet list.
+  for (const section of note.sections) {
+    const title = section.type.charAt(0).toUpperCase() + section.type.slice(1)
+    lines.push(`**${title}**`)
+    if (section.body.trim()) lines.push(section.body.trim())
+    for (const p of section.properties) {
+      if (!p.key.trim() && !p.value.trim()) continue
+      lines.push(`- ${p.key || '(unnamed)'}: ${p.value}`)
+    }
+    lines.push('')
+  }
+
+  // Spec — supporting context, fenced so it stays visually separate from
+  // the note. Engineers can copy it into their own debugger if needed.
+  const c = note.element.boxModel.computed
+  const tw = note.element.boxModel.tailwind.map((m) => m.class).join(' ')
+  const tokens = note.element.boxModel.tokens.map((t) => t.tokenName).join(', ')
+  lines.push('---', '', '```', `element: ${note.element.cssSelector || elementName}`)
+  lines.push(`box: ${c.width}×${c.height}px  padding ${c.padding.top}/${c.padding.right}/${c.padding.bottom}/${c.padding.left}  radius ${c.borderRadius}`)
+  if (tw) lines.push(`tailwind: ${tw}`)
+  if (tokens) lines.push(`hds-tokens: ${tokens}`)
+  lines.push('```')
+
+  try {
+    await navigator.clipboard.writeText(lines.join('\n'))
+  } catch {
+    // Clipboard may be unavailable (insecure context); swallow silently.
+  }
+}
+
+function handleHandoffClearAll(): void {
+  if (!confirmDestructive(`Clear ${handoffDraft.notes.value.length} handoff note${handoffDraft.notes.value.length > 1 ? 's' : ''}? This cannot be undone.`)) return
+  handoffDraft.clearDraft()
+  popovers.showHandoff.value = false
 }
 
 // Blank canvas state
@@ -577,6 +658,7 @@ function closeAnyOpenPanel(): boolean {
   let closed = false
   if (actions.showSettings.value) { actions.showSettings.value = false; closed = true }
   if (popovers.showHistory.value) { popovers.showHistory.value = false; closed = true }
+  if (popovers.showHandoff.value) { popovers.showHandoff.value = false; closed = true }
   if (popovers.showMore.value) { popovers.showMore.value = false; closed = true }
   if (popovers.showMeasureShortcuts.value) {
     popovers.showMeasureShortcuts.value = false
@@ -1021,9 +1103,11 @@ defineExpose({
         :is-inspect-mode="isInspectModeActive"
         :is-handoff-mode="isHandoffMode"
         :handoff-count="handoffDraft.notes.value.length"
+        :show-handoff="popovers.showHandoff.value"
         @toggle-measurement-mode="toggleMeasurementMode"
         @toggle-inspect-mode="toggleInspectMode"
         @toggle-handoff-mode="toggleHandoffMode"
+        @toggle-handoff="popovers.toggleHandoff"
         :show-history="popovers.showHistory.value"
         :show-more="popovers.showMore.value"
         :show-measure-shortcuts="popovers.showMeasureShortcuts.value"
@@ -1058,6 +1142,21 @@ defineExpose({
             @update:blank-canvas="(on) => design.toggleBlankCanvas(on)"
             @update:wireframe-purpose="(p) => { design.wireframePurpose.value = p }"
             @drag-start="palette.paletteDragStart"
+          />
+        </template>
+
+        <!-- Handoff notes panel — content for the toolbar's shared dropdown
+             shell. Forwarded via the toolbar's named #handoff slot so it
+             lives inside the same AgentationPanel as settings/history/more. -->
+        <template #handoff>
+          <HandoffPanel
+            :notes="handoffDraft.notes.value"
+            @jump="handleHandoffJump"
+            @copy-spec="handleHandoffCopySpec"
+            @delete="handoff.deleteNote"
+            @clear-all="handleHandoffClearAll"
+            @copy-packet="() => { /* wired in phase 8 */ }"
+            @export-screenshot="() => { /* wired in phase 8 */ }"
           />
         </template>
 
@@ -1233,7 +1332,31 @@ defineExpose({
         :feedback-published="false"
       />
 
-      <!-- Handoff overlay — markers, connectors, composer -->
+      <!-- Handoff overlay — markers, connectors, composer.
+           TODO[phase-09 — prod read-only]: extend mount condition to
+           `isHandoffMode || (feedbackMode && handoffDraft.notes.value.length > 0)`
+           so engineers viewing a published preview see markers + read card on
+           hover. HandoffOverlay also needs a `readOnly` prop that:
+             - suppresses HandoffComposerPopup
+             - disables marker-click → openComposer (read card only)
+           Route-keyed draft loading already works in feedback mode
+           (useHandoffDraft listens to history events, mode-agnostic). The
+           toolbar HandoffPanel is already hidden in feedbackMode via
+           AgentationToolbar.vue's FEEDBACK_HIDDEN_IDS.
+
+           Source of notes (decision — DO NOT use D1):
+             Handoff lives in the repo, not in a database. Feedback uses D1
+             because reviewers and prototype owners are on different machines
+             with async cross-user sync. Handoff is a one-way author→reader
+             channel served from the filesystem:
+               - phase 8: designer copies packet → clipboard
+               - phase 10: skill writes docs/handoff/{date}-{slug}.md +
+                 sidecar JSON at a deterministic path
+               - phase 9 prod read-only: overlay fetches the sidecar JSON for
+                 the current route (or a URL param packet id) — no D1, no
+                 auth, no sync endpoints.
+             Only reach for D1 if a later phase explicitly needs 2-way
+             commenting or async cross-user sharing. -->
       <HandoffOverlay
         v-if="isHandoffMode"
         :handoff="handoff"

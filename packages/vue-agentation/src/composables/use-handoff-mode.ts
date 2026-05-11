@@ -13,7 +13,7 @@
 // persist, marker click → edit) to draft mutations.
 // =============================================================================
 
-import { ref, computed, shallowRef } from 'vue'
+import { getCurrentInstance, onBeforeUnmount, ref, computed, shallowRef } from 'vue'
 import type { Ref } from 'vue'
 import type {
   HandoffElementContext,
@@ -202,6 +202,37 @@ export function useHandoffMode(options: UseHandoffModeOptions) {
     if (editingNoteId.value === id) closeComposer()
   }
 
+  // SPA navigation: close the composer when the route changes so it doesn't
+  // stay anchored to a now-detached DOM element. useHandoffDraft fires this
+  // event after re-keying its draft to the new pathname.
+  if (typeof window !== 'undefined') {
+    const onRouteChange = () => {
+      if (composerOpen.value || selectedElement.value) closeComposer()
+    }
+    window.addEventListener('agentation:routechange', onRouteChange)
+    window.addEventListener('popstate', onRouteChange)
+    if (getCurrentInstance()) {
+      onBeforeUnmount(() => {
+        window.removeEventListener('agentation:routechange', onRouteChange)
+        window.removeEventListener('popstate', onRouteChange)
+      })
+    }
+  }
+
+  /**
+   * Pulse the marker/connector tied to `id` for ~900ms. Reuses the
+   * `recentlyRedirectedNoteId` channel that the composer-redirect path
+   * already uses — the panel's jump-to-element action drives this directly.
+   */
+  function flashNote(id: string, ms = 900): void {
+    recentlyRedirectedNoteId.value = id
+    setTimeout(() => {
+      if (recentlyRedirectedNoteId.value === id) {
+        recentlyRedirectedNoteId.value = null
+      }
+    }, ms)
+  }
+
   return {
     selectedElement,
     elementContext,
@@ -216,6 +247,7 @@ export function useHandoffMode(options: UseHandoffModeOptions) {
     closeComposer,
     saveNote,
     deleteNote,
+    flashNote,
   }
 }
 

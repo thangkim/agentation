@@ -47,8 +47,17 @@ export type ScreenshotMeta = {
   capturedAt: number
 }
 
-export function useHandoffDraft(pathname: string) {
-  const initial = loadDraft(pathname)
+export function useHandoffDraft(initialPathname: string) {
+  /**
+   * Handoff drafts are per-route — and unlike regular annotations (local-dev
+   * only) these surface in production feedback previews, so the route key
+   * must stay in sync as the SPA navigates. Mirrors what FeedbackOverlay
+   * does for annotations on route change, but self-contained inside the
+   * composable so consumers don't have to thread a reactive pathname through
+   * Agentation.vue's per-page composables.
+   */
+  const currentPathname = ref(initialPathname)
+  const initial = loadDraft(currentPathname.value)
 
   const notes = ref<HandoffNote[]>(initial.notes)
   const preferences = reactive<HandoffPreferences>({ ...DEFAULT_HANDOFF_PREFERENCES, ...initial.preferences })
@@ -75,7 +84,7 @@ export function useHandoffDraft(pathname: string) {
     }
     if (quotaExceeded.value) return
     try {
-      saveDraft(pathname, notes.value, { ...preferences })
+      saveDraft(currentPathname.value, notes.value, { ...preferences })
     } catch (err) {
       if (err instanceof HandoffStorageQuotaError) {
         quotaExceeded.value = true
@@ -215,10 +224,68 @@ export function useHandoffDraft(pathname: string) {
     notes.value = []
     screenshots.value = []
     quotaExceeded.value = false
-    clearStoredDraft(pathname)
+    clearStoredDraft(currentPathname.value)
     // Release the lock on the next microtask, after the watchers have flushed
     // their no-op scheduleSave calls.
     queueMicrotask(() => { suppressAutosave = false })
+  }
+
+  // ---------------------------------------------------------------------------
+  // SPA route awareness
+  // ---------------------------------------------------------------------------
+  // Detect SPA navigation (popstate + pushState/replaceState patch + a tick
+  // fallback for environments that fire neither) and re-key the draft to the
+  // new pathname. Without this, the toolbar keeps showing the old route's
+  // count and markers fail to render because cssSelectors target stale DOM.
+
+  function reloadForCurrentRoute() {
+    if (typeof window === 'undefined') return
+    const next = window.location.pathname
+    if (next === currentPathname.value) return
+    // Flush pending edits to the OLD pathname before switching keys.
+    flushSave()
+    suppressAutosave = true
+    currentPathname.value = next
+    const loaded = loadDraft(next)
+    notes.value = loaded.notes
+    // Replace preference values in-place so existing reactive consumers stay bound.
+    for (const k of Object.keys(preferences) as (keyof HandoffPreferences)[]) {
+      delete (preferences as Record<string, unknown>)[k]
+    }
+    Object.assign(preferences, DEFAULT_HANDOFF_PREFERENCES, loaded.preferences)
+    screenshots.value = []
+    quotaExceeded.value = false
+    queueMicrotask(() => { suppressAutosave = false })
+  }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('popstate', reloadForCurrentRoute)
+    // Patch history.pushState/replaceState once globally so Vue Router /
+    // Nuxt navigations also notify us. Both call into history API.
+    const HIST = window.history as History & { __agentationRoutePatched?: boolean }
+    if (!HIST.__agentationRoutePatched) {
+      HIST.__agentationRoutePatched = true
+      const origPush = HIST.pushState
+      const origReplace = HIST.replaceState
+      HIST.pushState = function (...args: Parameters<History['pushState']>) {
+        const r = origPush.apply(this, args)
+        window.dispatchEvent(new Event('agentation:routechange'))
+        return r
+      }
+      HIST.replaceState = function (...args: Parameters<History['replaceState']>) {
+        const r = origReplace.apply(this, args)
+        window.dispatchEvent(new Event('agentation:routechange'))
+        return r
+      }
+    }
+    window.addEventListener('agentation:routechange', reloadForCurrentRoute)
+
+    if (getCurrentInstance()) {
+      onBeforeUnmount(() => {
+        window.removeEventListener('popstate', reloadForCurrentRoute)
+        window.removeEventListener('agentation:routechange', reloadForCurrentRoute)
+      })
+    }
   }
 
   return {

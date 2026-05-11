@@ -47,7 +47,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   nearBottom: false,
   isLight: false,
-  slotOrder: () => ['settings', 'history', 'more', 'measure', 'palette'] as const,
+  slotOrder: () => ['settings', 'history', 'handoff', 'more', 'measure', 'palette'] as const,
 })
 
 const reduce = useReducedMotion()
