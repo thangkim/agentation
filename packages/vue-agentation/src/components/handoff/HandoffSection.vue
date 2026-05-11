@@ -11,24 +11,75 @@
 //   remove()       — request removal from parent
 // =============================================================================
 
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import type { HandoffSection, HandoffSectionType, HandoffSectionProperty } from '../../handoff/types'
 import { SECTION_TONE_COLORS } from '../../handoff/section-tone'
 import HandoffSectionTypePicker from './HandoffSectionTypePicker.vue'
 import HandoffSectionPropertyRow from './HandoffSectionProperty.vue'
+import HandoffPropertyPicker from './HandoffPropertyPicker.vue'
 
 const props = defineProps<{
   section: HandoffSection
   isOnly: boolean
+  /** User-defined component props on the annotated element. The picker
+   *  lists these so designers can attach a known prop instead of typing
+   *  a freeform key. */
+  componentProps?: Record<string, unknown>
 }>()
 
 const emit = defineEmits<{
   update: [patch: Partial<Omit<HandoffSection, 'id' | 'properties'>>]
   remove: []
-  'add-property': []
+  'add-property': [prefill?: HandoffSectionProperty]
   'update-property': [index: number, patch: Partial<HandoffSectionProperty>]
   'remove-property': [index: number]
 }>()
+
+// ---------------------------------------------------------------------------
+// Property picker — list of detected props minus those already added
+// ---------------------------------------------------------------------------
+
+const propertyPickerOpen = ref(false)
+
+/** Picker entries: detected component props that aren't already attached. */
+const availableProps = computed(() => {
+  if (!props.componentProps) return []
+  const used = new Set(props.section.properties.map((p) => p.key))
+  return Object.entries(props.componentProps)
+    .filter(([key]) => !used.has(key))
+    .map(([key, value]) => ({ key, value: formatPropValue(value) }))
+})
+
+function formatPropValue(value: unknown): string {
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return String(value)
+  }
+}
+
+function onPickProperty(prefill: HandoffSectionProperty) {
+  emit('add-property', prefill)
+  propertyPickerOpen.value = false
+}
+
+function onPickCustom() {
+  emit('add-property')
+  propertyPickerOpen.value = false
+}
+
+function onAddPropertyClick() {
+  // No props detected → fall back to immediate freeform add (keeps the old
+  // behaviour for non-component elements).
+  if (availableProps.value.length === 0 && !props.componentProps) {
+    emit('add-property')
+    return
+  }
+  propertyPickerOpen.value = !propertyPickerOpen.value
+}
 
 // ---------------------------------------------------------------------------
 // Type picker
@@ -144,14 +195,24 @@ function onTextareaMount(el: Element | null) {
       />
     </div>
 
-    <!-- Add property -->
-    <button
-      class="add-property-btn"
-      type="button"
-      @click.stop="emit('add-property')"
-    >
-      + Property
-    </button>
+    <!-- Add property — opens picker when component props are detected, falls
+         back to immediate freeform add otherwise. -->
+    <div class="property-picker-wrapper">
+      <button
+        class="add-property-btn"
+        type="button"
+        @click.stop="onAddPropertyClick"
+      >
+        + Property
+      </button>
+      <HandoffPropertyPicker
+        :open="propertyPickerOpen"
+        :available="availableProps"
+        @pick="onPickProperty"
+        @pick-custom="onPickCustom"
+        @update:open="propertyPickerOpen = $event"
+      />
+    </div>
   </div>
 </template>
 
@@ -269,6 +330,11 @@ function onTextareaMount(el: Element | null) {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.property-picker-wrapper {
+  position: relative;
+  align-self: flex-start;
 }
 
 .add-property-btn {

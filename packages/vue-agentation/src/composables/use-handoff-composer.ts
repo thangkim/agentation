@@ -5,7 +5,7 @@
 // Does NOT talk to localStorage — persistence is handled by useHandoffDraft.
 // =============================================================================
 
-import { ref, computed, toRaw } from 'vue'
+import { ref, computed } from 'vue'
 import type {
   HandoffSection,
   HandoffSectionType,
@@ -26,6 +26,24 @@ function makeSection(type: HandoffSectionType): HandoffSection {
   return { id: makeId(), type, body: '', properties: [] }
 }
 
+// Manual deep copy of the HandoffSection shape. We can't use structuredClone
+// here: when re-opening the composer for an existing note, `initial.sections`
+// arrives as a Vue reactive proxy (props are readonly-reactive), and
+// structuredClone throws "[object Array] could not be cloned" on the nested
+// `properties` proxy. That uncaught throw inside `setup` leaves Vue's render
+// tree corrupted — every follow-up update then errors with "Cannot read
+// properties of null (reading 'shapeFlag')", which manifests as the entire
+// handoff overlay going inert until the user toggles handoff mode (forcing a
+// remount). Plain field-by-field mapping sidesteps the proxy entirely.
+function cloneSections(sections: HandoffSection[]): HandoffSection[] {
+  return sections.map((s) => ({
+    id: s.id,
+    type: s.type,
+    body: s.body,
+    properties: s.properties.map((p) => ({ key: p.key, value: p.value })),
+  }))
+}
+
 // ---------------------------------------------------------------------------
 // Composable
 // ---------------------------------------------------------------------------
@@ -37,7 +55,7 @@ export function useHandoffComposer(input: {
 }) {
   const sections = ref<HandoffSection[]>(
     input.initial?.sections.length
-      ? structuredClone(toRaw(input.initial.sections))
+      ? cloneSections(input.initial.sections)
       : [makeSection(input.defaultType)],
   )
 
@@ -62,9 +80,9 @@ export function useHandoffComposer(input: {
 
   // ---- Properties ----
 
-  function addProperty(sectionId: string) {
+  function addProperty(sectionId: string, prefill?: HandoffSectionProperty) {
     const s = sections.value.find((s) => s.id === sectionId)
-    if (s) s.properties.push({ key: '', value: '' })
+    if (s) s.properties.push(prefill ? { ...prefill } : { key: '', value: '' })
   }
 
   function updateProperty(

@@ -22,7 +22,7 @@ const emit = defineEmits<{
   'add-section': [type: HandoffSectionType]
   'remove-section': [id: string]
   'update-section': [id: string, patch: Partial<Omit<HandoffSection, 'id' | 'properties'>>]
-  'add-property': [sectionId: string]
+  'add-property': [sectionId: string, prefill?: HandoffSectionProperty]
   'update-property': [sectionId: string, index: number, patch: Partial<HandoffSectionProperty>]
   'remove-property': [sectionId: string, index: number]
 }>()
@@ -34,6 +34,10 @@ const identityLabel = computed(() => {
   const componentName = props.context.boxModel.component?.name
   return componentName ?? props.context.tagName
 })
+
+/** Pass detected user-defined component props down so each section's
+ *  property picker can list them. */
+const componentProps = computed(() => props.context.boxModel.component?.props)
 
 /** Focus the textarea in the last section — called after addSection(). */
 function focusLastTextarea() {
@@ -61,9 +65,10 @@ defineExpose({ focusLastTextarea })
       :key="section.id"
       :section="section"
       :is-only="sections.length === 1"
+      :component-props="componentProps"
       @update="emit('update-section', section.id, $event)"
       @remove="emit('remove-section', section.id)"
-      @add-property="emit('add-property', section.id)"
+      @add-property="(prefill) => emit('add-property', section.id, prefill)"
       @update-property="(idx, patch) => emit('update-property', section.id, idx, patch)"
       @remove-property="(idx) => emit('remove-property', section.id, idx)"
     />

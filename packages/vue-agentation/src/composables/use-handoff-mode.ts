@@ -43,9 +43,13 @@ export function useHandoffMode(options: UseHandoffModeOptions) {
   const composerOpen = ref(false)
   const editingNoteId = ref<string | null>(null)
 
-  // Track the element that initiated the in-flight context fetch so we can
-  // discard stale results when the user opens a different element quickly.
-  let pendingEl: HTMLElement | null = null
+  // Generation counter — every openComposer call bumps this and captures its
+  // local copy. After the async getElementContext resolves we compare; if it
+  // doesn't match, a newer call has superseded us and we abandon the result.
+  // More robust than comparing element identity (which can wedge if a call
+  // returns early — subsequent clicks comparing against a stale element ref
+  // would all silently discard themselves).
+  let generation = 0
 
   /** True when an edit is in progress; controls whether save creates or updates. */
   const isEditing = computed(() => editingNoteId.value !== null)
@@ -61,18 +65,34 @@ export function useHandoffMode(options: UseHandoffModeOptions) {
   // ---------------------------------------------------------------------------
 
   async function openComposer(el: HTMLElement, existingId?: string): Promise<void> {
-    pendingEl = el
+    const myGeneration = ++generation
     selectedElement.value = el
     editingNoteId.value = existingId ?? null
     elementContext.value = null
     composerOpen.value = false
 
-    const ctx = await getElementContext(el, {
-      includeTextContent: draft.preferences.includeTextContent,
-    })
+    let ctx: HandoffElementContext
+    try {
+      ctx = await getElementContext(el, {
+        includeTextContent: draft.preferences.includeTextContent,
+      })
+    } catch (err) {
+      // Never let a context-fetch failure leave selection state wedged —
+      // before, a thrown error here meant `composerOpen` stayed false but
+      // `selectedElement`/`editingNoteId` stayed set, blocking every
+      // subsequent click from re-opening the composer until the overlay
+      // remounted (which is exactly what mode-toggling does).
+      if (myGeneration === generation) {
+        selectedElement.value = null
+        editingNoteId.value = null
+      }
+      // Surface the failure so it's not silently swallowed.
+      console.error('[handoff] getElementContext failed:', err)
+      return
+    }
 
-    // Discard if user moved on while we were waiting on source-location.
-    if (el !== pendingEl) return
+    // Discard if a newer openComposer call superseded us during the await.
+    if (myGeneration !== generation) return
 
     elementContext.value = ctx
     composerOpen.value = true
@@ -83,7 +103,9 @@ export function useHandoffMode(options: UseHandoffModeOptions) {
     elementContext.value = null
     selectedElement.value = null
     editingNoteId.value = null
-    pendingEl = null
+    // Bump generation so any in-flight openComposer awaits are discarded
+    // rather than racing the close.
+    generation++
   }
 
   // ---------------------------------------------------------------------------

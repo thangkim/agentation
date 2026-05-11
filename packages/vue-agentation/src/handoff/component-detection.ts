@@ -112,6 +112,10 @@ function serializeValue(value: any, depth: number): unknown {
  * - Internal Vue keys (`_`, `__`, Symbol-keyed)
  * - Functions, symbols, DOM nodes, VNodes, class instances
  * - Caps at 20 props, 200 char strings, depth 3
+ *
+ * Reads `instance.props` (the fully-resolved, defaults-merged view) — use
+ * `extractUserDefinedProps` when you only want the props the parent
+ * explicitly bound.
  */
 export function extractComponentProps(element: HTMLElement): Record<string, unknown> {
   const instance = getInstance(element)
@@ -136,9 +140,75 @@ export function extractComponentProps(element: HTMLElement): Record<string, unkn
   return result
 }
 
+// -----------------------------------------------------------------------------
+// User-defined props only — reads `instance.vnode.props`, which is what the
+// parent template explicitly bound. Excludes anything coming from a `default`
+// in the component's `props` declaration. This mirrors Figma's prop panel
+// behaviour ("don't show a boolean prop whose default is false and is still
+// false") and produces the picker list in the composer.
+//
+// Caveats:
+//   - DOM attribute keys (`class`, `style`) and event keys (`onClick`,
+//     `onUpdate:modelValue`) are filtered out — they're not "component props"
+//     in the user-facing sense.
+//   - Kebab-case keys are normalised to camelCase to match the declared prop
+//     name (e.g. `:icon-left="..."` -> `iconLeft`).
+//   - vnode props are reactive proxies; serializeValue unwraps refs already.
+// -----------------------------------------------------------------------------
+
+function camelize(str: string): string {
+  return str.replace(/-(\w)/g, (_match: string, c: string) => c.toUpperCase())
+}
+
+const VNODE_BUILTIN_KEYS = new Set(['ref', 'key', 'class', 'style', 'is'])
+
+function isEventKey(key: string): boolean {
+  // Vue event prop convention: `onXxx` where the third char is uppercase.
+  return key.length > 2 && key.startsWith('on') && key[2] >= 'A' && key[2] <= 'Z'
+}
+
+export function extractUserDefinedProps(element: HTMLElement): Record<string, unknown> {
+  try {
+    const instance = getInstance(element)
+    if (!instance) return {}
+
+    const vnodeProps = instance.vnode?.props
+    if (!vnodeProps || typeof vnodeProps !== 'object') return {}
+
+    const result: Record<string, unknown> = {}
+    let count = 0
+
+    for (const rawKey of Object.keys(vnodeProps)) {
+      if (count >= MAX_PROPS) break
+      if (isInternalKey(rawKey)) continue
+      if (VNODE_BUILTIN_KEYS.has(rawKey)) continue
+      if (isEventKey(rawKey)) continue
+
+      const key = camelize(rawKey)
+      const value = serializeValue((vnodeProps as any)[rawKey], 0)
+      if (value !== undefined) {
+        result[key] = value
+        count++
+      }
+    }
+
+    return result
+  } catch {
+    // Vue internals can throw if the vnode is being torn down mid-walk or if
+    // a prop value contains a Proxy with a side-effectful getter. Failing
+    // open with {} is preferable to bubbling the error up through the box
+    // model snapshot — the composer should still open even without prop info.
+    return {}
+  }
+}
+
 /**
  * Detect the nearest Vue component for an element and snapshot its props.
  * Returns undefined when no component can be detected.
+ *
+ * Uses `extractUserDefinedProps` so the captured prop set mirrors what the
+ * parent template actually wrote — defaulted booleans, unset optionals, and
+ * resolved-but-not-bound values are excluded.
  */
 export function detectComponent(
   element: HTMLElement,
@@ -152,5 +222,5 @@ export function detectComponent(
   const name = chain.components[0] || getInstanceTypeName(instance)
   if (!name) return undefined
 
-  return { name, props: extractComponentProps(element) }
+  return { name, props: extractUserDefinedProps(element) }
 }
