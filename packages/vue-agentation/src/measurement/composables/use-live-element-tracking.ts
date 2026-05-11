@@ -1,6 +1,10 @@
 // =============================================================================
 // Live Element Tracking — Ported from mesurer's use-live-element-tracking.ts
-// RAF loop that keeps measurement rects in sync with DOM element positions
+// RAF loop that keeps measurement rects in sync with DOM element positions.
+//
+// Also exposes a module-level registry API so non-measurement consumers
+// (handoff notes, future overlays) can subscribe by id without coupling
+// to the fixed measurement options shape.
 // =============================================================================
 
 import { watch, ref, onUnmounted, type Ref } from 'vue'
@@ -13,6 +17,61 @@ import type {
   Measurement,
   Rect,
 } from '../types'
+
+// =============================================================================
+// Registry API (module-level singleton for non-measurement consumers)
+// =============================================================================
+
+type RegistryEntry = {
+  elementSource: () => HTMLElement | null
+  onRect: (rect: Rect | null) => void
+  lastRect: Rect | null
+}
+
+const registry = new Map<string, RegistryEntry>()
+let registryFrame: number | null = null
+
+function tickRegistry() {
+  for (const entry of registry.values()) {
+    const el = entry.elementSource()
+    if (!el || !document.contains(el)) {
+      if (entry.lastRect !== null) {
+        entry.lastRect = null
+        entry.onRect(null)
+      }
+      continue
+    }
+    const rect = getRectFromDom(el)
+    if (entry.lastRect && rectAlmostEqual(rect, entry.lastRect)) continue
+    entry.lastRect = rect
+    entry.onRect(rect)
+  }
+
+  if (registry.size > 0) {
+    registryFrame = requestAnimationFrame(tickRegistry)
+  } else {
+    registryFrame = null
+  }
+}
+
+function ensureRegistryRunning() {
+  if (registryFrame !== null) return
+  registryFrame = requestAnimationFrame(tickRegistry)
+}
+
+export function register(
+  id: string,
+  elementSource: () => HTMLElement | null,
+  onRect: (rect: Rect | null) => void,
+): () => void {
+  registry.set(id, { elementSource, onRect, lastRect: null })
+  ensureRegistryRunning()
+  return () => unregister(id)
+}
+
+export function unregister(id: string) {
+  registry.delete(id)
+}
 
 export type UseLiveElementTrackingOptions = {
   enabled: Ref<boolean>
