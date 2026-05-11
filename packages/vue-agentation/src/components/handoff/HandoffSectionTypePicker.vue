@@ -104,6 +104,7 @@ function onKeydown(e: KeyboardEvent) {
           :aria-selected="modelValue === meta.type"
           class="type-picker-item"
           :class="{ 'is-focused': focusedIndex === idx, 'is-selected': modelValue === meta.type }"
+          @mousedown.prevent
           @click.stop="select(meta.type)"
           @mouseenter="focusedIndex = idx"
         >

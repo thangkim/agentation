@@ -1,10 +1,20 @@
 <script setup lang="ts">
 // =============================================================================
-// HandoffInspectOverlay — Figma DevMode-style floating spec card overlay
+// HandoffInspectOverlay — Figma DevMode-style spec card + selection highlights
 //
-// Renders HandoffSpecCard anchored to the hovered/pinned element.
-// Uses the module-level registry from use-live-element-tracking to follow
-// scroll/resize via RAF without coupling to measurement internals.
+// Renders three overlay surfaces on top of the page, teleported to <body>:
+//   1. Hover highlight  — faint outline on the element under the cursor (only
+//                         when nothing is selected; matches AgentationOverlay's
+//                         `.hover-highlight` look).
+//   2. Locked highlight — accent-blue outline on the currently selected element
+//                         (matches `.single-select-outline`).
+//   3. Spec card popup  — the HandoffSpecCard, anchored next to the selected
+//                         element's right edge (flips to left when overflowing
+//                         the viewport). Styled to match PopupShell: dark bg,
+//                         16px radius, soft shadow, entrance animation.
+//
+// Both highlight rects follow the underlying element via the RAF registry from
+// use-live-element-tracking, so scrolling and layout shifts keep them aligned.
 // =============================================================================
 
 import { ref, computed, watch, onUnmounted } from 'vue'
@@ -19,199 +29,227 @@ import HandoffSpecCard from './HandoffSpecCard.vue'
 
 const props = defineProps<{
   state: InspectState
-  /** When true, hides the overlay entirely (feedback published state). */
+  hoveredEl: HTMLElement | null
+  /** Hide everything when feedback published overlay is active. */
   feedbackPublished?: boolean
 }>()
 
 // ---------------------------------------------------------------------------
-// Reactive element rect — updated by RAF registry on scroll/resize
+// RAF tracking — separate registry IDs for the locked (selected) element and
+// the hover preview. Each callback updates its own rect ref.
 // ---------------------------------------------------------------------------
 
-const trackedRect = ref<Rect | null>(null)
+const selectedRect = ref<Rect | null>(null)
+const hoveredRect = ref<Rect | null>(null)
 
-// Unique stable ID for the registry entry
-const REGISTRY_ID = 'handoff-inspect-overlay'
+const SELECTED_ID = 'handoff-inspect-selected'
+const HOVERED_ID = 'handoff-inspect-hovered'
 
-let unregisterFn: (() => void) | null = null
+const unregisterSelected = register(
+  SELECTED_ID,
+  () => (props.state.phase === 'selected' ? props.state.el : null),
+  (r) => { selectedRect.value = r },
+)
 
-function elementSource(): HTMLElement | null {
-  const s = props.state
-  if (s.phase === 'idle') return null
-  return s.el
-}
-
-function onRect(rect: Rect | null) {
-  trackedRect.value = rect
-}
-
-// Register once; the elementSource() closure always returns the current el.
-// This avoids re-registering on every hover (the RAF loop reads elementSource
-// on every tick so it naturally follows el changes).
-unregisterFn = register(REGISTRY_ID, elementSource, onRect)
+const unregisterHovered = register(
+  HOVERED_ID,
+  () => props.hoveredEl,
+  (r) => { hoveredRect.value = r },
+)
 
 onUnmounted(() => {
-  unregisterFn?.()
-  unregisterFn = null
+  unregisterSelected?.()
+  unregisterHovered?.()
 })
 
-// Clear rect when returning to idle so the card doesn't flash old position
-watch(
-  () => props.state.phase,
-  (phase) => {
-    if (phase === 'idle') trackedRect.value = null
-  },
+// Reset selectedRect when state goes idle so we don't flash the old position
+watch(() => props.state.phase, (phase) => {
+  if (phase === 'idle') selectedRect.value = null
+})
+
+// ---------------------------------------------------------------------------
+// Visibility
+// ---------------------------------------------------------------------------
+
+const isMounted = computed(() => !props.feedbackPublished)
+const selectedEl = computed(() =>
+  props.state.phase === 'selected' ? props.state.el : null,
+)
+
+/** Suppress hover preview when it's the same element as the locked selection. */
+const showHoverPreview = computed(() => {
+  if (!props.hoveredEl) return false
+  if (selectedEl.value && props.hoveredEl === selectedEl.value) return false
+  return true
+})
+
+const context = computed(() =>
+  props.state.phase === 'idle' ? null : props.state.context,
 )
 
 // ---------------------------------------------------------------------------
-// Computed visibility & position
+// Geometry helpers
 // ---------------------------------------------------------------------------
 
-const isVisible = computed(() => {
-  if (props.feedbackPublished) return false
-  return props.state.phase === 'hovering' || props.state.phase === 'pinned'
-})
+function rectFor(el: HTMLElement | null, tracked: Rect | null): Rect | null {
+  if (tracked) return tracked
+  if (!el) return null
+  const d = el.getBoundingClientRect()
+  return { left: d.left, top: d.top, width: d.width, height: d.height }
+}
 
-const isPinned = computed(() => props.state.phase === 'pinned')
-const isLocked = computed(() => props.state.phase === 'pinned' && props.state.locked)
+const lockedRect = computed(() =>
+  selectedEl.value ? rectFor(selectedEl.value, selectedRect.value) : null,
+)
 
-const context = computed(() => {
-  const s = props.state
-  if (s.phase === 'idle') return null
-  return s.context
-})
+const hoverPreviewRect = computed(() =>
+  showHoverPreview.value ? rectFor(props.hoveredEl, hoveredRect.value) : null,
+)
 
-// Card dimensions assumed for flip logic
+function rectToStyle(r: Rect | null) {
+  if (!r) return { display: 'none' as const }
+  return {
+    left: `${r.left}px`,
+    top: `${r.top}px`,
+    width: `${r.width}px`,
+    height: `${r.height}px`,
+  }
+}
+
+const lockedStyle = computed(() => rectToStyle(lockedRect.value))
+const hoverStyle = computed(() => rectToStyle(hoverPreviewRect.value))
+
+// ---------------------------------------------------------------------------
+// Spec card positioning — anchored next to the locked rect, with flip logic.
+// ---------------------------------------------------------------------------
+
 const CARD_WIDTH = 320
-const CARD_HEIGHT = 400
-const CARD_OFFSET = 12 // gap between element edge and card
+const CARD_OFFSET = 12
 
 const cardStyle = computed(() => {
-  // Fall back to live getBoundingClientRect if RAF hasn't fired yet
-  let rectLeft = 0
-  let rectTop = 0
-  let rectRight = 0
-  let rectBottom = 0
-  let hasRect = false
+  const r = lockedRect.value
+  if (!r) return { display: 'none' as const }
 
-  if (trackedRect.value) {
-    const r = trackedRect.value
-    rectLeft = r.left
-    rectTop = r.top
-    rectRight = r.left + r.width
-    rectBottom = r.top + r.height
-    hasRect = true
-  } else {
-    const s = props.state
-    if (s.phase !== 'idle') {
-      const domRect = s.el.getBoundingClientRect()
-      rectLeft = domRect.left
-      rectTop = domRect.top
-      rectRight = domRect.right
-      rectBottom = domRect.bottom
-      hasRect = true
-    }
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1024
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 768
+
+  // Prefer right of the element; flip to the left if overflowing
+  let left = r.left + r.width + CARD_OFFSET
+  if (left + CARD_WIDTH > vw - 8) {
+    left = r.left - CARD_WIDTH - CARD_OFFSET
   }
-
-  if (!hasRect) return { display: 'none' }
-
-  const vw = window.innerWidth
-  const vh = window.innerHeight
-
-  // Prefer right of element; flip left if card would overflow viewport
-  let left = rectRight + CARD_OFFSET
-  if (left + CARD_WIDTH > vw) {
-    left = rectLeft - CARD_WIDTH - CARD_OFFSET
-  }
-  // Clamp: don't go off left edge either
   left = Math.max(8, left)
 
-  // Prefer aligned to element top; flip up if card overflows bottom
-  let top = rectTop
-  if (top + CARD_HEIGHT > vh) {
-    top = rectBottom - CARD_HEIGHT
-  }
-  // Clamp: don't go above viewport
-  top = Math.max(8, top)
+  // Top-align to the element; clamp inside viewport
+  const top = Math.max(8, Math.min(r.top, vh - 80))
 
   return {
     position: 'fixed' as const,
     left: `${left}px`,
     top: `${top}px`,
     width: `${CARD_WIDTH}px`,
-    zIndex: '99999',
-    pointerEvents: 'auto' as const,
+    maxHeight: `${vh - 16}px`,
+    zIndex: '100001',
   }
 })
 </script>
 
 <template>
   <Teleport to="body">
-    <div
-      v-if="isVisible && context"
-      class="handoff-inspect-overlay"
-      data-agentation-root
-      :style="cardStyle"
-    >
-      <!-- Pinned / Locked status chips -->
-      <div v-if="isPinned" class="inspect-chips">
-        <span class="inspect-chip inspect-chip--pinned">Pinned</span>
-        <span v-if="isLocked" class="inspect-chip inspect-chip--locked">Locked</span>
-      </div>
-
-      <HandoffSpecCard
-        :context="context"
-        :collapsible="false"
+    <template v-if="isMounted">
+      <!-- Hover preview highlight — only when nothing selected (or hovering a different element) -->
+      <div
+        v-if="hoverPreviewRect"
+        class="inspect-overlay-rect inspect-overlay-rect--hover"
+        :style="hoverStyle"
       />
-    </div>
+
+      <!-- Locked (selected) highlight -->
+      <div
+        v-if="lockedRect"
+        class="inspect-overlay-rect inspect-overlay-rect--locked"
+        :style="lockedStyle"
+      />
+
+      <!-- Spec card popup -->
+      <div
+        v-if="context && lockedRect"
+        class="inspect-card"
+        data-agentation-root
+        :style="cardStyle"
+      >
+        <HandoffSpecCard :context="context" :collapsible="false" />
+      </div>
+    </template>
   </Teleport>
 </template>
 
 <style scoped>
-.handoff-inspect-overlay {
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  filter: drop-shadow(0 4px 16px rgba(0, 0, 0, 0.25));
-  animation: inspect-overlay-enter 0.12s ease-out;
+/* ---------------------------------------------------------------------------
+   Element highlights — mirror AgentationOverlay.vue conventions so the visual
+   language matches the rest of the toolbar (same accent colour, border radius,
+   tint opacity).
+---------------------------------------------------------------------------- */
+
+.inspect-overlay-rect {
+  position: fixed;
+  border-radius: 4px;
+  pointer-events: none;
+  box-sizing: border-box;
+  z-index: 100000;
+  will-change: opacity, transform;
+  contain: layout style;
+  animation: inspect-rect-enter 0.12s ease-out;
 }
 
-@keyframes inspect-overlay-enter {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+.inspect-overlay-rect--hover {
+  border: 2px solid color-mix(in srgb, var(--agentation-color-accent, #3c82f7) 45%, transparent);
+  background-color: color-mix(in srgb, var(--agentation-color-accent, #3c82f7) 4%, transparent);
 }
 
-.inspect-chips {
-  display: flex;
-  gap: 4px;
-  margin-bottom: 6px;
-  justify-content: flex-end;
+.inspect-overlay-rect--locked {
+  border: 2px solid color-mix(in srgb, var(--agentation-color-blue, #3c82f7) 70%, transparent);
+  background-color: color-mix(in srgb, var(--agentation-color-blue, #3c82f7) 6%, transparent);
 }
 
-.inspect-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 10px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-  line-height: 16px;
+@keyframes inspect-rect-enter {
+  from { opacity: 0; }
+  to   { opacity: 1; }
 }
 
-.inspect-chip--pinned {
-  background: rgba(0, 122, 255, 0.18);
-  color: #4da3ff;
-  border: 1px solid rgba(77, 163, 255, 0.3);
+/* ---------------------------------------------------------------------------
+   Spec card container — matches PopupShell visual language (16px radius,
+   dark bg, soft shadow, system font, hairline border).
+---------------------------------------------------------------------------- */
+
+.inspect-card {
+  background: #1a1a1a;
+  border-radius: 16px;
+  box-shadow:
+    0 4px 24px rgba(0, 0, 0, 0.3),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-family:
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  animation: inspect-card-enter 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+  pointer-events: auto;
 }
 
-.inspect-chip--locked {
-  background: rgba(255, 149, 0, 0.18);
-  color: #ffb340;
-  border: 1px solid rgba(255, 179, 64, 0.3);
+.inspect-card::-webkit-scrollbar { width: 6px; }
+.inspect-card::-webkit-scrollbar-track { background: transparent; }
+.inspect-card::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 3px;
+}
+
+@keyframes inspect-card-enter {
+  from { opacity: 0; transform: scale(0.96) translateY(4px); }
+  to   { opacity: 1; transform: scale(1) translateY(0); }
 }
 </style>

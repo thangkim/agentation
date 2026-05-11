@@ -510,12 +510,17 @@ export function useOverlayInteraction(options: {
     // React line 1937: use composedPath for shadow DOM
     const target = (e.composedPath()[0] || e.target) as HTMLElement
 
-    // React lines 1939-1941: let toolbar/popup/marker/dropdown/context-menu clicks through
+    // React lines 1939-1941: let toolbar/popup/marker/dropdown/context-menu clicks through.
+    // [data-agentation-root] covers teleported agentation chrome (e.g. the
+    // inspect-mode spec card) — without this bail, blockInteractions would
+    // preventDefault clicks on its buttons before they reach their handlers.
+    // Mirrors the bail list in handleMouseMove (line 468).
     if (closestCrossingShadow(target, '[data-feedback-toolbar]')) return
     if (closestCrossingShadow(target, '[data-annotation-popup]')) return
     if (closestCrossingShadow(target, '[data-annotation-marker]')) return
     if (closestCrossingShadow(target, '[data-control-panel-dropdown]')) return
     if (closestCrossingShadow(target, '[data-agentation-context-menu]')) return
+    if (closestCrossingShadow(target, '[data-agentation-root]')) return
 
     // React lines 1943-1980: cmd+shift+click for multi-element selection
     if ((e.metaKey || e.ctrlKey) && e.shiftKey && !hasPopup?.()) {

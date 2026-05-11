@@ -47,6 +47,8 @@ export type KeyboardShortcutHandlers = {
   cancelAnnotation: () => void
   toggleInspect: () => void
   showInspect: Ref<boolean>
+  /** Inspect mode (DevMode-style element inspection, distinct from the inspect panel above). */
+  toggleInspectMode: () => void
   isMeasurementMode: Ref<boolean>
   toggleMeasurementMode: () => void
   measurementGuideSubMode: Ref<boolean>
@@ -95,6 +97,7 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     cancelAnnotation,
     toggleInspect,
     showInspect,
+    toggleInspectMode,
     isMeasurementMode,
     toggleMeasurementMode,
     measurementGuideSubMode,
@@ -201,8 +204,17 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     // -------------------------------------------------------------------------
     if (isTyping || e.metaKey || e.ctrlKey || !isActive.value) return
 
-    // "D" — toggle draw mode
+    // "D" — toggle inspect mode (Figma DevMode-style). toggleInspectMode in
+    // Agentation.vue handles closing other mutually-exclusive modes.
     if (e.key === 'd' || e.key === 'D') {
+      e.preventDefault()
+      toggleInspectMode()
+      return
+    }
+
+    // "B" — toggle draw mode (was 'D' historically; moved here so 'D' could
+    // be used for DevMode-style inspect to match its toolbar tooltip).
+    if (e.key === 'b' || e.key === 'B') {
       e.preventDefault()
       if (isDesignMode.value) closeDesignMode()
       setIsDrawMode(!isDrawMode.value)

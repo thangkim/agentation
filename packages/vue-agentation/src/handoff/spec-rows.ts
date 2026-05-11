@@ -18,8 +18,16 @@ import type {
 export type HandoffSpecRow = {
   label: string
   value: string
-  tailwindClass?: string
+  /** All Tailwind utility classes that contribute to this row's computed
+   *  value (e.g. for padding: `['px-6', 'pt-10', 'pb-10']`). Renders as
+   *  separate copyable chips. */
+  tailwindClasses?: string[]
   tokenName?: string
+  /** Proper CSS declaration(s) for this row, ready to paste into a CSS file
+   *  or `style="…"` attribute — e.g. `padding: 40px 24px;` or composite
+   *  `align-items: center; justify-content: flex-end;`. Used by the row
+   *  copy button. Falls back to `${label}: ${value}` only if absent. */
+  cssDeclaration?: string
   monospace?: boolean
 }
 
@@ -71,18 +79,43 @@ function recordSurfaced(set: Set<string>, value: string | undefined) {
   if (value) set.add(value)
 }
 
+/** Collect every Tailwind class matching any of the given cssProperties, in
+ *  matcher order, and record them as surfaced. Returns deduped array. */
+function collectMatched(
+  tw: HandoffMatchedClass[],
+  surfaced: Set<string>,
+  ...properties: string[]
+): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const m of tw) {
+    if (!properties.includes(m.cssProperty)) continue
+    if (seen.has(m.class)) continue
+    seen.add(m.class)
+    result.push(m.class)
+    recordSurfaced(surfaced, m.class)
+  }
+  return result
+}
+
+/** Build `prop: value;` */
+function cssDecl(prop: string, value: string): string {
+  return `${prop}: ${value};`
+}
+
 /**
  * The Tailwind matcher and the HDS token recognizer both fire on classes
  * like `bg-default` — once as a utility (prefix `bg-`), once as a semantic
  * token (root `default`). Showing both as chips is duplicate noise. When
- * the two match the same class string, drop the utility chip; the token
- * carries strictly more information.
+ * the two overlap, drop the utility chip; the token carries strictly more
+ * information.
  */
 function dedupe(row: HandoffSpecRow): HandoffSpecRow {
-  if (row.tailwindClass && row.tokenName && row.tailwindClass === row.tokenName) {
-    return { ...row, tailwindClass: undefined }
-  }
-  return row
+  if (!row.tokenName || !row.tailwindClasses?.length) return row
+  const filtered = row.tailwindClasses.filter((c) => c !== row.tokenName)
+  return filtered.length === row.tailwindClasses.length
+    ? row
+    : { ...row, tailwindClasses: filtered.length ? filtered : undefined }
 }
 
 export function buildSpecRows(boxModel: HandoffBoxModel): HandoffSpecRowSet {
@@ -121,21 +154,39 @@ function dimensionRow(
   surfaced: Set<string>,
 ): HandoffSpecRow {
   recordSurfaced(surfaced, match?.class)
-  return { label, value: `${px}px`, tailwindClass: match?.class, monospace: true }
+  const value = `${px}px`
+  // Map label → CSS property for the row copy button
+  const prop = label === 'Width' ? 'width' : 'height'
+  return {
+    label,
+    value,
+    tailwindClasses: match ? [match.class] : undefined,
+    cssDeclaration: cssDecl(prop, value),
+    monospace: true,
+  }
 }
 
 function radiusRow(c: HandoffComputedStyles, tw: HandoffMatchedClass[], surfaced: Set<string>): HandoffSpecRow | null {
   if (!c.borderRadius || c.borderRadius === '0px') return null
-  const match = findClassByProperty(tw, 'border-radius')
-  recordSurfaced(surfaced, match?.class)
-  return { label: 'Corner radius', value: c.borderRadius, tailwindClass: match?.class, monospace: true }
+  const classes = collectMatched(tw, surfaced, 'border-radius')
+  return {
+    label: 'Corner radius',
+    value: c.borderRadius,
+    tailwindClasses: classes.length ? classes : undefined,
+    cssDeclaration: cssDecl('border-radius', c.borderRadius),
+    monospace: true,
+  }
 }
 
 function directionRow(c: HandoffComputedStyles, tw: HandoffMatchedClass[], surfaced: Set<string>): HandoffSpecRow | null {
   if (!c.flexDirection) return null
-  const match = findClassByProperty(tw, 'flex')
-  recordSurfaced(surfaced, match?.class)
-  return { label: 'Direction', value: c.flexDirection, tailwindClass: match?.class }
+  const classes = collectMatched(tw, surfaced, 'flex')
+  return {
+    label: 'Direction',
+    value: c.flexDirection,
+    tailwindClasses: classes.length ? classes : undefined,
+    cssDeclaration: cssDecl('flex-direction', c.flexDirection),
+  }
 }
 
 function alignmentRow(c: HandoffComputedStyles, tw: HandoffMatchedClass[], surfaced: Set<string>): HandoffSpecRow | null {
@@ -143,50 +194,75 @@ function alignmentRow(c: HandoffComputedStyles, tw: HandoffMatchedClass[], surfa
   const items = c.alignItems
   if (!justify && !items) return null
   const value = [items ?? 'normal', justify ?? 'normal'].join(' · ')
-  const itemsMatch = findClassByProperty(tw, 'align-items')
-  const justifyMatch = findClassByProperty(tw, 'justify-content')
-  recordSurfaced(surfaced, itemsMatch?.class)
-  recordSurfaced(surfaced, justifyMatch?.class)
-  const chip = [itemsMatch?.class, justifyMatch?.class].filter(Boolean).join(' ') || undefined
-  return { label: 'Alignment', value, tailwindClass: chip }
+  const classes = collectMatched(tw, surfaced, 'align-items', 'justify-content')
+  // Composite: emit each declaration explicitly
+  const decls: string[] = []
+  if (items) decls.push(cssDecl('align-items', items))
+  if (justify) decls.push(cssDecl('justify-content', justify))
+  return {
+    label: 'Alignment',
+    value,
+    tailwindClasses: classes.length ? classes : undefined,
+    cssDeclaration: decls.join(' '),
+  }
 }
 
 function gapRow(c: HandoffComputedStyles, tw: HandoffMatchedClass[], surfaced: Set<string>): HandoffSpecRow | null {
   if (!c.gap) return null
-  const match = findClassByProperty(tw, 'gap', 'row-gap', 'column-gap')
-  recordSurfaced(surfaced, match?.class)
-  return { label: 'Gap', value: c.gap, tailwindClass: match?.class, monospace: true }
+  const classes = collectMatched(tw, surfaced, 'gap', 'row-gap', 'column-gap')
+  return {
+    label: 'Gap',
+    value: c.gap,
+    tailwindClasses: classes.length ? classes : undefined,
+    cssDeclaration: cssDecl('gap', c.gap),
+    monospace: true,
+  }
 }
 
 function paddingRow(c: HandoffComputedStyles, tw: HandoffMatchedClass[], surfaced: Set<string>): HandoffSpecRow | null {
   if (isZeroSides(c.padding)) return null
-  const composite = findClassByProperty(tw, 'padding')
-  const axes = [
-    findClassByProperty(tw, 'padding-x'),
-    findClassByProperty(tw, 'padding-y'),
-  ].filter(Boolean) as HandoffMatchedClass[]
-  const match = composite ?? axes[0]
-  recordSurfaced(surfaced, composite?.class)
-  for (const a of axes) recordSurfaced(surfaced, a.class)
-  const extraSides = ['padding-top', 'padding-right', 'padding-bottom', 'padding-left']
-  for (const prop of extraSides) recordSurfaced(surfaced, findClassByProperty(tw, prop)?.class)
-  return { label: 'Padding', value: sidesValue(c.padding), tailwindClass: match?.class, monospace: true }
+  // Every padding-related Tailwind class that contributes to the value:
+  // composite (p-N), axis (px-/py-), each side (pt-/pr-/pb-/pl-).
+  const classes = collectMatched(
+    tw, surfaced,
+    'padding', 'padding-x', 'padding-y',
+    'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+  )
+  return {
+    label: 'Padding',
+    value: sidesValue(c.padding),
+    tailwindClasses: classes.length ? classes : undefined,
+    cssDeclaration: cssDecl('padding', sidesValue(c.padding)),
+    monospace: true,
+  }
 }
 
 function marginRow(c: HandoffComputedStyles, tw: HandoffMatchedClass[], surfaced: Set<string>): HandoffSpecRow | null {
   if (isZeroSides(c.margin)) return null
-  const composite = findClassByProperty(tw, 'margin')
-  const axes = ['margin-x', 'margin-y', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left']
-  for (const a of axes) recordSurfaced(surfaced, findClassByProperty(tw, a)?.class)
-  recordSurfaced(surfaced, composite?.class)
-  return { label: 'Margin', value: sidesValue(c.margin), tailwindClass: composite?.class, monospace: true }
+  const classes = collectMatched(
+    tw, surfaced,
+    'margin', 'margin-x', 'margin-y',
+    'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+  )
+  return {
+    label: 'Margin',
+    value: sidesValue(c.margin),
+    tailwindClasses: classes.length ? classes : undefined,
+    cssDeclaration: cssDecl('margin', sidesValue(c.margin)),
+    monospace: true,
+  }
 }
 
 function borderRow(c: HandoffComputedStyles, tw: HandoffMatchedClass[], surfaced: Set<string>): HandoffSpecRow | null {
   if (isZeroSides(c.border)) return null
-  const match = findClassByProperty(tw, 'border')
-  recordSurfaced(surfaced, match?.class)
-  return { label: 'Border', value: sidesValue(c.border), tailwindClass: match?.class, monospace: true }
+  const classes = collectMatched(tw, surfaced, 'border', 'border-width')
+  return {
+    label: 'Border',
+    value: sidesValue(c.border),
+    tailwindClasses: classes.length ? classes : undefined,
+    cssDeclaration: cssDecl('border-width', sidesValue(c.border)),
+    monospace: true,
+  }
 }
 
 function fillRow(
@@ -196,15 +272,15 @@ function fillRow(
   surfaced: Set<string>,
 ): HandoffSpecRow | null {
   if (!c.backgroundColor) return null
-  const match = findClassByProperty(tw, 'background-color')
+  const classes = collectMatched(tw, surfaced, 'background-color')
   const token = findTokenByProperty(tk, 'background-color')
-  recordSurfaced(surfaced, match?.class)
   recordSurfaced(surfaced, token?.class)
   return {
     label: 'Fill',
     value: c.backgroundColor,
-    tailwindClass: match?.class,
+    tailwindClasses: classes.length ? classes : undefined,
     tokenName: token?.tokenName,
+    cssDeclaration: cssDecl('background-color', c.backgroundColor),
     monospace: true,
   }
 }
@@ -216,17 +292,17 @@ function textColorRow(
   surfaced: Set<string>,
 ): HandoffSpecRow | null {
   if (!c.color) return null
-  const match = findClassByProperty(tw, 'text')
+  const classes = collectMatched(tw, surfaced, 'text', 'color')
   // Typography tokens also live under `text-…` Tailwind classes but expose
   // `cssProperty: 'font'`. Filter to `color` so we only pick HDS color tokens.
   const token = findTokenByProperty(tk, 'color')
-  recordSurfaced(surfaced, match?.class)
   recordSurfaced(surfaced, token?.class)
   return {
     label: 'Text color',
     value: c.color,
-    tailwindClass: match?.class,
+    tailwindClasses: classes.length ? classes : undefined,
     tokenName: token?.tokenName,
+    cssDeclaration: cssDecl('color', c.color),
     monospace: true,
   }
 }
@@ -237,12 +313,9 @@ function fontRow(
   tk: HandoffMatchedToken[],
   surfaced: Set<string>,
 ): HandoffSpecRow | null {
-  // Prefer the HDS semantic typography class — it encodes font-size + line-height
-  // + weight together, so the spec card surfaces the token as the source of
-  // truth and treats resolved metrics as reference only. Note: the row
-  // intentionally omits `tailwindClass`; the token chip is sufficient and the
-  // Tailwind prefix matcher will have flagged the same class for the
-  // All-classes footer's surfaced set.
+  // Prefer the HDS semantic typography class — it encodes font-size +
+  // line-height + weight together. When present, the token chip carries
+  // strictly more information than any raw Tailwind utility.
   const typographyToken = findTokenByProperty(tk, 'font')
   if (typographyToken) {
     recordSurfaced(surfaced, typographyToken.class)
@@ -250,10 +323,15 @@ function fontRow(
     if (c.fontSize) reference.push(c.fontSize)
     if (c.lineHeight) reference.push(`/ ${c.lineHeight}`)
     if (c.fontFamily) reference.push(`· ${shortFontFamily(c.fontFamily)}`)
+    const decls: string[] = []
+    if (c.fontSize) decls.push(cssDecl('font-size', c.fontSize))
+    if (c.lineHeight) decls.push(cssDecl('line-height', c.lineHeight))
+    if (c.fontFamily) decls.push(cssDecl('font-family', c.fontFamily))
     return {
       label: 'Typography',
       value: reference.length > 0 ? reference.join(' ') : typographyToken.tokenName,
       tokenName: typographyToken.tokenName,
+      cssDeclaration: decls.join(' '),
       monospace: true,
     }
   }
@@ -263,9 +341,17 @@ function fontRow(
   if (c.fontSize) parts.push(c.fontSize)
   if (c.fontWeight && c.fontWeight !== '400') parts.push(c.fontWeight)
   if (c.fontFamily) parts.push(shortFontFamily(c.fontFamily))
-  const match = findClassByProperty(tw, 'font') ?? findClassByProperty(tw, 'text')
-  const lineHeightMatch = findClassByProperty(tw, 'line-height')
-  recordSurfaced(surfaced, match?.class)
-  recordSurfaced(surfaced, lineHeightMatch?.class)
-  return { label: 'Font', value: parts.join(' · '), tailwindClass: match?.class, monospace: true }
+  const classes = collectMatched(tw, surfaced, 'font', 'text', 'line-height', 'font-size', 'font-family', 'font-weight')
+  const decls: string[] = []
+  if (c.fontSize) decls.push(cssDecl('font-size', c.fontSize))
+  if (c.fontWeight && c.fontWeight !== '400') decls.push(cssDecl('font-weight', c.fontWeight))
+  if (c.fontFamily) decls.push(cssDecl('font-family', c.fontFamily))
+  if (c.lineHeight) decls.push(cssDecl('line-height', c.lineHeight))
+  return {
+    label: 'Font',
+    value: parts.join(' · '),
+    tailwindClasses: classes.length ? classes : undefined,
+    cssDeclaration: decls.join(' '),
+    monospace: true,
+  }
 }

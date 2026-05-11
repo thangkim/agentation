@@ -7,6 +7,7 @@
 // this component is pure layout/delegation.
 // =============================================================================
 
+import { ref, nextTick } from 'vue'
 import type { HandoffSection, HandoffSectionType, HandoffSectionProperty, HandoffElementContext } from '../../handoff/types'
 import HandoffSectionBlock from './HandoffSection.vue'
 import HandoffAddSection from './HandoffAddSection.vue'
@@ -19,7 +20,6 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  'update:sections': [sections: HandoffSection[]]
   'update:spec-card-open': [open: boolean]
   'add-section': [type: HandoffSectionType]
   'remove-section': [id: string]
@@ -28,10 +28,22 @@ const emit = defineEmits<{
   'update-property': [sectionId: string, index: number, patch: Partial<HandoffSectionProperty>]
   'remove-property': [sectionId: string, index: number]
 }>()
+
+const rootRef = ref<HTMLDivElement | null>(null)
+
+/** Focus the textarea in the last section — called after addSection(). */
+function focusLastTextarea() {
+  nextTick(() => {
+    const textareas = rootRef.value?.querySelectorAll<HTMLTextAreaElement>('textarea')
+    if (textareas?.length) textareas[textareas.length - 1].focus()
+  })
+}
+
+defineExpose({ focusLastTextarea })
 </script>
 
 <template>
-  <div class="section-list">
+  <div ref="rootRef" class="section-list">
     <!-- Sections -->
     <HandoffSectionBlock
       v-for="section in sections"

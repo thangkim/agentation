@@ -80,7 +80,6 @@ const propRows = computed<PropRow[]>(() => {
 })
 
 const specRowSet = computed(() => buildSpecRows(props.context.boxModel))
-const surfacedClasses = computed(() => specRowSet.value.surfaced)
 
 function classifyProp(label: string, raw: unknown): PropRow {
   if (raw == null) return { kind: 'primitive', label, value: String(raw) }
@@ -162,8 +161,9 @@ function onCopy(payload: { label: string; value: string }) {
           :key="`spec-${row.label}`"
           :label="row.label"
           :value="row.value"
-          :tailwind-class="row.tailwindClass"
+          :tailwind-classes="row.tailwindClasses"
           :token-name="row.tokenName"
+          :css-declaration="row.cssDeclaration"
           :monospace="row.monospace"
           @copy="onCopy"
         />
@@ -172,10 +172,7 @@ function onCopy(payload: { label: string; value: string }) {
       <!-- All classes footer -->
       <template v-if="context.boxModel.allClasses.length > 0">
         <div class="spec-divider" />
-        <HandoffSpecAllClasses
-          :classes="context.boxModel.allClasses"
-          :surfaced="surfacedClasses"
-        />
+        <HandoffSpecAllClasses :classes="context.boxModel.allClasses" />
       </template>
     </div>
   </section>

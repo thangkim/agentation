@@ -201,7 +201,7 @@ const measurementMode = useMeasurementMode({
 
 // ─── Inspect mode (Figma DevMode) ───────────────────────────────────────────
 
-const { state: inspectState, reset: resetInspectState } = useInspectMode(isInspectModeActive)
+const { state: inspectState, hoveredEl: inspectHoveredEl, reset: resetInspectState } = useInspectMode(isInspectModeActive)
 
 function toggleInspectMode() {
   if (mode.value === 'inspect') {
@@ -218,22 +218,10 @@ function toggleInspectMode() {
   }
 }
 
-// Toggle crosshair cursor on <html> when inspect mode is active
-watch(isInspectModeActive, (active) => {
-  if (typeof document === 'undefined') return
-  if (active) {
-    document.documentElement.classList.add('agentation-inspect-cursor')
-  } else {
-    document.documentElement.classList.remove('agentation-inspect-cursor')
-  }
-})
-
-// Clean up cursor class on unmount
-onUnmounted(() => {
-  if (typeof document !== 'undefined') {
-    document.documentElement.classList.remove('agentation-inspect-cursor')
-  }
-})
+// Cursor handling: useCursorOverride (already wired below) injects the page
+// crosshair while the toolbar is active and correctly excludes
+// [data-agentation-root] — so the spec card popup keeps its native `pointer`
+// cursor on buttons. No inspect-specific cursor override needed here.
 
 // Blank canvas state
 const canvasReady = ref(false)
@@ -493,6 +481,12 @@ watch(isActive, (active) => {
     popovers.showInspect.value = false
     pendingMultiSelectCount.value = 0
     if (isFrozen.value) setFrozen(false)
+    // Exit inspect (DevMode) — otherwise the crosshair cursor + overlay
+    // listeners persist after the toolbar is gone.
+    if (isInspectModeActive.value) {
+      resetInspectState()
+      setMode('annotate')
+    }
   }
 })
 
@@ -589,6 +583,7 @@ useKeyboardShortcuts({
   cancelAnnotation: actions.cancelAnnotation,
   toggleInspect: popovers.toggleInspect,
   showInspect: popovers.showInspect,
+  toggleInspectMode,
   isMeasurementMode,
   toggleMeasurementMode,
   measurementGuideSubMode,
@@ -648,8 +643,12 @@ const {
     !design.isDesignMode.value &&
     !draw.isDrawMode.value &&
     !isMeasurementMode.value &&
+    !isInspectModeActive.value &&
     !pendingAnnotation.value &&
     !actions.editingAnnotation.value,
+  // Note on inspect mode: isInteractive returns false, so handleMouseMove +
+  // handleCaptureClick in useOverlayInteraction skip entirely. The dedicated
+  // hover preview and click-to-select behaviour is owned by useInspectMode.
   isBlockingInteractions: () => isActive.value && settings.value.blockInteractions,
   hasPopup: () => !isMeasurementMode.value && (!!pendingAnnotation.value || !!actions.editingAnnotation.value),
   onShakePopup: () => {
@@ -1156,6 +1155,7 @@ defineExpose({
       <HandoffInspectOverlay
         v-if="isInspectModeActive"
         :state="inspectState"
+        :hovered-el="inspectHoveredEl"
         :feedback-published="false"
       />
 

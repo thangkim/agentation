@@ -15,6 +15,7 @@ import { useToolbarPinning, TOOLBAR_ITEMS, type ToolbarItemId } from '../composa
 import SettingsPanel from './SettingsPanel.vue'
 import AnnotationHistoryDropdown from './AnnotationHistoryDropdown.vue'
 import AgentationPanel from './AgentationPanel.vue'
+import AgentationTooltip from './AgentationTooltip.vue'
 
 // ─── Icon components — exact port from React icons.tsx with CSS module classes ─
 
@@ -322,56 +323,25 @@ const emit = defineEmits<{
 }>()
 
 // ─── Tooltip state ────────────────────────────────────────────────────────────
+//
+// Tooltips render via <AgentationTooltip> (teleports to body, owns its own
+// 200ms hover delay). The only state this component still drives is:
+//   - tooltipsSuppressed: after any toolbar button click, hide tooltips until
+//     the cursor leaves the controls area. Prevents the just-clicked button's
+//     tooltip from re-popping on hover. Bound via `:disabled` on each tooltip.
+//
+// The previous per-button timer / session-instant-show logic was dead code
+// (onButtonEnter was defined but never wired in the template).
 
-const TOOLTIP_DELAY_MS = 200
-
-// Track per-button hover timers; key = button name
-const tooltipVisible = ref<string | null>(null)
-const tooltipTimers = new Map<string, ReturnType<typeof setTimeout>>()
-// After any button click, suppress tooltips until mouse leaves controls area
 const tooltipsSuppressed = ref(false)
 
-function onButtonEnter(key: string) {
-  if (tooltipsSuppressed.value) return
-  const timer = setTimeout(() => {
-    tooltipVisible.value = key
-  }, TOOLTIP_DELAY_MS)
-  tooltipTimers.set(key, timer)
-}
-
-function onButtonLeave(key: string) {
-  const timer = tooltipTimers.get(key)
-  if (timer) {
-    clearTimeout(timer)
-    tooltipTimers.delete(key)
-  }
-  if (tooltipVisible.value === key) {
-    tooltipVisible.value = null
-  }
-}
-
 function suppressTooltips() {
-  tooltipVisible.value = null
-  tooltipTimers.forEach(clearTimeout)
-  tooltipTimers.clear()
   tooltipsSuppressed.value = true
-}
-
-function onControlsEnter() {
-  // Start tooltip session after 850ms hover delay (React handleControlsMouseEnter)
-  // Already handled per-button by onButtonEnter — this is a session-level handler
 }
 
 function onControlsLeave() {
   tooltipsSuppressed.value = false
-  tooltipVisible.value = null
-  tooltipTimers.forEach(clearTimeout)
-  tooltipTimers.clear()
 }
-
-onUnmounted(() => {
-  tooltipTimers.forEach(clearTimeout)
-})
 
 // ─── Toolbar pinning ─────────────────────────────────────────────────────────
 
@@ -537,15 +507,19 @@ function handleButton(action: () => void) {
         :class="[
           'controls-content',
           isActive ? 'visible' : 'hidden',
-          isNearTop ? 'tooltip-below' : '',
-          tooltipsSuppressed ? 'tooltips-hidden' : '',
-          tooltipVisible ? 'tooltips-in-session' : '',
         ]"
-        @mouseenter="onControlsEnter"
         @mouseleave="onControlsLeave"
       >
         <!-- Inspect (CSS property editor) — dev only -->
-        <div v-if="isPinned('inspect') && !feedbackMode" :class="['button-wrapper', isNearLeftEdge ? 'button-wrapper-align-left' : '']">
+        <AgentationTooltip
+          v-if="isPinned('inspect') && !feedbackMode"
+          :class="['button-wrapper', isNearLeftEdge ? 'button-wrapper-align-left' : '']"
+          :placement="isNearTop ? 'bottom' : 'top'"
+          :delay="200"
+          :disabled="tooltipsSuppressed"
+          :is-dark-mode="isDarkMode"
+          content=""
+        >
           <button
             class="control-button"
             :data-active="showInspect"
@@ -554,14 +528,22 @@ function handleButton(action: () => void) {
           >
             <IconSliders :size="20" />
           </button>
-          <span class="button-tooltip">
+          <template #content>
             Inspect
             <span class="shortcut">I</span>
-          </span>
-        </div>
+          </template>
+        </AgentationTooltip>
 
         <!-- Pause/Resume animations -->
-        <div v-if="isPinned('freeze')" class="button-wrapper">
+        <AgentationTooltip
+          v-if="isPinned('freeze')"
+          class="button-wrapper"
+          :placement="isNearTop ? 'bottom' : 'top'"
+          :delay="200"
+          :disabled="tooltipsSuppressed"
+          :is-dark-mode="isDarkMode"
+          content=""
+        >
           <button
             class="control-button"
             :data-active="isFrozen"
@@ -569,14 +551,22 @@ function handleButton(action: () => void) {
           >
             <IconPausePlayAnimated :size="24" :is-paused="isFrozen" />
           </button>
-          <span class="button-tooltip">
+          <template #content>
             {{ isFrozen ? 'Resume animations' : 'Pause animations' }}
             <span class="shortcut">P</span>
-          </span>
-        </div>
+          </template>
+        </AgentationTooltip>
 
         <!-- Layout mode — dev only -->
-        <div v-if="isPinned('design') && !feedbackMode" class="button-wrapper">
+        <AgentationTooltip
+          v-if="isPinned('design') && !feedbackMode"
+          class="button-wrapper"
+          :placement="isNearTop ? 'bottom' : 'top'"
+          :delay="200"
+          :disabled="tooltipsSuppressed"
+          :is-dark-mode="isDarkMode"
+          content=""
+        >
           <button
             class="control-button"
             :data-active="isDesignMode"
@@ -584,14 +574,22 @@ function handleButton(action: () => void) {
           >
             <IconLayout :size="21" />
           </button>
-          <span class="button-tooltip">
+          <template #content>
             {{ isDesignMode ? 'Exit layout mode' : 'Layout mode' }}
             <span class="shortcut">L</span>
-          </span>
-        </div>
+          </template>
+        </AgentationTooltip>
 
         <!-- Measurement mode — dev only -->
-        <div v-if="isPinned('measurement') && !feedbackMode" class="button-wrapper">
+        <AgentationTooltip
+          v-if="isPinned('measurement') && !feedbackMode"
+          class="button-wrapper"
+          :placement="isNearTop ? 'bottom' : 'top'"
+          :delay="200"
+          :disabled="tooltipsSuppressed"
+          :is-dark-mode="isDarkMode"
+          content=""
+        >
           <button
             class="control-button"
             :data-active="isMeasurementMode"
@@ -606,16 +604,24 @@ function handleButton(action: () => void) {
           >
             <IconRuler :size="20" />
           </button>
-          <span class="button-tooltip">
+          <template #content>
             {{ isMeasurementMode
               ? (measurementGuideSubMode ? 'Guide mode (G to switch)' : 'Measure (S for shortcuts)')
               : 'Measure' }}
             <span class="shortcut">M</span>
-          </span>
-        </div>
+          </template>
+        </AgentationTooltip>
 
         <!-- Inspect element (DevMode) — dev only -->
-        <div v-if="isPinned('devmode') && !feedbackMode" class="button-wrapper">
+        <AgentationTooltip
+          v-if="isPinned('devmode') && !feedbackMode"
+          class="button-wrapper"
+          :placement="isNearTop ? 'bottom' : 'top'"
+          :delay="200"
+          :disabled="tooltipsSuppressed"
+          :is-dark-mode="isDarkMode"
+          content=""
+        >
           <button
             class="control-button"
             :data-active="isInspectMode"
@@ -624,14 +630,22 @@ function handleButton(action: () => void) {
           >
             <IconCrosshair :size="20" />
           </button>
-          <span class="button-tooltip">
+          <template #content>
             Inspect element (DevMode)
             <span class="shortcut">D</span>
-          </span>
-        </div>
+          </template>
+        </AgentationTooltip>
 
         <!-- Show/Hide markers -->
-        <div v-if="isPinned('markers')" class="button-wrapper">
+        <AgentationTooltip
+          v-if="isPinned('markers')"
+          class="button-wrapper"
+          :placement="isNearTop ? 'bottom' : 'top'"
+          :delay="200"
+          :disabled="tooltipsSuppressed"
+          :is-dark-mode="isDarkMode"
+          content=""
+        >
           <button
             class="control-button"
             :disabled="!hasAnnotations || isDesignMode"
@@ -639,14 +653,22 @@ function handleButton(action: () => void) {
           >
             <IconEyeAnimated :size="24" :is-open="showMarkers" />
           </button>
-          <span class="button-tooltip">
+          <template #content>
             {{ showMarkers ? 'Hide markers' : 'Show markers' }}
             <span class="shortcut">H</span>
-          </span>
-        </div>
+          </template>
+        </AgentationTooltip>
 
         <!-- Copy -->
-        <div v-if="isPinned('copy')" class="button-wrapper">
+        <AgentationTooltip
+          v-if="isPinned('copy')"
+          class="button-wrapper"
+          :placement="isNearTop ? 'bottom' : 'top'"
+          :delay="200"
+          :disabled="tooltipsSuppressed"
+          :is-dark-mode="isDarkMode"
+          content=""
+        >
           <button
             :class="['control-button', copied ? 'status-showing' : '']"
             :disabled="isDesignMode && blankCanvas
@@ -658,14 +680,22 @@ function handleButton(action: () => void) {
           >
             <IconCopyAnimated :size="24" :copied="copied" :tint="isDesignMode && blankCanvas && ((designPlacementCount ?? 0) > 0 || (rearrangeSectionCount ?? 0) > 0) ? '#f97316' : undefined" />
           </button>
-          <span class="button-tooltip">
+          <template #content>
             {{ isDesignMode && blankCanvas ? 'Copy layout' : 'Copy feedback' }}
             <span class="shortcut">C</span>
-          </span>
-        </div>
+          </template>
+        </AgentationTooltip>
 
         <!-- History -->
-        <div v-if="isPinned('history')" class="button-wrapper">
+        <AgentationTooltip
+          v-if="isPinned('history')"
+          class="button-wrapper"
+          :placement="isNearTop ? 'bottom' : 'top'"
+          :delay="200"
+          :disabled="tooltipsSuppressed"
+          :is-dark-mode="isDarkMode"
+          content="Annotation history"
+        >
           <button
             class="control-button"
             :data-active="showHistory"
@@ -677,18 +707,20 @@ function handleButton(action: () => void) {
               {{ historyCount }}
             </span>
           </button>
-          <span class="button-tooltip">
-            Annotation history
-          </span>
-        </div>
+        </AgentationTooltip>
 
         <!-- Send (only visible when webhook configured and webhooks auto-send is off) -->
-        <div
+        <AgentationTooltip
           :class="[
             'button-wrapper',
             'send-button-wrapper',
             isActive && !settings.webhooksEnabled && (isValidUrl(settings.webhookUrl) || isValidUrl(endpoint || '')) ? 'send-button-visible' : '',
           ]"
+          :placement="isNearTop ? 'bottom' : 'top'"
+          :delay="200"
+          :disabled="tooltipsSuppressed"
+          :is-dark-mode="isDarkMode"
+          content=""
         >
           <button
             :class="['control-button', (sendState === 'sent' || sendState === 'failed') ? 'status-showing' : '']"
@@ -702,14 +734,22 @@ function handleButton(action: () => void) {
               {{ annotations.length }}
             </span>
           </button>
-          <span class="button-tooltip">
+          <template #content>
             Send Annotations
             <span class="shortcut">S</span>
-          </span>
-        </div>
+          </template>
+        </AgentationTooltip>
 
         <!-- Clear all -->
-        <div v-if="isPinned('clear')" class="button-wrapper">
+        <AgentationTooltip
+          v-if="isPinned('clear')"
+          class="button-wrapper"
+          :placement="isNearTop ? 'bottom' : 'top'"
+          :delay="200"
+          :disabled="tooltipsSuppressed"
+          :is-dark-mode="isDarkMode"
+          content=""
+        >
           <button
             class="control-button"
             :disabled="!hasAnnotations && (drawStrokeCount ?? 0) === 0 && (designPlacementCount ?? 0) === 0 && (rearrangeSectionCount ?? 0) === 0"
@@ -718,14 +758,22 @@ function handleButton(action: () => void) {
           >
             <IconTrashAlt :size="24" />
           </button>
-          <span class="button-tooltip">
+          <template #content>
             Clear all
             <span class="shortcut">X</span>
-          </span>
-        </div>
+          </template>
+        </AgentationTooltip>
 
         <!-- Settings -->
-        <div v-if="isPinned('settings')" class="button-wrapper">
+        <AgentationTooltip
+          v-if="isPinned('settings')"
+          class="button-wrapper"
+          :placement="isNearTop ? 'bottom' : 'top'"
+          :delay="200"
+          :disabled="tooltipsSuppressed"
+          :is-dark-mode="isDarkMode"
+          content="Settings"
+        >
           <button
             class="control-button"
             @click.stop="handleButton(() => emit('toggle-settings'))"
@@ -738,11 +786,17 @@ function handleButton(action: () => void) {
             :class="['mcp-indicator', cx(connectionStatus), showSettings ? 'hidden' : '']"
             :title="connectionStatus === 'connected' ? 'MCP Connected' : 'MCP Connecting...'"
           />
-          <span class="button-tooltip">Settings</span>
-        </div>
+        </AgentationTooltip>
 
         <!-- More (toolbar customization) -->
-        <div class="button-wrapper">
+        <AgentationTooltip
+          class="button-wrapper"
+          :placement="isNearTop ? 'bottom' : 'top'"
+          :delay="200"
+          :disabled="tooltipsSuppressed"
+          :is-dark-mode="isDarkMode"
+          content="More"
+        >
           <button
             class="control-button"
             :data-active="showMore"
@@ -751,25 +805,31 @@ function handleButton(action: () => void) {
           >
             <IconMoreHorizontal :size="20" />
           </button>
-          <span class="button-tooltip">More</span>
-        </div>
+        </AgentationTooltip>
 
         <!-- Divider -->
         <div class="divider" />
 
         <!-- Close / Exit -->
-        <div :class="['button-wrapper', isNearRightEdge ? 'button-wrapper-align-right' : '']">
+        <AgentationTooltip
+          :class="['button-wrapper', isNearRightEdge ? 'button-wrapper-align-right' : '']"
+          :placement="isNearTop ? 'bottom' : 'top'"
+          :delay="200"
+          :disabled="tooltipsSuppressed"
+          :is-dark-mode="isDarkMode"
+          content=""
+        >
           <button
             class="control-button"
             @click.stop="handleButton(() => emit('close'))"
           >
             <IconXmarkLarge :size="24" />
           </button>
-          <span class="button-tooltip">
+          <template #content>
             Exit
             <span class="shortcut">Esc</span>
-          </span>
-        </div>
+          </template>
+        </AgentationTooltip>
       </div>
 
       <!-- Single shared shell hosts ALL toolbar dropdowns (settings, history,
@@ -1301,22 +1361,6 @@ function handleButton(action: () => void) {
   display: flex;
   align-items: center;
   justify-content: center;
-
-  &:hover .button-tooltip {
-    opacity: 1;
-    visibility: visible;
-    transform: translateX(-50%) scale(1);
-    transition-delay: 0.2s;
-  }
-
-  &:has(.control-button:disabled):hover .button-tooltip {
-    opacity: 0;
-    visibility: hidden;
-  }
-}
-
-.tooltips-in-session .button-wrapper:hover .button-tooltip {
-  transition-delay: 0s;
 }
 
 .send-button-wrapper {
@@ -1348,122 +1392,20 @@ function handleButton(action: () => void) {
   }
 }
 
-.button-tooltip {
-  position: absolute;
-  bottom: calc(100% + 14px);
-  left: 50%;
-  transform: translateX(-50%) scale(0.95);
-  padding: 6px 10px;
-  background: #1a1a1a;
-  color: rgba(255, 255, 255, 0.9);
-  font-size: 12px;
-  font-weight: 500;
-  border-radius: 8px;
-  white-space: nowrap;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  z-index: 100001;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-  transition:
-    opacity 0.135s ease,
-    transform 0.135s ease,
-    visibility 0.135s ease;
-
-  &::after {
-    content: "";
-    position: absolute;
-    top: calc(100% - 4px);
-    left: 50%;
-    transform: translateX(-50%) rotate(45deg);
-    width: 8px;
-    height: 8px;
-    background: #1a1a1a;
-    border-radius: 0 0 2px 0;
-  }
-}
-
+/* Shortcut chip rendered inside AgentationTooltip's #content slot. */
 .shortcut {
   margin-left: 4px;
   opacity: 0.5;
 }
 
-/* tooltip-below: flip tooltip above → below */
-.tooltip-below .button-tooltip {
-  bottom: auto;
-  top: calc(100% + 14px);
-  transform: translateX(-50%) scale(0.95);
-
-  &::after {
-    top: calc(-4px);
-    bottom: auto;
-    border-radius: 2px 0 0 0;
-  }
-}
-
-.tooltip-below .button-wrapper:hover .button-tooltip {
-  transform: translateX(-50%) scale(1);
-}
-
-.tooltips-hidden .button-tooltip {
-  opacity: 0 !important;
-  visibility: hidden !important;
-  transition: none !important;
-}
-
-/* =============================================================================
-   Tooltip alignment overrides
-   ============================================================================= */
-
-.button-wrapper-align-left {
-  .button-tooltip {
-    left: 50%;
-    transform: translateX(-12px) scale(0.95);
-
-    &::after {
-      left: 16px;
-    }
-  }
-
-  &:hover .button-tooltip {
-    transform: translateX(-12px) scale(1);
-  }
-}
-
-.tooltip-below .button-wrapper-align-left {
-  .button-tooltip {
-    transform: translateX(-12px) scale(0.95);
-  }
-
-  &:hover .button-tooltip {
-    transform: translateX(-12px) scale(1);
-  }
-}
-
+/* button-wrapper-align-left / -align-right used to flip the legacy tooltip's
+   horizontal anchor near the toolbar's edges. Tooltips are now portaled via
+   AgentationTooltip and position themselves around the trigger automatically,
+   so the alignment classes are kept ONLY so existing v-bind expressions stay
+   valid — they are intentionally empty. */
+.button-wrapper-align-left,
 .button-wrapper-align-right {
-  .button-tooltip {
-    left: 50%;
-    transform: translateX(calc(-100% + 12px)) scale(0.95);
-
-    &::after {
-      left: auto;
-      right: 8px;
-    }
-  }
-
-  &:hover .button-tooltip {
-    transform: translateX(calc(-100% + 12px)) scale(1);
-  }
-}
-
-.tooltip-below .button-wrapper-align-right {
-  .button-tooltip {
-    transform: translateX(calc(-100% + 12px)) scale(0.95);
-  }
-
-  &:hover .button-tooltip {
-    transform: translateX(calc(-100% + 12px)) scale(1);
-  }
+  /* no-op */
 }
 
 /* =============================================================================
@@ -1543,19 +1485,6 @@ function handleButton(action: () => void) {
     &[data-failed="true"] {
       color: var(--agentation-color-red);
       background: color-mix(in srgb, var(--agentation-color-red) 15%, transparent);
-    }
-  }
-
-  .button-tooltip {
-    background: #fff;
-    color: rgba(0, 0, 0, 0.85);
-    box-shadow:
-      0 2px 8px rgba(0, 0, 0, 0.08),
-      0 4px 16px rgba(0, 0, 0, 0.06),
-      0 0 0 1px rgba(0, 0, 0, 0.04);
-
-    &::after {
-      background: #fff;
     }
   }
 

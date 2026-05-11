@@ -1,8 +1,16 @@
 // =============================================================================
 // Inspect Mode Composable — Figma DevMode-style element inspection
 //
-// State machine: idle → hovering → pinned
-// hover: shows floating spec card; click: locks on element; Esc = unpin
+// Click-to-select model:
+//   - Hover an element → faint preview highlight on it (no popup)
+//   - Click an element → element is "selected": locked highlight + spec card
+//                        popup anchored next to it
+//   - Click another element → selection switches
+//   - Click on empty page area → deselect (popup closes)
+//   - Click on the spec card itself → pass through (let the card stay
+//                                     interactive — copy buttons, scrolling)
+//   - Esc with selection → deselect; without selection, let the toolbar's
+//                          Esc chain handle deactivation
 // =============================================================================
 
 import { ref, onMounted, onUnmounted, type Ref } from 'vue'
@@ -16,68 +24,96 @@ import { getElementContext } from '../handoff/element-context'
 
 export type InspectState =
   | { phase: 'idle' }
-  | { phase: 'hovering'; el: HTMLElement; context: HandoffElementContext }
-  | { phase: 'pinned'; el: HTMLElement; context: HandoffElementContext; locked: boolean }
+  | { phase: 'selected'; el: HTMLElement; context: HandoffElementContext }
 
 // ---------------------------------------------------------------------------
 // Composable
 // ---------------------------------------------------------------------------
 
-/**
- * Manages Figma DevMode-style element inspection.
- * When active: hover shows floating spec card, click pins it, Esc unpins.
- */
 export function useInspectMode(active: Ref<boolean>) {
   const state = ref<InspectState>({ phase: 'idle' })
+  /** Element under the cursor — drives the lightweight hover preview overlay. */
+  const hoveredEl = ref<HTMLElement | null>(null)
 
-  /** Guard against self-targeting the Agentation toolbar chrome. */
-  function isAgentationChrome(el: HTMLElement): boolean {
-    return !!el.closest('[data-agentation-root]')
+  // Tracks the element that initiated the in-flight getElementContext call,
+  // so we can discard stale results when the user clicks elsewhere quickly.
+  let pendingEl: HTMLElement | null = null
+
+  function isOnChrome(el: HTMLElement | null): boolean {
+    return !!el?.closest('[data-agentation-root]')
   }
 
-  async function onPointerMove(e: PointerEvent) {
+  // -------------------------------------------------------------------------
+  // Pointer move — hover preview only (no popup, no async context fetch)
+  // -------------------------------------------------------------------------
+
+  function onPointerMove(e: PointerEvent) {
     if (!active.value) return
-    // When pinned+locked, don't follow hover
-    if (state.value.phase === 'pinned' && state.value.locked) return
+
+    // Cursor over our own chrome (the spec card overlay) → keep current
+    // hover untouched; don't drill through to page elements beneath.
+    const topEl = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null
+    if (topEl && isOnChrome(topEl)) return
 
     const el = resolveOverlayTarget({ x: e.clientX, y: e.clientY })
-    if (!el || isAgentationChrome(el)) return
-
-    // Skip re-fetch if same element already shown
-    if (state.value.phase !== 'idle' && state.value.el === el) return
-
-    const ctx = await getElementContext(el, { includeTextContent: false })
-
-    // Check again after async — state or active may have changed
-    if (!active.value) return
-
-    state.value = { phase: 'hovering', el, context: ctx }
+    hoveredEl.value = el
   }
 
-  function onClick(e: MouseEvent) {
-    if (!active.value) return
-    if (state.value.phase === 'idle') return
+  // -------------------------------------------------------------------------
+  // Click — capture phase, blocks annotation creation, selects/deselects
+  // -------------------------------------------------------------------------
 
+  async function onClick(e: MouseEvent) {
+    if (!active.value) return
+
+    // Clicks on the spec card overlay pass through untouched so the card
+    // stays interactive (text selection, copy buttons, scrolling).
+    const path = e.composedPath()
+    const topEl = (path[0] as HTMLElement | undefined) ?? (e.target as HTMLElement | null)
+    if (topEl && isOnChrome(topEl)) return
+
+    // Inspect mode owns this click. Use stopImmediatePropagation — plain
+    // stopPropagation does not block sibling capture-phase listeners on the
+    // same document (useOverlayInteraction.handleCaptureClick would otherwise
+    // still attempt to create an annotation).
     e.preventDefault()
     e.stopPropagation()
+    e.stopImmediatePropagation()
 
-    state.value = {
-      phase: 'pinned',
-      el: state.value.el,
-      context: state.value.context,
-      // Shift+click = locked (ignores subsequent hover updates)
-      locked: e.shiftKey,
+    const el = resolveOverlayTarget({ x: e.clientX, y: e.clientY })
+    if (!el) {
+      // Truly empty area → deselect
+      state.value = { phase: 'idle' }
+      pendingEl = null
+      return
     }
+
+    pendingEl = el
+    const ctx = await getElementContext(el, { includeTextContent: false })
+    if (!active.value || el !== pendingEl) return
+
+    state.value = { phase: 'selected', el, context: ctx }
   }
+
+  // -------------------------------------------------------------------------
+  // Esc — deselect when selected; otherwise fall through to toolbar chain
+  // -------------------------------------------------------------------------
 
   function onKeydown(e: KeyboardEvent) {
     if (!active.value) return
-    if (e.key === 'Escape') {
+    if (e.key !== 'Escape') return
+    if (state.value.phase === 'selected') {
+      e.stopImmediatePropagation()
       state.value = { phase: 'idle' }
+      pendingEl = null
     }
+    // When idle, let it bubble — toolbar's Esc chain handles toolbar exit.
   }
 
-  // Capture-phase click so we intercept before page handlers
+  // -------------------------------------------------------------------------
+  // Lifecycle
+  // -------------------------------------------------------------------------
+
   onMounted(() => {
     document.addEventListener('pointermove', onPointerMove, { passive: true })
     document.addEventListener('click', onClick, { capture: true })
@@ -89,11 +125,15 @@ export function useInspectMode(active: Ref<boolean>) {
     document.removeEventListener('click', onClick, { capture: true })
     document.removeEventListener('keydown', onKeydown)
     state.value = { phase: 'idle' }
+    hoveredEl.value = null
+    pendingEl = null
   })
 
   function reset() {
     state.value = { phase: 'idle' }
+    hoveredEl.value = null
+    pendingEl = null
   }
 
-  return { state, reset }
+  return { state, hoveredEl, reset }
 }
