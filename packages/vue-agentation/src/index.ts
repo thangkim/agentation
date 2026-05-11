@@ -120,6 +120,53 @@ export type { CustomCssProperty, CustomPropertyType, RegisteredEntry } from './c
 export type { CssChangeSummary } from './utils/generate-output'
 
 // =============================================================================
+// Handoff (DevMode-style box-model + spec card)
+// =============================================================================
+
+export {
+  HANDOFF_SECTION_TYPES,
+  DEFAULT_HANDOFF_PREFERENCES,
+  HANDOFF_LIMITS,
+} from './handoff/types'
+export type {
+  HandoffSectionType,
+  HandoffSection,
+  HandoffSectionProperty,
+  HandoffMatchedClass,
+  HandoffMatchedToken,
+  HandoffBoxSides,
+  HandoffComputedStyles,
+  HandoffBoxModel,
+  HandoffElementContext,
+  HandoffNote,
+  HandoffPreferences,
+  HandoffPacket,
+  HandoffPacketViewport,
+} from './handoff/types'
+
+export {
+  buildHandoffPacket,
+  serializeHandoffPacket,
+} from './handoff/packet'
+export type { BuildHandoffPacketInput } from './handoff/packet'
+
+export {
+  loadDraft as loadHandoffDraft,
+  saveDraft as saveHandoffDraft,
+  clearDraft as clearHandoffDraft,
+  getStorageKey as getHandoffStorageKey,
+  HandoffStorageQuotaError,
+} from './handoff/storage'
+export type { HandoffDraft } from './handoff/storage'
+
+export { useHandoffDraft } from './composables/use-handoff-draft'
+export type {
+  AddHandoffNoteInput,
+  ScreenshotMeta as HandoffScreenshotMeta,
+  UseHandoffDraftReturn,
+} from './composables/use-handoff-draft'
+
+// =============================================================================
 // Adapter API (Phase 03A — Cloudflare D1 + Pages Functions)
 // =============================================================================
 
