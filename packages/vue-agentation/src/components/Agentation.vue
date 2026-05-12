@@ -209,7 +209,7 @@ const measurementMode = useMeasurementMode({
 
 // ─── Inspect mode (Figma DevMode) ───────────────────────────────────────────
 
-const { state: inspectState, hoveredEl: inspectHoveredEl, reset: resetInspectState } = useInspectMode(isInspectModeActive)
+const { state: inspectState, hoveredEl: inspectHoveredEl, reset: resetInspectState, lockEl: lockInspectEl } = useInspectMode(isInspectModeActive)
 
 function toggleInspectMode() {
   if (mode.value === 'inspect') {
@@ -777,6 +777,7 @@ const {
   createMultiSelectPendingAnnotation,
   clearPendingMultiSelect,
   dragRectStyle: overlayDragRectStyle,
+  retargetPendingForElement,
 } = useOverlayInteraction({
   isInteractive: () =>
     isActive.value &&
@@ -810,6 +811,8 @@ const {
     // In handoff mode, left-click is the primary action: it opens the
     // handoff composer for the clicked element. Multi-select (cmd+shift+
     // click drag finalize) is intentionally ignored — phase 6 was cancelled.
+    // Target = the deepest clicked DOM element (matches annotation mode);
+    // designer can re-anchor via breadcrumb chips in the composer.
     if (isHandoffMode.value) {
       if (!pending.isMultiSelect && pending.targetElement) {
         handoff.openComposer(pending.targetElement)
@@ -833,6 +836,23 @@ watch(
   },
   { immediate: true },
 )
+
+/**
+ * Re-anchor the in-flight pending annotation onto an ancestor element when
+ * the designer clicks a breadcrumb chip in the popup. Single-select only —
+ * the AnnotationOverlay already gates `targetEl` so multi-select pendings
+ * never emit this. Edit-mode pendings don't emit either (no chips rendered).
+ */
+async function handlePendingRetarget(ancestor: { el: HTMLElement; name: string }) {
+  const current = pendingAnnotation.value
+  if (!current || current.isMultiSelect) return
+  const diff = await retargetPendingForElement(ancestor.el, ancestor.name)
+  // Bail when the user already canceled or moved on while metadata was
+  // building — avoids resurrecting a stale popup.
+  if (pendingAnnotation.value !== current) return
+  annotationStore.setPendingAnnotation({ ...current, ...diff })
+  inspectedElement.value = ancestor.el
+}
 
 // ─── Visible/exiting annotations & overlay-derived state ─────────────────────
 
@@ -1223,6 +1243,7 @@ defineExpose({
         :scroll-y="scrollY"
         @pending-submit="actions.addAnnotation"
         @pending-cancel="actions.cancelAnnotation"
+        @pending-retarget="handlePendingRetarget"
         @edit-submit="actions.updateAnnotation"
         @edit-cancel="actions.cancelEditAnnotation"
         @edit-delete="() => {
@@ -1330,6 +1351,7 @@ defineExpose({
         :state="inspectState"
         :hovered-el="inspectHoveredEl"
         :feedback-published="false"
+        @re-target="(ancestor) => lockInspectEl(ancestor.el, ancestor.name)"
       />
 
       <!-- Handoff overlay — markers, connectors, composer.

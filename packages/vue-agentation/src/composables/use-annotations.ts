@@ -47,6 +47,10 @@ export type PendingAnnotation = {
   multiSelectElements?: HTMLElement[]
   targetElement?: HTMLElement
   cssSelector?: string
+  /** Set when the current target was reached via a breadcrumb chip click.
+   *  Used by AnnotationPopup to force the current chip label to match the
+   *  chip the user picked (rather than re-deriving from detectComponent). */
+  forcedComponentName?: string
 }
 
 // Only render annotations that are not resolved or dismissed

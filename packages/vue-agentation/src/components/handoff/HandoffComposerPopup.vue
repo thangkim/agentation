@@ -14,6 +14,9 @@ import type { HandoffNote, HandoffElementContext, HandoffPreferences, HandoffSec
 import { useHandoffComposer } from '../../composables/use-handoff-composer'
 import PopupShell from '../PopupShell.vue'
 import HandoffSectionList from './HandoffSectionList.vue'
+import ComponentBreadcrumb from './ComponentBreadcrumb.vue'
+import type { ComponentAncestor } from '../../utils/component-boundary'
+import { getBreadcrumbView } from '../../utils/breadcrumb-view'
 
 // ---------------------------------------------------------------------------
 // Props / Emits
@@ -25,16 +28,41 @@ const props = defineProps<{
   preferences: HandoffPreferences
   show: boolean
   style?: CSSProperties
+  /** Live DOM element the composer is anchored to — drives the ancestor
+   *  breadcrumb. Pass only when creating (not editing), so chips are hidden
+   *  in edit mode (re-anchoring a saved note isn't supported). */
+  targetEl?: HTMLElement | null
+  /** When the composer was re-anchored via a breadcrumb chip click, the
+   *  chip's name. Used to force the current chip label. */
+  forcedCurrentName?: string | null
 }>()
 
 const emit = defineEmits<{
   save: [note: HandoffNote]
   cancel: []
   delete: []
+  /** Designer clicked a breadcrumb chip — caller should re-anchor the
+   *  in-flight composer onto the ancestor (el + name). */
+  're-target': [ancestor: ComponentAncestor]
 }>()
 
 /** True when this composer is editing an existing note (vs. creating a new one). */
 const isEditing = computed(() => !!props.initial)
+
+// Breadcrumb view — same shared helper inspect + annotation consume.
+// Create-mode only: edit mode hides chips so a designer can't accidentally
+// re-anchor a saved note onto a different element (which would invalidate
+// cssSelector / box-model snapshots).
+const breadcrumb = computed(() => {
+  if (isEditing.value || !props.targetEl) return { ancestors: [], current: '' }
+  return getBreadcrumbView(props.targetEl, {
+    forcedCurrentName: props.forcedCurrentName ?? null,
+  })
+})
+
+function onChipClick(ancestor: ComponentAncestor) {
+  emit('re-target', ancestor)
+}
 
 function handleDelete() {
   emit('delete')
@@ -121,10 +149,16 @@ onUnmounted(() => document.removeEventListener('keydown', onCmdEnter, { capture:
     @delete="handleDelete"
   >
     <template #body>
+      <ComponentBreadcrumb
+        :ancestors="breadcrumb.ancestors"
+        :current="breadcrumb.current"
+        @chip-click="onChipClick"
+      />
       <HandoffSectionList
         ref="sectionListRef"
         :sections="composer.sections.value"
         :context="context"
+        :hide-identity-strip="true"
         @add-section="handleAddSection"
         @remove-section="composer.removeSection"
         @update-section="composer.updateSection"

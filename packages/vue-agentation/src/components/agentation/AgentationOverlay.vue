@@ -76,6 +76,7 @@ const props = defineProps<Props>()
 const emit = defineEmits<{
   'pending-submit': [comment: string]
   'pending-cancel': []
+  'pending-retarget': [ancestor: { el: HTMLElement; name: string }]
   'edit-submit': [comment: string]
   'edit-cancel': []
   'edit-delete': []
@@ -225,8 +226,11 @@ function onDragRectMounted(el: unknown) {
         :light-mode="!isDarkMode"
         :accent-color="styles.popupAccentColor(pendingAnnotation.isMultiSelect)"
         :style="styles.popupStyle(pendingAnnotation.x, pendingAnnotation.y, !!pendingAnnotation.isFixed)"
+        :target-el="pendingAnnotation.isMultiSelect ? null : (pendingAnnotation.targetElement ?? null)"
+        :forced-current-name="pendingAnnotation.forcedComponentName ?? null"
         @submit="(c: string) => emit('pending-submit', c)"
         @cancel="emit('pending-cancel')"
+        @re-target="(a) => emit('pending-retarget', a)"
       />
     </template>
 
@@ -284,6 +288,8 @@ function onDragRectMounted(el: unknown) {
         :app-context="editingAnnotation.appContext"
         :semantic-context="editingAnnotation.semanticContext"
         :screenshot="editingAnnotation.screenshot"
+        :target-el="editingAnnotation.isMultiSelect ? null : (editingTargetElement ?? null)"
+        :readonly-breadcrumb="true"
         @submit="(c: string) => emit('edit-submit', c)"
         @cancel="emit('edit-cancel')"
         @delete="emit('edit-delete')"

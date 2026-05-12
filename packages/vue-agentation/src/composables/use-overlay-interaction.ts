@@ -979,6 +979,41 @@ export function useOverlayInteraction(options: {
     if (originRectCleanupTimer) clearTimeout(originRectCleanupTimer)
   })
 
+  /**
+   * Rebuild the pending-annotation fields for a new target element. Used by
+   * the AnnotationPopup breadcrumb so a designer can re-anchor the in-flight
+   * annotation onto an ancestor component without canceling and re-clicking.
+   *
+   * Reuses the same helpers as the initial click path so metadata stays in
+   * lockstep. Does NOT mutate state — caller merges into the annotation store.
+   */
+  async function retargetPendingForElement(
+    newEl: HTMLElement,
+    forcedComponentName?: string,
+  ): Promise<Partial<PendingAnnotation>> {
+    const { name: rawName, path: elementPath } = identifyElement(newEl)
+    const presentation = getElementPresentation(newEl, rawName)
+    const rect = newEl.getBoundingClientRect()
+    const isFixed = isElementFixed(newEl)
+
+    return {
+      element: presentation.name,
+      elementPath,
+      boundingBox: {
+        x: rect.left,
+        y: isFixed ? rect.top : rect.top + window.scrollY,
+        width: rect.width,
+        height: rect.height,
+      },
+      isFixed,
+      ...await buildElementMetadata(newEl),
+      targetElement: newEl,
+      cssSelector: getCssSelector(newEl),
+      vueComponents: presentation.vueComponents,
+      forcedComponentName,
+    }
+  }
+
   return {
     isDragging,
     dragState,
@@ -990,5 +1025,6 @@ export function useOverlayInteraction(options: {
     createMultiSelectPendingAnnotation,
     clearPendingMultiSelect,
     dragRectStyle,
+    retargetPendingForElement,
   }
 }

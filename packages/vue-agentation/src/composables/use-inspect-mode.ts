@@ -24,7 +24,16 @@ import { getElementContext } from '../handoff/element-context'
 
 export type InspectState =
   | { phase: 'idle' }
-  | { phase: 'selected'; el: HTMLElement; context: HandoffElementContext }
+  | {
+      phase: 'selected'
+      el: HTMLElement
+      context: HandoffElementContext
+      /** When the lock was reached via a breadcrumb chip click, the chip's
+       *  name. Used by the spec card to force the current chip label so it
+       *  reflects what the user clicked rather than whatever detectComponent
+       *  resolves for the el (which may be a deeper child component). */
+      forcedName?: string
+    }
 
 // ---------------------------------------------------------------------------
 // Composable
@@ -55,6 +64,8 @@ export function useInspectMode(active: Ref<boolean>) {
     const topEl = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null
     if (topEl && isOnChrome(topEl)) return
 
+    // Lands on the deepest DOM element under the cursor — matches annotation
+    // mode. Designers climb to the owning component via the breadcrumb chips.
     const el = resolveOverlayTarget({ x: e.clientX, y: e.clientY })
     hoveredEl.value = el
   }
@@ -88,11 +99,22 @@ export function useInspectMode(active: Ref<boolean>) {
       return
     }
 
+    await lockEl(el)
+  }
+
+  /**
+   * Programmatically lock onto a specific element — invoked by the spec-card
+   * breadcrumb so chip clicks can re-target without going through the
+   * pointer-resolution pipeline. When `forcedName` is provided, the spec
+   * card uses it as the current chip label (rather than re-deriving via
+   * detectComponent on the el).
+   */
+  async function lockEl(el: HTMLElement, forcedName?: string) {
     pendingEl = el
     const ctx = await getElementContext(el, { includeTextContent: false })
     if (!active.value || el !== pendingEl) return
 
-    state.value = { phase: 'selected', el, context: ctx }
+    state.value = { phase: 'selected', el, context: ctx, forcedName }
   }
 
   // -------------------------------------------------------------------------
@@ -135,5 +157,5 @@ export function useInspectMode(active: Ref<boolean>) {
     pendingEl = null
   }
 
-  return { state, hoveredEl, reset }
+  return { state, hoveredEl, reset, lockEl }
 }

@@ -14,12 +14,24 @@
 import { ref, computed } from 'vue'
 import type { HandoffElementContext } from '../../handoff/types'
 import { buildSpecRows } from '../../handoff/spec-rows'
+import { getBreadcrumbView } from '../../utils/breadcrumb-view'
+import type { ComponentAncestor } from '../../utils/component-boundary'
 import HandoffSpecRow from './HandoffSpecRow.vue'
 import HandoffSpecAllClasses from './HandoffSpecAllClasses.vue'
 import HandoffSpecComplexPropRow from './HandoffSpecComplexPropRow.vue'
+import ComponentBreadcrumb from './ComponentBreadcrumb.vue'
 
 const props = defineProps<{
   context: HandoffElementContext
+  /** Live DOM reference for the current target — used to derive the
+   *  ancestor breadcrumb chips. Optional: when omitted, the breadcrumb is
+   *  hidden (e.g. for handoff read-card previews where re-target is N/A). */
+  targetEl?: HTMLElement | null
+  /** When the current target was reached by clicking a breadcrumb chip,
+   *  the chip's name is passed through here so `current` reflects what
+   *  the user picked — even if detectComponent on the el would resolve
+   *  to a different (deeper) component. */
+  forcedCurrentName?: string | null
   /** Show a top-level expand/collapse affordance for the whole card. */
   collapsible?: boolean
   initiallyCollapsed?: boolean
@@ -27,6 +39,9 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   copy: [payload: { label: string; value: string }]
+  /** Designer clicked a breadcrumb chip — caller should re-lock the inspect
+   *  target on the ancestor's el AND record its name as the forced label. */
+  're-target': [ancestor: ComponentAncestor]
 }>()
 
 const collapsed = ref(!!props.initiallyCollapsed)
@@ -98,12 +113,42 @@ function classifyProp(label: string, raw: unknown): PropRow {
 function onCopy(payload: { label: string; value: string }) {
   emit('copy', payload)
 }
+
+// Breadcrumb view — chips + current label come from the shared helper so
+// inspect / annotation / handoff all show identical breadcrumbs for the
+// same element.
+const breadcrumb = computed(() =>
+  getBreadcrumbView(props.targetEl ?? null, {
+    forcedCurrentName: props.forcedCurrentName ?? null,
+  }),
+)
+
+// When the breadcrumb is shown, the legacy spec-header below would duplicate
+// the current chip's label ("SlotVNodes > SlotVNodes"). Hide it in that case.
+const showLegacyHeader = computed(() => breadcrumb.value.ancestors.length === 0)
+
+function onChipClick(ancestor: ComponentAncestor) {
+  emit('re-target', ancestor)
+}
 </script>
 
 <template>
   <section class="spec-card">
-    <!-- Header -->
-    <header class="spec-header">
+    <!-- Breadcrumb — single source of truth (getBreadcrumbView). Click an
+         outer chip to re-lock on that ancestor. Hidden when there are no
+         outer ancestors. -->
+    <ComponentBreadcrumb
+      :ancestors="breadcrumb.ancestors"
+      :current="breadcrumb.current"
+      @chip-click="onChipClick"
+    />
+
+    <!-- Header — only shown when there's no breadcrumb (would otherwise
+         duplicate the current ★ chip's label). The collapse button (when
+         `collapsible`) lives here too; in inspect mode the card is always
+         non-collapsible so this header simply vanishes once the breadcrumb
+         is present. -->
+    <header v-if="showLegacyHeader" class="spec-header">
       <button
         v-if="collapsible"
         class="spec-collapse"

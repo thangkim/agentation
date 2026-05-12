@@ -16,6 +16,10 @@ import HandoffAddSection from './HandoffAddSection.vue'
 const props = defineProps<{
   sections: HandoffSection[]
   context: HandoffElementContext
+  /** Suppress the identity strip — used by the composer popup when its
+   *  breadcrumb already shows the component name above (avoids duplicating
+   *  the same label with a noisier `context.elementName`). */
+  hideIdentityStrip?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -53,8 +57,9 @@ defineExpose({ focusLastTextarea })
 <template>
   <div ref="rootRef" class="section-list">
     <!-- Element-identity strip — minimal "what am I annotating?" header.
-         Full spec breakdown lives in inspect mode (toolbar shortcut D). -->
-    <div class="identity-strip" :title="context.elementPath">
+         Suppressed when the parent (composer) already shows a breadcrumb
+         with the same label above us. -->
+    <div v-if="!hideIdentityStrip" class="identity-strip" :title="context.elementPath">
       <span class="identity-tag">{{ identityLabel }}</span>
       <span class="identity-name">{{ context.elementName }}</span>
     </div>

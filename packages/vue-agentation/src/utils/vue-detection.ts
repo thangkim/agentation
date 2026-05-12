@@ -515,6 +515,116 @@ export function isPropEditingAvailable(): boolean {
   return method === 'vueParentComponent' || method === 'devtoolsHook'
 }
 
+/**
+ * Resolve a usable root DOM element for a component instance.
+ * Single-root templates set `vnode.el` to the root element; fragment-rooted
+ * templates set it to a comment anchor instead. Falls back through
+ * `subTree.el` → first DOM child of subTree before giving up.
+ */
+/**
+ * Resolve a DOM element associated with `instance`. Preferred strategy:
+ * walk DOM **up** from `hintEl` looking for the first element whose
+ * `__vueParentComponent === instance`. Vue sets that property on every
+ * element it renders, so this is the most precise way to find the
+ * instance's actual rendered DOM. Falls back through vnode.el, subTree.el,
+ * and a recursive VNode walk for components with no own DOM.
+ */
+function getInstanceRootEl(
+  instance: any,
+  hintEl?: HTMLElement | null,
+): HTMLElement | null {
+  if (!instance) return null
+  // 1. DOM walk — most reliable. Returns the exact element Vue tagged with
+  //    this instance.
+  if (hintEl) {
+    let current: HTMLElement | null = hintEl
+    while (current && current !== document.body) {
+      if ((current as any).__vueParentComponent === instance) return current
+      current = current.parentElement
+    }
+  }
+  // 2. Single-root template: vnode.el IS the rendered root.
+  const vnodeEl = instance.vnode?.el
+  if (vnodeEl instanceof HTMLElement) return vnodeEl
+  // 3. Fragment-rooted: subTree.el is the first rendered DOM node.
+  const subEl = instance.subTree?.el
+  if (subEl instanceof HTMLElement) return subEl
+  // 4. Last resort — walk the VNode tree for any HTMLElement.
+  return walkVNodeForFirstEl(instance.subTree)
+}
+
+function walkVNodeForFirstEl(vnode: any): HTMLElement | null {
+  if (!vnode) return null
+  if (vnode.el instanceof HTMLElement) return vnode.el
+  if (Array.isArray(vnode.children)) {
+    for (const child of vnode.children) {
+      const found = walkVNodeForFirstEl(child)
+      if (found) return found
+    }
+  }
+  if (vnode.component?.subTree) {
+    return walkVNodeForFirstEl(vnode.component.subTree)
+  }
+  return null
+}
+
+/**
+ * Walk the `instance.parent` chain starting from `element` and return a list
+ * of `{ el, name }` pairs for each named (filtered) ancestor. Outer
+ * (root-most) component comes last.
+ *
+ * Uses the same chain `getVueComponentChain` produces for the hover tooltip
+ * — that's known to yield the full `Tree > TreeNode > SlotVNodes`-style
+ * chain. The only addition here is resolving a DOM element for each
+ * instance so the chip can re-target on click. The resolver is permissive:
+ * when a component has no reliable own-root (fragment-rooted delegators,
+ * etc.) we reuse the originally-clicked element as the chip target. That
+ * means re-targeting may land on the same el for multiple consecutive
+ * fragment wrappers — acceptable, since the user can keep navigating.
+ */
+export function walkComponentAncestors(
+  element: HTMLElement,
+  config?: VueDetectionConfig,
+): Array<{ el: HTMLElement; name: string }> {
+  if (config?.mode === 'off') return []
+  const resolved = resolveConfig(config)
+  const domClasses =
+    resolved.mode === 'smart' ? getAncestorClasses(element) : undefined
+
+  const instance = getVueInstance(element)
+  if (!instance) return []
+
+  const out: Array<{ el: HTMLElement; name: string }> = []
+  let current = instance
+  let depth = 0
+
+  while (
+    current &&
+    depth < resolved.maxDepth &&
+    out.length < resolved.maxComponents
+  ) {
+    const name = getInstanceName(current)
+    if (
+      name &&
+      !isMinifiedName(name) &&
+      shouldIncludeComponent(name, depth, resolved, domClasses)
+    ) {
+      // Resolve each chip's true rendered DOM via the DOM-up walk from the
+      // click target. Vue sets __vueParentComponent on every rendered
+      // element, so for any ancestor `current` we walk up from `element`
+      // and find the first DOM owned by `current`. That's a precise click
+      // target for the chip — re-target moves the highlight to the actual
+      // component's rendered rect.
+      const ownEl = getInstanceRootEl(current, element)
+      out.push({ el: ownEl ?? element, name })
+    }
+    current = current.parent
+    depth++
+  }
+
+  return out
+}
+
 // -----------------------------------------------------------------------------
 // Browser console diagnostic — call window.__agentationDiag() to debug
 // -----------------------------------------------------------------------------

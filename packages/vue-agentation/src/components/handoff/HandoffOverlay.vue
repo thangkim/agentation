@@ -344,9 +344,12 @@ function onDelete(): void {
         :initial="handoff.editingNote.value ?? undefined"
         :preferences="handoff.preferences"
         :style="composerStyle"
+        :target-el="handoff.selectedElement.value"
+        :forced-current-name="handoff.composerForcedName.value"
         @save="onSave"
         @cancel="onCancel"
         @delete="onDelete"
+        @re-target="(a) => handoff.retargetComposer(a.el, a.name)"
       />
     </div>
   </Teleport>

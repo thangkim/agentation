@@ -34,6 +34,12 @@ const props = defineProps<{
   feedbackPublished?: boolean
 }>()
 
+const emit = defineEmits<{
+  /** Designer clicked an ancestor chip in the spec card — re-lock onto the
+   *  ancestor's el AND record the chip's name as the forced current label. */
+  're-target': [ancestor: { el: HTMLElement; name: string }]
+}>()
+
 // ---------------------------------------------------------------------------
 // RAF tracking — separate registry IDs for the locked (selected) element and
 // the hover preview. Each callback updates its own rect ref.
@@ -85,6 +91,10 @@ const showHoverPreview = computed(() => {
 
 const context = computed(() =>
   props.state.phase === 'idle' ? null : props.state.context,
+)
+
+const forcedCurrentName = computed(() =>
+  props.state.phase === 'selected' ? props.state.forcedName ?? null : null,
 )
 
 // ---------------------------------------------------------------------------
@@ -178,7 +188,13 @@ const cardStyle = computed(() => {
         data-agentation-root
         :style="cardStyle"
       >
-        <HandoffSpecCard :context="context" :collapsible="false" />
+        <HandoffSpecCard
+          :context="context"
+          :target-el="selectedEl"
+          :forced-current-name="forcedCurrentName"
+          :collapsible="false"
+          @re-target="(ancestor) => emit('re-target', ancestor)"
+        />
       </div>
     </template>
   </Teleport>
@@ -238,6 +254,9 @@ const cardStyle = computed(() => {
     Roboto,
     sans-serif;
   animation: inspect-card-enter 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+  /* Smooth position transition when the locked target changes — matches
+     the handoff composer so retarget feels consistent across modes. */
+  transition: left 180ms cubic-bezier(0.4, 0, 0.2, 1), top 180ms cubic-bezier(0.4, 0, 0.2, 1);
   pointer-events: auto;
 }
 

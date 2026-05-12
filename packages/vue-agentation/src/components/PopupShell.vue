@@ -222,6 +222,11 @@ defineExpose({ shake, cancel });
   width: 280px;
   max-height: calc(100vh - 32px);
   overflow-y: auto;
+  /* Smoothly slide to a new anchor when the popup is re-positioned (e.g.
+     handoff composer retarget via breadcrumb chip). Only `left`/`top` are
+     transitioned — `transform` is reserved for the entrance/exit/shake
+     keyframes and must NOT be transitioned here. */
+  transition: left 180ms cubic-bezier(0.4, 0, 0.2, 1), top 180ms cubic-bezier(0.4, 0, 0.2, 1);
   overscroll-behavior: contain;
   padding: 0.75rem 1rem 14px;
   background: #1a1a1a;

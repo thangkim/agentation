@@ -39,6 +39,9 @@ export function useHandoffMode(options: UseHandoffModeOptions) {
 
   /** shallowRef — element identity, not a deep-reactive DOM node. */
   const selectedElement = shallowRef<HTMLElement | null>(null)
+  /** Set when the composer was re-anchored via a breadcrumb chip click —
+   *  used to force the current chip label inside the composer's breadcrumb. */
+  const composerForcedName = ref<string | null>(null)
   const elementContext = ref<HandoffElementContext | null>(null)
   const composerOpen = ref(false)
   const editingNoteId = ref<string | null>(null)
@@ -119,6 +122,7 @@ export function useHandoffMode(options: UseHandoffModeOptions) {
     editingNoteId.value = resolvedExistingId
     elementContext.value = null
     composerOpen.value = false
+    composerForcedName.value = null
 
     let ctx: HandoffElementContext
     try {
@@ -152,9 +156,49 @@ export function useHandoffMode(options: UseHandoffModeOptions) {
     elementContext.value = null
     selectedElement.value = null
     editingNoteId.value = null
+    composerForcedName.value = null
     // Bump generation so any in-flight openComposer awaits are discarded
     // rather than racing the close.
     generation++
+  }
+
+  /**
+   * Re-anchor an open composer onto a new element — used by the breadcrumb
+   * chips inside the composer popup. Re-resolves the element context for the
+   * new target so the spec card + sections snapshot reflect the chosen
+   * ancestor. Does NOT trigger the one-note-per-element redirect (caller is
+   * mid-authoring) and does NOT reset composer draft state.
+   *
+   * No-op when editing an existing note — re-anchoring a saved note would
+   * invalidate cssSelector + box-model snapshots tied to it.
+   */
+  async function retargetComposer(
+    newEl: HTMLElement,
+    forcedName?: string,
+  ): Promise<void> {
+    if (editingNoteId.value) return
+    const myGeneration = ++generation
+    // Update selectedElement + forced name immediately so the position
+    // (anchored to selectedElement.value) starts animating now. Keep
+    // elementContext non-null during the async fetch — nulling it would
+    // unmount the popup (v-if guard) and replay the entrance animation
+    // on re-mount instead of sliding smoothly to the new rect.
+    selectedElement.value = newEl
+    composerForcedName.value = forcedName ?? null
+
+    let ctx: HandoffElementContext
+    try {
+      ctx = await getElementContext(newEl, {
+        includeTextContent: draft.preferences.includeTextContent,
+      })
+    } catch (err) {
+      console.error('[handoff] retargetComposer failed:', err)
+      return
+    }
+
+    // Discard if a newer call superseded us during the await.
+    if (myGeneration !== generation) return
+    elementContext.value = ctx
   }
 
   // ---------------------------------------------------------------------------
@@ -236,6 +280,7 @@ export function useHandoffMode(options: UseHandoffModeOptions) {
   return {
     selectedElement,
     elementContext,
+    composerForcedName,
     composerOpen,
     editingNoteId,
     isEditing,
@@ -245,6 +290,7 @@ export function useHandoffMode(options: UseHandoffModeOptions) {
     recentlyRedirectedNoteId,
     openComposer,
     closeComposer,
+    retargetComposer,
     saveNote,
     deleteNote,
     flashNote,

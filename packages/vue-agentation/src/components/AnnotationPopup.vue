@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { ref, watch, onMounted, onBeforeUnmount, type CSSProperties } from "vue";
+import { ref, computed, watch, onMounted, onBeforeUnmount, type CSSProperties } from "vue";
 import { originalSetTimeout } from "../utils/freeze-animations";
 import PopupShell from "./PopupShell.vue";
 import AnnotationContextChip from "./feedback/AnnotationContextChip.vue";
+import ComponentBreadcrumb from "./handoff/ComponentBreadcrumb.vue";
 import type { AppContext } from "../types";
+import type { ComponentAncestor } from "../utils/component-boundary";
+import { getBreadcrumbView } from "../utils/breadcrumb-view";
 
 // =============================================================================
 // Helpers
@@ -48,6 +51,19 @@ const props = withDefaults(
     semanticContext?: Record<string, string>;
     screenshot?: string;
     onRestoreContext?: () => void;
+    /** Live DOM reference for the click target — required to render the
+     *  ancestor breadcrumb above the header. Pass only for *pending* (newly
+     *  created) annotations; omit for edit mode so chips don't appear. */
+    targetEl?: HTMLElement | null;
+    /** When the current target was reached via a breadcrumb chip click,
+     *  the chip's name. Overrides the auto-detected `current` label so the
+     *  breadcrumb reflects exactly what the user picked. */
+    forcedCurrentName?: string | null;
+    /** Edit-mode flag: when true, never render breadcrumb chips even if
+     *  `targetEl` is provided. The popup still uses targetEl to derive a
+     *  clean header label, but the chips themselves stay hidden so a saved
+     *  annotation can't be re-anchored mid-edit. */
+    readonlyBreadcrumb?: boolean;
   }>(),
   {
     placeholder: "What should change?",
@@ -63,7 +79,42 @@ const emit = defineEmits<{
   submit: [text: string, cssChanges?: Array<{ property: string; value: string }>];
   cancel: [];
   delete: [];
+  /** Designer clicked an ancestor chip — caller should re-anchor the
+   *  pending annotation onto the ancestor (el + name). */
+  "re-target": [ancestor: ComponentAncestor];
 }>();
+
+// =============================================================================
+// Ancestor breadcrumb — pending mode only (gated by presence of `targetEl`).
+// Mirrors HandoffSpecCard semantics: outer ancestors are clickable; the
+// current target chip is marked with ★.
+// =============================================================================
+
+// Breadcrumb view — same shared helper inspect + handoff consume. Pending
+// mode only (gated by presence of `targetEl`); edit-mode pendings receive
+// no `targetEl` from AgentationOverlay so chips never appear there.
+const breadcrumb = computed(() =>
+  getBreadcrumbView(props.targetEl ?? null, {
+    forcedCurrentName: props.forcedCurrentName ?? null,
+  }),
+);
+
+const showBreadcrumb = computed(
+  () => !props.readonlyBreadcrumb && !!props.targetEl && breadcrumb.value.ancestors.length > 0,
+);
+
+/** Clean header label — derived from the live target element when available,
+ *  so edit popups stop showing the noisy persisted `element` string (e.g.
+ *  "<Tree> <TreeNode> hui tree") and instead show the same concise
+ *  component/element label as the breadcrumb's current chip would. */
+const headerLabel = computed(() => {
+  if (props.targetEl && breadcrumb.value.current) return breadcrumb.value.current;
+  return props.element;
+});
+
+function onChipClick(ancestor: ComponentAncestor) {
+  emit("re-target", ancestor);
+}
 
 // =============================================================================
 // State
@@ -174,8 +225,23 @@ defineExpose({ shake });
   >
     <template #body>
       <div :class="['body', { light: lightMode }]">
-        <!-- Header -->
-        <div class="header">
+        <!-- Ancestor breadcrumb — pending mode only (gated by `targetEl`).
+             When shown, replaces the legacy element-label header line below
+             to avoid duplicating the component path. -->
+        <ComponentBreadcrumb
+          v-if="showBreadcrumb"
+          :ancestors="breadcrumb.ancestors"
+          :current="breadcrumb.current"
+          :light-mode="lightMode"
+          @chip-click="onChipClick"
+        />
+
+        <!-- Header — only shown when there's no breadcrumb (edit mode, or
+             pending without a Vue chain). The computed-styles toggle stays
+             accessible either way: it remains in the header here, and slots
+             into the breadcrumb-adjacent area for pending mode via the
+             dedicated toggle below the breadcrumb. -->
+        <div v-if="!showBreadcrumb" class="header">
           <template v-if="computedStyles && Object.keys(computedStyles).length > 0">
             <button class="header-toggle" type="button" @click="toggleStyles">
               <svg
@@ -194,15 +260,42 @@ defineExpose({ shake });
                   stroke-linejoin="round"
                 />
               </svg>
-              <span class="element" v-text="element" />
+              <span class="element" v-text="headerLabel" />
             </button>
           </template>
           <template v-else>
-            <span class="element" v-text="element" />
+            <span class="element" v-text="headerLabel" />
           </template>
 
           <span v-if="timestamp" class="timestamp" v-text="timestamp" />
         </div>
+
+        <!-- Compact computed-styles toggle for pending mode when the breadcrumb
+             is shown — replaces the now-hidden header-toggle. -->
+        <button
+          v-if="showBreadcrumb && computedStyles && Object.keys(computedStyles).length > 0"
+          class="header-toggle header-toggle--compact"
+          type="button"
+          @click="toggleStyles"
+        >
+          <svg
+            :class="['chevron', isStylesExpanded ? 'expanded' : '']"
+            width="14"
+            height="14"
+            viewBox="0 0 14 14"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <path
+              d="M5.5 10.25L9 7.25L5.75 4"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <span class="header-toggle-label">Computed styles</span>
+        </button>
 
         <!-- Collapsible computed styles section -->
         <div
@@ -314,6 +407,23 @@ defineExpose({ shake });
   & .element {
     flex: 1;
   }
+}
+
+/* Compact variant — shown below the breadcrumb so designers can still expand
+   computed styles without the verbose element label cluttering the row. */
+.header-toggle--compact {
+  flex: none;
+  margin-bottom: 0.5rem;
+  font-size: 0.6875rem;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.body.light .header-toggle--compact {
+  color: rgba(0, 0, 0, 0.55);
+}
+
+.header-toggle-label {
+  font-size: inherit;
 }
 
 .chevron {

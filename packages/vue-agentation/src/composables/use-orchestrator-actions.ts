@@ -370,6 +370,21 @@ export function useOrchestratorActions(deps: OrchestratorDeps) {
 
     hoveredMarkerId.value = annotation.id
 
+    // Prefer the stored live targetElement when it's still mounted — this
+    // preserves the retargeted ancestor after a breadcrumb chip click. The
+    // bbox-center lookup below otherwise resolves to whichever DOM node is
+    // deepest at the rect's center, which is typically the inner click
+    // target (the descendant), NOT the retargeted ancestor.
+    if (
+      !annotation.elementBoundingBoxes?.length &&
+      annotation.targetElement instanceof HTMLElement &&
+      document.contains(annotation.targetElement)
+    ) {
+      hoveredTargetElement.value = annotation.targetElement
+      hoveredTargetElements.value = []
+      return
+    }
+
     if (annotation.elementBoundingBoxes?.length) {
       const elements: HTMLElement[] = []
       for (const bb of annotation.elementBoundingBoxes) {
