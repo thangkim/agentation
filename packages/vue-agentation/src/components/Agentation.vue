@@ -394,7 +394,8 @@ async function handleHandoffExportBands(id: string): Promise<void> {
   try {
     const result = await captureElementWithBands(el, { format: 'blob', includeMargin: true })
     if (result.format !== 'blob') return
-    const suggestedName = `${(note.element.elementName || note.element.tagName || 'element').toLowerCase().replace(/\s+/g, '-')}-spacing.png`
+    const baseName = (note.element.elementName || note.element.tagName || 'element').toLowerCase().replace(/\s+/g, '-')
+    const suggestedName = `${baseName}-spacing.webp`
 
     // showSaveFilePicker opens a native Save-As dialog (Chrome/Edge 86+).
     // Cast to any — this API is not yet in TypeScript 5.6's DOM lib.
@@ -404,7 +405,7 @@ async function handleHandoffExportBands(id: string): Promise<void> {
     if (typeof showPicker === 'function') {
       const handle = await showPicker({
         suggestedName,
-        types: [{ description: 'PNG image', accept: { 'image/png': ['.png'] } }],
+        types: [{ description: 'WebP image', accept: { 'image/webp': ['.webp'] } }],
       })
       const writable = await handle.createWritable()
       await writable.write(result.blob)

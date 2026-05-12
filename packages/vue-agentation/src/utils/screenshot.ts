@@ -348,12 +348,17 @@ export async function captureElementWithBands(
   const h = out.height
 
   if (opts.format === 'blob') {
-    const blob = await new Promise<Blob>((res, rej) => {
-      out.toBlob(b => b ? res(b) : rej(new Error('toBlob returned null')), 'image/png')
-    })
+    // WebP at 0.92 quality — visually identical to PNG for UI screenshots but
+    // ~80-90% smaller. Falls back to PNG if WebP is not supported (e.g. Safari 13-).
+    const tryBlob = (type: string, quality?: number) =>
+      new Promise<Blob | null>((res) => out.toBlob(res, type, quality))
+    const blob =
+      (await tryBlob('image/webp', 0.92)) ??
+      (await tryBlob('image/png')) ??
+      (() => { throw new Error('toBlob returned null') })()
     return { format: 'blob', blob, width: w, height: h }
   }
-  return { format: 'dataUrl', dataUrl: out.toDataURL('image/png'), width: w, height: h }
+  return { format: 'dataUrl', dataUrl: out.toDataURL('image/webp', 0.92), width: w, height: h }
 }
 
 // ---------------------------------------------------------------------------
