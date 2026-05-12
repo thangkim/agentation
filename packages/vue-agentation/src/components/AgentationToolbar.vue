@@ -890,8 +890,12 @@ function handleButton(action: () => void) {
 
       <!-- Single shared shell hosts ALL toolbar dropdowns (settings, history,
            more, measure, palette). Content swaps via AnimatePresence inside
-           AgentationPanel — chrome and animation defined once. -->
+           AgentationPanel — chrome and animation defined once.
+           v-if on `isActive` so deactivating the toolbar UNMOUNTS the panel
+           immediately, skipping AnimatePresence's exit animation (panels are
+           tied to toolbar lifecycle, not their own enter/exit choreography). -->
       <AgentationPanel
+        v-if="isActive"
         :active-key="activeDropdown"
         :near-bottom="isNearBottom"
         :is-light="!isDarkMode"

@@ -216,6 +216,24 @@ const highlightedNotes = computed<HandoffNote[]>(() => {
   return props.handoff.notes.value.filter((n) => ids.has(n.id))
 })
 
+/**
+ * Outline shown while creating a NEW note. Reuses the same RAF-tracked rect
+ * (`composerAnchorRect`) the popup itself is already positioned by, so the
+ * highlight follows scroll/resize identically. Same shape as `highlightStyleFor`
+ * — pulls left/top/width/height off a tracked Rect.
+ */
+const pendingComposeHighlightStyle = computed<CSSProperties | null>(() => {
+  if (props.handoff.editingNoteId.value) return null
+  const r = composerAnchorRect.value
+  if (!r) return null
+  return {
+    left: `${r.left}px`,
+    top: `${r.top}px`,
+    width: `${r.width}px`,
+    height: `${r.height}px`,
+  }
+})
+
 // ---------------------------------------------------------------------------
 // Event handlers
 // ---------------------------------------------------------------------------
@@ -265,6 +283,17 @@ function onDelete(): void {
   if (!id) return
   props.handoff.deleteNote(id)
 }
+
+// ---------------------------------------------------------------------------
+// Imperative shake — used by Agentation.vue to refuse mode switches during
+// compose, matching the AnnotationPopup shake UX.
+// ---------------------------------------------------------------------------
+
+const composerPopupRef = ref<InstanceType<typeof HandoffComposerPopup> | null>(null)
+
+defineExpose({
+  shake: () => composerPopupRef.value?.shake?.(),
+})
 </script>
 
 <template>
@@ -283,6 +312,14 @@ function onDelete(): void {
           } as CSSProperties"
         />
       </template>
+
+      <!-- Pending compose outline — shown only while creating a NEW note.
+           Edit-mode notes are already covered by `highlightedNotes` above. -->
+      <div
+        v-if="pendingComposeHighlightStyle"
+        class="handoff-target-outline active"
+        :style="pendingComposeHighlightStyle"
+      />
 
       <!-- Connectors — dashed leader line from element edge to marker -->
       <template v-for="note in handoff.notes.value" :key="`conn-${note.id}`">
@@ -339,6 +376,7 @@ function onDelete(): void {
       <!-- Composer popup -->
       <HandoffComposerPopup
         v-if="handoff.composerOpen.value && handoff.elementContext.value"
+        ref="composerPopupRef"
         :show="handoff.composerOpen.value"
         :context="handoff.elementContext.value"
         :initial="handoff.editingNote.value ?? undefined"

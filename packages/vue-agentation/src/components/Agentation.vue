@@ -196,6 +196,39 @@ const isMeasurementMode = computed(() => mode.value === 'measurement')
 const isInspectModeActive = computed(() => mode.value === 'inspect')
 const isHandoffMode = computed(() => mode.value === 'handoff')
 
+// Refs to overlays we shake when the user tries to switch modes or open a
+// popover while a pending action is in flight. Wired in template.
+const handoffOverlayRef = ref<InstanceType<typeof HandoffOverlay> | null>(null)
+
+/**
+ * Returns true and shakes the relevant popup when the user tries to perform
+ * an action that would interrupt a pending annotation / edit / handoff
+ * compose. Centralises the "confirm or cancel first" rule so every mode
+ * toggle and popover toggle goes through the same gate.
+ */
+function pendingBlocksAction(): boolean {
+  if (pendingAnnotation.value || actions.editingAnnotation.value) {
+    overlayRef.value?.shake?.()
+    return true
+  }
+  if (handoff.composerOpen.value) {
+    handoffOverlayRef.value?.shake?.()
+    return true
+  }
+  return false
+}
+
+/**
+ * Wrap a toolbar action so it is refused — with a shake — while any pending
+ * popup is open. `attempt` returns true when the action ran, false when it
+ * was blocked, so callers that need follow-up behavior can branch.
+ */
+function attempt(action: () => void): boolean {
+  if (pendingBlocksAction()) return false
+  action()
+  return true
+}
+
 useEventIsolation({
   isActive,
   isDesignMode: design.isDesignMode,
@@ -212,14 +245,19 @@ const measurementMode = useMeasurementMode({
 const { state: inspectState, hoveredEl: inspectHoveredEl, reset: resetInspectState, lockEl: lockInspectEl } = useInspectMode(isInspectModeActive)
 
 function toggleInspectMode() {
+  if (pendingBlocksAction()) return
   if (mode.value === 'inspect') {
     resetInspectState()
     setMode('annotate')
   } else {
-    // Exit other exclusive modes when entering inspect
+    // Exit other exclusive modes when entering inspect. Handoff exits via
+    // the mode change itself (HandoffOverlay v-if), but we still close the
+    // panel popover + composer so the handoff button doesn't stay highlighted
+    // and the composer state doesn't reopen on a later mode flip.
     if (design.isDesignMode.value) design.closeDesignMode()
     if (draw.isDrawMode.value) draw.isDrawMode.value = false
     if (isMeasurementMode.value) { measurementMode.setToolMode('select'); setMode('annotate') }
+    if (isHandoffMode.value) { handoff.closeComposer(); popovers.showHandoff.value = false }
     if (actions.showSettings.value) actions.showSettings.value = false
     if (popovers.showInspect.value) popovers.showInspect.value = false
     setMode('inspect')
@@ -241,6 +279,7 @@ const handoffTracking = useHandoffElementTracking({
 })
 
 function toggleHandoffMode() {
+  if (pendingBlocksAction()) return
   if (mode.value === 'handoff') {
     handoff.closeComposer()
     // Close the panel when exiting handoff mode — otherwise the dropdown
@@ -476,12 +515,15 @@ function exitMeasurementIfActive() {
 }
 
 function toggleMeasurementMode() {
+  if (pendingBlocksAction()) return
   if (mode.value === 'measurement') {
     measurementMode.setToolMode('select')
     setMode('annotate')
   } else {
     if (design.isDesignMode.value) design.closeDesignMode()
     if (draw.isDrawMode.value) draw.isDrawMode.value = false
+    if (isHandoffMode.value) { handoff.closeComposer(); popovers.showHandoff.value = false }
+    if (isInspectModeActive.value) { resetInspectState() }
     if (actions.showSettings.value) actions.showSettings.value = false
     if (popovers.showInspect.value) popovers.showInspect.value = false
     setMode('measurement')
@@ -590,8 +632,15 @@ watch(isActive, (active) => {
     actions.editingAnnotation.value = null
     actions.editingTargetElement.value = null
     actions.editingTargetElements.value = []
+    // Close every AgentationPanel dropdown — the panel shell only renders
+    // while one of these is true, so clearing them all guarantees no panel
+    // stays mounted after deactivation.
     actions.showSettings.value = false
     popovers.showInspect.value = false
+    popovers.showHistory.value = false
+    popovers.showHandoff.value = false
+    popovers.showMore.value = false
+    popovers.showMeasureShortcuts.value = false
     pendingMultiSelectCount.value = 0
     if (isFrozen.value) setFrozen(false)
     // Exit inspect (DevMode) — otherwise the crosshair cursor + overlay
@@ -605,6 +654,12 @@ watch(isActive, (active) => {
       handoff.closeComposer()
       setMode('annotate')
     }
+    // Exit design mode — the palette dropdown is gated by isDesignMode, so
+    // closing design mode hides it. Also clears draw + measurement which
+    // share the toolbar's exclusive-mode lane.
+    if (design.isDesignMode.value) design.closeDesignMode()
+    if (draw.isDrawMode.value) draw.isDrawMode.value = false
+    if (isMeasurementMode.value) measurementMode.setToolMode('select')
   }
 })
 
@@ -720,7 +775,7 @@ useKeyboardShortcuts({
   clearAll: actions.clearAll,
   sendToWebhook: actions.sendToWebhook,
   cancelAnnotation: actions.cancelAnnotation,
-  toggleInspect: popovers.toggleInspect,
+  toggleInspect: guardedToggleInspect,
   showInspect: popovers.showInspect,
   toggleInspectMode,
   toggleHandoffMode,
@@ -786,19 +841,23 @@ const {
     !isMeasurementMode.value &&
     !isInspectModeActive.value &&
     !pendingAnnotation.value &&
-    !actions.editingAnnotation.value,
-  // Note on handoff mode: we deliberately KEEP isInteractive=true so the hover
-  // highlight + element preview still render under the cursor. Left-click,
-  // however, must NOT create a pending annotation — that gating happens in
-  // `onClickElement` below.
+    !actions.editingAnnotation.value &&
+    !handoff.composerOpen.value,
+  // Note on handoff mode: hover preview + left-click are allowed while the
+  // composer is CLOSED (click opens the composer for the clicked element).
+  // Once the composer is open we lock interaction so the pending element's
+  // highlight stays anchored — matches annotation mode's pending lock.
   // Note on inspect mode: isInteractive returns false, so handleMouseMove +
   // handleCaptureClick in useOverlayInteraction skip entirely. The dedicated
   // hover preview and click-to-select behaviour is owned by useInspectMode.
   isBlockingInteractions: () => isActive.value && settings.value.blockInteractions,
-  hasPopup: () => !isMeasurementMode.value && (!!pendingAnnotation.value || !!actions.editingAnnotation.value),
+  hasPopup: () =>
+    !isMeasurementMode.value &&
+    (!!pendingAnnotation.value || !!actions.editingAnnotation.value || handoff.composerOpen.value),
   onShakePopup: () => {
     if (isMeasurementMode.value) return
-    overlayRef.value?.shake()
+    if (handoff.composerOpen.value) handoffOverlayRef.value?.shake?.()
+    else overlayRef.value?.shake()
   },
   getScrollY: () => scrollY.value,
   getVueMode: () => {
@@ -939,16 +998,51 @@ function handleMarkerClick(annotation: Annotation) {
 
 // ─── Toolbar mode toggles (popover-aware) ────────────────────────────────────
 
+/**
+ * Cross-mode teardown for handoff + inspect — these live in the `mode` enum
+ * but aren't owned by `useToolbarPopovers`, so `closeOtherPopovers` doesn't
+ * know about them. Every toggle that enters a different exclusive mode needs
+ * to call this, otherwise the previous mode's overlay (composer, inspect
+ * spec card) stays mounted alongside the new one.
+ */
+function exitHandoffAndInspect() {
+  if (isHandoffMode.value) {
+    handoff.closeComposer()
+    popovers.showHandoff.value = false
+  }
+  if (isInspectModeActive.value) resetInspectState()
+  if (isHandoffMode.value || isInspectModeActive.value) setMode('annotate')
+}
+
 function handleToolbarToggleDesignMode() {
+  // Design mode used to auto-cancel a pending annotation. Now consistent with
+  // the rest of the mode toggles: shake the pending popup and refuse the
+  // switch until the user confirms or cancels.
+  if (pendingBlocksAction()) return
   popovers.closeOtherPopovers('design')
-  if (pendingAnnotation.value) actions.cancelAnnotation()
+  exitHandoffAndInspect()
   design.toggleDesignMode()
 }
 
 function handleToolbarToggleDrawMode() {
+  if (pendingBlocksAction()) return
   popovers.closeOtherPopovers('draw')
+  exitHandoffAndInspect()
   draw.isDrawMode.value = !draw.isDrawMode.value
 }
+
+/**
+ * Popover toggles routed through the pending guard. Opening any of these
+ * dropdowns while an annotation popup or handoff composer is in flight
+ * would visually compete for the same anchor area and lose the user's
+ * unsaved work — shake the popup instead.
+ */
+function guardedToggleSettings() { attempt(popovers.toggleSettings) }
+function guardedToggleHistory()  { attempt(popovers.toggleHistory) }
+function guardedToggleHandoff()  { attempt(popovers.toggleHandoff) }
+function guardedToggleMore()     { attempt(popovers.toggleMore) }
+function guardedToggleInspect()  { attempt(popovers.toggleInspect) }
+function guardedToggleMeasureShortcuts() { attempt(popovers.toggleMeasureShortcuts) }
 
 // ─── Cross-overlay drag coordination ─────────────────────────────────────────
 
@@ -1098,10 +1192,10 @@ defineExpose({
         @toggle-markers="showMarkers = !showMarkers"
         @toggle-design-mode="handleToolbarToggleDesignMode"
         @toggle-draw-mode="handleToolbarToggleDrawMode"
-        @toggle-settings="popovers.toggleSettings"
+        @toggle-settings="guardedToggleSettings"
         :show-inspect="popovers.showInspect.value"
         :inspected-element="inspectedElement"
-        @toggle-inspect="popovers.toggleInspect"
+        @toggle-inspect="guardedToggleInspect"
         @copy="actions.copyOutput"
         @send="actions.sendToWebhook"
         @clear="() => { if (confirmDestructive('Clear all annotations on this page? This cannot be undone.')) actions.clearAll() }"
@@ -1127,14 +1221,14 @@ defineExpose({
         @toggle-measurement-mode="toggleMeasurementMode"
         @toggle-inspect-mode="toggleInspectMode"
         @toggle-handoff-mode="toggleHandoffMode"
-        @toggle-handoff="popovers.toggleHandoff"
+        @toggle-handoff="guardedToggleHandoff"
         :show-history="popovers.showHistory.value"
         :show-more="popovers.showMore.value"
         :show-measure-shortcuts="popovers.showMeasureShortcuts.value"
         :show-palette="design.isDesignMode.value && isActive"
-        @toggle-history="popovers.toggleHistory"
-        @toggle-more="popovers.toggleMore"
-        @toggle-measure-shortcuts="popovers.toggleMeasureShortcuts"
+        @toggle-history="guardedToggleHistory"
+        @toggle-more="guardedToggleMore"
+        @toggle-measure-shortcuts="guardedToggleMeasureShortcuts"
         :annotation-history="annotationHistory.history.value"
         :annotation-count="annotations.length"
         @history-copy="annotationHistory.copyFromHistory"
@@ -1381,6 +1475,7 @@ defineExpose({
              commenting or async cross-user sharing. -->
       <HandoffOverlay
         v-if="isHandoffMode"
+        ref="handoffOverlayRef"
         :handoff="handoff"
         :tracking="handoffTracking"
       />

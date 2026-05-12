@@ -134,6 +134,12 @@ function onCmdEnter(e: KeyboardEvent) {
 
 onMounted(() => document.addEventListener('keydown', onCmdEnter, { capture: true }))
 onUnmounted(() => document.removeEventListener('keydown', onCmdEnter, { capture: true }))
+
+// Exposed so the orchestrator can refuse mode switches during compose by
+// shaking the popup, mirroring the AnnotationPopup shake UX.
+defineExpose({
+  shake: () => shellRef.value?.shake(),
+})
 </script>
 
 <template>
