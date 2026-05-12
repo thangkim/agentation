@@ -182,9 +182,11 @@ function buildSideRects(
         value: sides.left,
         rect: {
           left: rect.left,
-          top: outerOrInnerRect.top,
+          // Span the full element height so the strip fills the entire left
+          // edge, not just the shrunken content-rect height.
+          top: rect.top,
           width: sides.left,
-          height: outerOrInnerRect.height,
+          height: rect.height,
         },
       })
     }
@@ -193,10 +195,11 @@ function buildSideRects(
         side: 'right',
         value: sides.right,
         rect: {
+          // paddingRect right edge = where the right strip begins
           left: outerOrInnerRect.left + outerOrInnerRect.width,
-          top: outerOrInnerRect.top,
+          top: rect.top,
           width: sides.right,
-          height: outerOrInnerRect.height,
+          height: rect.height,
         },
       })
     }
@@ -206,35 +209,30 @@ function buildSideRects(
 }
 
 // -----------------------------------------------------------------------------
-// Label positioning — only the largest side gets a label, avoiding clutter.
+// Label positioning — one label per side, shown when the strip is large enough.
 // -----------------------------------------------------------------------------
 
 type LabeledSide = SideRect & { labelStyle: CSSProperties }
 
-function pickLabeledSide(sides: SideRect[]): LabeledSide | null {
-  if (sides.length === 0) return null
-  // Pick side with largest area (band thickness × element span) so the
-  // label always sits on the most visible strip.
-  let pick = sides[0]
-  let pickArea = pick.rect.width * pick.rect.height
-  for (let i = 1; i < sides.length; i++) {
-    const area = sides[i].rect.width * sides[i].rect.height
-    if (area > pickArea) {
-      pick = sides[i]
-      pickArea = area
-    }
-  }
-  const r = pick.rect
-  const labelStyle: CSSProperties = {
-    left: `${r.left + r.width / 2}px`,
-    top: `${r.top + r.height / 2}px`,
-    transform: 'translate(-50%, -50%)',
-  }
-  return { ...pick, labelStyle }
+// Minimum strip dimensions (px) to show a label without it overflowing.
+const LABEL_MIN_W = 16
+const LABEL_MIN_H = 12
+
+function makeLabeledSides(sides: SideRect[]): LabeledSide[] {
+  return sides
+    .filter((s) => s.rect.width >= LABEL_MIN_W && s.rect.height >= LABEL_MIN_H)
+    .map((s) => ({
+      ...s,
+      labelStyle: {
+        left: `${s.rect.left + s.rect.width / 2}px`,
+        top: `${s.rect.top + s.rect.height / 2}px`,
+        transform: 'translate(-50%, -50%)',
+      } as CSSProperties,
+    }))
 }
 
-const marginLabel = computed(() => pickLabeledSide(marginSides.value))
-const paddingLabel = computed(() => pickLabeledSide(paddingSides.value))
+const marginLabels = computed(() => makeLabeledSides(marginSides.value))
+const paddingLabels = computed(() => makeLabeledSides(paddingSides.value))
 
 // -----------------------------------------------------------------------------
 // Gap zones
@@ -328,13 +326,14 @@ const labelFontSize = computed(() => {
         class="band-strip"
         :style="{ ...rectStyle(side.rect), ...marginFillStyle }"
       />
-      <div
-        v-if="marginLabel && !isDashedOnly"
-        class="band-label"
-        :style="{ ...marginLabel.labelStyle, fontSize: labelFontSize }"
-      >
-        {{ Math.round(marginLabel.value) }}
-      </div>
+      <template v-if="!isDashedOnly">
+        <div
+          v-for="lab in marginLabels"
+          :key="`ml-${lab.side}`"
+          class="band-label"
+          :style="{ ...lab.labelStyle, fontSize: labelFontSize }"
+        >{{ Math.round(lab.value) }}</div>
+      </template>
     </template>
 
     <!-- Padding bands (inside element) -->
@@ -344,13 +343,14 @@ const labelFontSize = computed(() => {
       class="band-strip"
       :style="{ ...rectStyle(side.rect), ...paddingFillStyle }"
     />
-    <div
-      v-if="paddingLabel && !isDashedOnly"
-      class="band-label"
-      :style="{ ...paddingLabel.labelStyle, fontSize: labelFontSize }"
-    >
-      {{ Math.round(paddingLabel.value) }}
-    </div>
+    <template v-if="!isDashedOnly">
+      <div
+        v-for="lab in paddingLabels"
+        :key="`pl-${lab.side}`"
+        class="band-label"
+        :style="{ ...lab.labelStyle, fontSize: labelFontSize }"
+      >{{ Math.round(lab.value) }}</div>
+    </template>
 
     <!-- Gap zones between flex/grid children -->
     <template v-if="showGap && gapRects.length > 0">

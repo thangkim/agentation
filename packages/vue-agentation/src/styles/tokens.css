@@ -39,13 +39,16 @@
     /* legacy alias, points to the closest replacement */
     --ag-easing-out: var(--ag-ease-out-quart);
 
-    /* Z-index */
+    /* Z-index
+       Hierarchy (low → high):
+         canvas → overlay → popup → bands/inspect overlays → toolbar → tooltips
+       Toolbar sits above all overlay chrome so it is always reachable. */
     --ag-z-canvas: 99990;
     --ag-z-overlay: 99995;
-    --ag-z-toolbar: 99998;
     --ag-z-popup: 99999;
     --ag-z-popup-top: 100001;
-    --ag-z-tooltip: 100002;
+    --ag-z-toolbar: 100010;    /* above all overlays (bands 100000, inspect 100000) */
+    --ag-z-tooltip: 100020;    /* above toolbar — tooltips must always float on top */
 
     /* Shadow */
     --ag-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06);

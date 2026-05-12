@@ -378,8 +378,8 @@ function handleHandoffClearAll(): void {
 
 /**
  * Export the annotated element as a PNG with its spacing overlay (padding /
- * margin / gap bands) baked in. Writes to clipboard on success, falls back
- * to a file download if ClipboardItem is unavailable.
+ * margin / gap bands) baked in. Always triggers a file download so the user
+ * can choose where to save. Cross-origin images are proxied via /api/img-proxy.
  */
 async function handleHandoffExportBands(id: string): Promise<void> {
   const note = handoffDraft.notes.value.find((n) => n.id === id)
@@ -390,23 +390,16 @@ async function handleHandoffExportBands(id: string): Promise<void> {
   if (!el) return
 
   try {
-    const result = await captureElementWithBands(el, { format: 'blob' })
+    const result = await captureElementWithBands(el, { format: 'blob', includeMargin: true })
     if (result.format !== 'blob') return
-    const blob = result.blob
-
-    // Try clipboard first (requires user gesture — button click satisfies this)
-    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
-      return
-    }
-
-    // Fallback: download
-    const url = URL.createObjectURL(blob)
+    const name = (note.element.elementName || note.element.tagName || 'element').toLowerCase().replace(/\s+/g, '-')
+    const url = URL.createObjectURL(result.blob)
     const a = document.createElement('a')
     a.href = url
-    const name = (note.element.elementName || note.element.tagName || 'element').toLowerCase().replace(/\s+/g, '-')
     a.download = `${name}-spacing.png`
+    document.body.appendChild(a)
     a.click()
+    document.body.removeChild(a)
     URL.revokeObjectURL(url)
   } catch (err) {
     console.warn('[Agentation] Export with spacing failed:', err)

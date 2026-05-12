@@ -284,10 +284,24 @@ export async function captureElementWithBands(
   const captureRect = opts.includeMargin ? root.marginRect : root.rect
   const PADDING = 16
 
-  // Capture element's visual content (handles CSS, fonts, images, etc.)
+  // Capture element's visual content at scale:1 so CSS-pixel band coordinates
+  // align directly with canvas pixels without DPR scaling to account for.
+  // Cross-origin images are proxied through /api/img-proxy (same pattern used
+  // by captureAnnotationScreenshot) so external images render in the export.
+  const sameOrigin = (url: string) => {
+    try { return new URL(url, window.location.href).origin === window.location.origin } catch { return true }
+  }
+  const fetchFn = async (url: string): Promise<string | false> => {
+    if (!url || sameOrigin(url) || url.startsWith('data:') || url.startsWith('blob:')) return false
+    try {
+      const res = await fetch(`/api/img-proxy?url=${encodeURIComponent(url)}`)
+      return res.ok ? await res.text() : false
+    } catch { return false }
+  }
+
   let elemCanvas: HTMLCanvasElement | null = null
   try {
-    elemCanvas = await mod.domToCanvas(el, { timeout: 8000 })
+    elemCanvas = await mod.domToCanvas(el, { timeout: 8000, scale: 1, fetchFn })
   } catch (err) {
     console.warn('[Agentation] captureElementWithBands: domToCanvas failed', err)
   }
@@ -370,6 +384,20 @@ function drawBandSetOnCanvas(
     drawSideBands(ctx, bs.marginRect, bs.rect, bs.margin, 'margin', alpha, isDashed, tx, ty)
   }
 
+  // Per-side labels — one per strip that has enough room (≥16×12 px)
+  if (!isDashed && alpha > 0) {
+    drawSideLabelIfRoom(ctx, bs.padding.top, bs.rect.left, bs.rect.top, bs.rect.width, bs.padding.top, depth, tx, ty)
+    drawSideLabelIfRoom(ctx, bs.padding.bottom, bs.rect.left, bs.paddingRect.top + bs.paddingRect.height, bs.rect.width, bs.padding.bottom, depth, tx, ty)
+    drawSideLabelIfRoom(ctx, bs.padding.left, bs.rect.left, bs.rect.top, bs.padding.left, bs.rect.height, depth, tx, ty)
+    drawSideLabelIfRoom(ctx, bs.padding.right, bs.paddingRect.left + bs.paddingRect.width, bs.rect.top, bs.padding.right, bs.rect.height, depth, tx, ty)
+    if (showMarginAtRoot && depth === 0) {
+      drawSideLabelIfRoom(ctx, bs.margin.top, bs.marginRect.left, bs.marginRect.top, bs.marginRect.width, bs.margin.top, depth, tx, ty)
+      drawSideLabelIfRoom(ctx, bs.margin.bottom, bs.marginRect.left, bs.rect.top + bs.rect.height, bs.marginRect.width, bs.margin.bottom, depth, tx, ty)
+      drawSideLabelIfRoom(ctx, bs.margin.left, bs.marginRect.left, bs.rect.top, bs.margin.left, bs.rect.height, depth, tx, ty)
+      drawSideLabelIfRoom(ctx, bs.margin.right, bs.rect.left + bs.rect.width, bs.rect.top, bs.margin.right, bs.rect.height, depth, tx, ty)
+    }
+  }
+
   // Gap indicators (flex/grid)
   if (!isDashed && alpha > 0 && bs.gapRects.length > 0) {
     ctx.fillStyle = `rgba(245, 200, 60, ${alpha})`
@@ -389,6 +417,21 @@ function drawBandSetOnCanvas(
       : ty(bs.rect.top) + 10
     drawLabel(ctx, tagText, tagX, tagY, depth)
   }
+}
+
+function drawSideLabelIfRoom(
+  ctx: CanvasRenderingContext2D,
+  value: number,
+  stripLeft: number,
+  stripTop: number,
+  stripW: number,
+  stripH: number,
+  depth: number,
+  tx: (x: number) => number,
+  ty: (y: number) => number,
+): void {
+  if (value <= 0 || stripW < 16 || stripH < 12) return
+  drawLabel(ctx, String(Math.round(value)), tx(stripLeft + stripW / 2), ty(stripTop + stripH / 2), depth)
 }
 
 function drawSideBands(
@@ -428,15 +471,17 @@ function drawSideBands(
       sides.bottom,
     )
   }
+  // Left/right strips span the full outer-rect height (not the inner content height),
+  // matching the same fix applied in HandoffBandSetLayer.vue buildSideRects.
   if (sides.left > 0) {
-    ctx.fillRect(tx(outerRect.left), ty(innerRect.top), sides.left, innerRect.height)
+    ctx.fillRect(tx(outerRect.left), ty(outerRect.top), sides.left, outerRect.height)
   }
   if (sides.right > 0) {
     ctx.fillRect(
       tx(innerRect.left + innerRect.width),
-      ty(innerRect.top),
+      ty(outerRect.top),
       sides.right,
-      innerRect.height,
+      outerRect.height,
     )
   }
 }

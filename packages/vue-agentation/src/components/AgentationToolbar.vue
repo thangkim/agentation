@@ -1084,7 +1084,7 @@ function handleButton(action: () => void) {
   bottom: 1.25rem;
   right: 1.25rem;
   width: var(--toolbar-expanded-width, 375px);
-  z-index: 100000;
+  z-index: var(--ag-z-toolbar, 100010);
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   pointer-events: none;
   transition: left 0s, top 0s, right 0s, bottom 0s;
