@@ -33,8 +33,6 @@ const props = defineProps<{
   hoveredEl: HTMLElement | null
   /** Hide everything when feedback published overlay is active. */
   feedbackPublished?: boolean
-  /** Show box-model bands on the locked element. Default true (phase 7b). */
-  showBands?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -99,6 +97,10 @@ const context = computed(() =>
 const forcedCurrentName = computed(() =>
   props.state.phase === 'selected' ? props.state.forcedName ?? null : null,
 )
+
+// "Show spacing" toggle — persisted only for the session (no draft storage
+// needed; defaulting ON is the right baseline).
+const showSpacing = ref(true)
 
 // ---------------------------------------------------------------------------
 // Geometry helpers
@@ -186,11 +188,10 @@ const cardStyle = computed(() => {
         :style="lockedStyle"
       />
 
-      <!-- Box-model bands on the locked element (phase 7b). Mounted AFTER the
-           locked outline so its strips paint above the outline's tint at the
-           same z-index. Has its own internal Teleport to body. -->
+      <!-- Spacing overlay (padding/margin/gap bands) on the locked element.
+           Toggle via the "Show spacing" button in the spec card footer. -->
       <HandoffBandsOverlay
-        v-if="lockedRect && (showBands ?? true)"
+        v-if="lockedRect && showSpacing"
         :target="selectedEl"
         mode="locked"
         :feedback-published="feedbackPublished"
@@ -210,6 +211,20 @@ const cardStyle = computed(() => {
           :collapsible="false"
           @re-target="(ancestor) => emit('re-target', ancestor)"
         />
+        <!-- Show/hide spacing overlay toggle -->
+        <div class="inspect-spacing-toggle">
+          <button
+            class="inspect-spacing-btn"
+            :class="{ active: showSpacing }"
+            @click="showSpacing = !showSpacing"
+          >
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <path d="M3 9h18M3 15h18M9 3v18" />
+            </svg>
+            {{ showSpacing ? 'Hide spacing' : 'Show spacing' }}
+          </button>
+        </div>
       </div>
     </div>
   </Teleport>
@@ -285,5 +300,62 @@ const cardStyle = computed(() => {
 @keyframes inspect-card-enter {
   from { opacity: 0; transform: scale(0.96) translateY(4px); }
   to   { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+/* ---------------------------------------------------------------------------
+   Show / hide spacing overlay toggle — sits at the foot of the spec card.
+   Matches the spec-collapse / handoff-action button pattern (same font,
+   same colour ramp, same light-theme overrides).
+---------------------------------------------------------------------------- */
+
+.inspect-spacing-toggle {
+  display: flex;
+  align-items: center;
+  padding: 4px 10px 8px;
+}
+
+.inspect-spacing-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: -0.005em;
+  padding: 3px 7px 3px 5px;
+  border-radius: 4px;
+  color: rgb(255 255 255 / 0.4);
+  transition:
+    background var(--ag-duration-fast, 150ms) ease,
+    color var(--ag-duration-fast, 150ms) ease;
+}
+
+.inspect-spacing-btn:hover {
+  background: rgb(255 255 255 / 0.08);
+  color: rgb(255 255 255 / 0.85);
+}
+
+.inspect-spacing-btn.active {
+  color: rgb(255 255 255 / 0.6);
+}
+
+.inspect-spacing-btn.active:hover {
+  color: rgb(255 255 255 / 0.85);
+}
+
+[data-agentation-theme="light"] .inspect-spacing-btn {
+  color: rgb(0 0 0 / 0.4);
+}
+
+[data-agentation-theme="light"] .inspect-spacing-btn:hover {
+  background: rgb(0 0 0 / 0.05);
+  color: rgb(0 0 0 / 0.75);
+}
+
+[data-agentation-theme="light"] .inspect-spacing-btn.active {
+  color: rgb(0 0 0 / 0.55);
 }
 </style>

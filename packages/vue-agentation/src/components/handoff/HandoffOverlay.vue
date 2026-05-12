@@ -198,10 +198,18 @@ const composerStyle = computed<CSSProperties>(() => {
 
 const hoveredNoteId = ref<string | null>(null)
 
-/** Element under the currently-hovered marker — drives the bands preview.
- *  Reuses `hoveredNoteId` so bands appear immediately alongside the read
- *  card, with no separate dwell timer. */
+/** Element whose bands should be previewed.
+ *
+ * Two sources:
+ *   1. Marker hover — `hoveredNoteId` is set by mouse enter/leave.
+ *   2. Composer open — the marker for the active note is hidden so
+ *      hoveredNoteId never fires. Fall back to `selectedElement` so the
+ *      designer always sees bands on the element they're composing for.
+ */
 const bandsHoveredEl = computed<HTMLElement | null>(() => {
+  if (composerOpen.value && props.handoff.selectedElement.value) {
+    return props.handoff.selectedElement.value
+  }
   const id = hoveredNoteId.value
   if (!id) return null
   const note = props.handoff.notes.value.find((n) => n.id === id)

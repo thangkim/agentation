@@ -7,6 +7,20 @@
 // Uses `modern-screenshot` (optional peer dep) for DOM-to-image capture.
 // If not installed, falls back to stroke-only canvas capture.
 //
+// captureElementWithBands: Canvas 2D hybrid approach — uses domToCanvas for
+// the element's rendered content, then draws band geometry on top using Canvas
+// 2D API. Avoids fixed-positioning coordinate mismatch that would occur when
+// capturing document.body with fixed-positioned band strips.
+//
+
+import {
+  buildBandTree,
+  computeBandSet,
+  type BandSet,
+  type BandSides,
+  type BandTreeNode,
+} from '../handoff/bands-geometry'
+import type { Rect } from '../measurement/types'
 
 // Cache the import result so we only try once
 let _domCaptureModule: {
@@ -232,6 +246,232 @@ export function captureDrawingStrokes(
     console.warn("[Agentation] Stroke capture failed:", err);
     return null;
   }
+}
+
+// =============================================================================
+// captureElementWithBands — spec-sheet PNG with baked-in band overlay
+// =============================================================================
+
+export type CaptureWithBandsOpts = {
+  format?: 'dataUrl' | 'blob'
+  maxDepth?: number
+  includeMargin?: boolean
+}
+
+export type CaptureWithBandsResult =
+  | { format: 'dataUrl'; dataUrl: string; width: number; height: number }
+  | { format: 'blob'; blob: Blob; width: number; height: number }
+
+/**
+ * Capture an element with its box-model bands baked into the PNG.
+ *
+ * Hybrid approach:
+ *   1. domToCanvas(el) for the element's visual content
+ *   2. Canvas 2D API for band geometry (padding/margin/gap/dim-tag)
+ *
+ * This avoids the fixed-positioning scroll-coordinate mismatch that would
+ * occur when trying to capture document.body with fixed-position band strips.
+ */
+export async function captureElementWithBands(
+  el: HTMLElement,
+  opts: CaptureWithBandsOpts = {},
+): Promise<CaptureWithBandsResult> {
+  const mod = await getDomCapture()
+  if (!mod) throw new Error('modern-screenshot not installed')
+
+  const tree = buildBandTree(el, { maxDepth: opts.maxDepth ?? 4 })
+  const root = tree.bandSet
+  const captureRect = opts.includeMargin ? root.marginRect : root.rect
+  const PADDING = 16
+
+  // Capture element's visual content (handles CSS, fonts, images, etc.)
+  let elemCanvas: HTMLCanvasElement | null = null
+  try {
+    elemCanvas = await mod.domToCanvas(el, { timeout: 8000 })
+  } catch (err) {
+    console.warn('[Agentation] captureElementWithBands: domToCanvas failed', err)
+  }
+
+  const outW = Math.max(1, Math.round(captureRect.width + PADDING * 2))
+  const outH = Math.max(1, Math.round(captureRect.height + PADDING * 2))
+  const out = document.createElement('canvas')
+  out.width = outW
+  out.height = outH
+  const ctx = out.getContext('2d')!
+
+  // White background
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, outW, outH)
+
+  // Draw element content at its rect position within the output canvas
+  if (elemCanvas) {
+    const dstX = PADDING + (root.rect.left - captureRect.left)
+    const dstY = PADDING + (root.rect.top - captureRect.top)
+    ctx.drawImage(
+      elemCanvas,
+      0, 0, elemCanvas.width, elemCanvas.height,
+      dstX, dstY, root.rect.width, root.rect.height,
+    )
+  }
+
+  // Coordinate helpers: viewport → output canvas
+  const tx = (x: number) => x - captureRect.left + PADDING
+  const ty = (y: number) => y - captureRect.top + PADDING
+
+  // Draw bands deepest-first so root paints on top
+  const flat: BandTreeNode[] = []
+  const flatDeep = (node: BandTreeNode) => {
+    for (const c of node.children) flatDeep(c)
+    flat.push(node)
+  }
+  flatDeep(tree)
+
+  for (const { bandSet, depth } of flat) {
+    drawBandSetOnCanvas(ctx, bandSet, depth, opts.includeMargin ?? false, tx, ty)
+  }
+
+  const w = out.width
+  const h = out.height
+
+  if (opts.format === 'blob') {
+    const blob = await new Promise<Blob>((res, rej) => {
+      out.toBlob(b => b ? res(b) : rej(new Error('toBlob returned null')), 'image/png')
+    })
+    return { format: 'blob', blob, width: w, height: h }
+  }
+  return { format: 'dataUrl', dataUrl: out.toDataURL('image/png'), width: w, height: h }
+}
+
+// ---------------------------------------------------------------------------
+// Canvas 2D band rendering (depth-tiered, matches HandoffBandSetLayer)
+// ---------------------------------------------------------------------------
+
+const DEPTH_ALPHAS = [0.35, 0.22, 0.14, 0.09, 0] as const
+
+function drawBandSetOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  bs: BandSet,
+  depth: number,
+  showMarginAtRoot: boolean,
+  tx: (x: number) => number,
+  ty: (y: number) => number,
+): void {
+  const di = Math.min(depth, DEPTH_ALPHAS.length - 1)
+  const alpha = DEPTH_ALPHAS[di]
+  const isDashed = depth >= 3
+
+  // Padding bands (inside element)
+  if (alpha > 0 || isDashed) {
+    drawSideBands(ctx, bs.rect, bs.paddingRect, bs.padding, 'padding', alpha, isDashed, tx, ty)
+  }
+
+  // Margin bands (outside element — root only, opt-in)
+  if (showMarginAtRoot && depth === 0 && alpha > 0) {
+    drawSideBands(ctx, bs.marginRect, bs.rect, bs.margin, 'margin', alpha, isDashed, tx, ty)
+  }
+
+  // Gap indicators (flex/grid)
+  if (!isDashed && alpha > 0 && bs.gapRects.length > 0) {
+    ctx.fillStyle = `rgba(245, 200, 60, ${alpha})`
+    for (const r of bs.gapRects) {
+      ctx.fillRect(tx(r.left), ty(r.top), r.width, r.height)
+    }
+    const r0 = bs.gapRects[0]
+    drawLabel(ctx, String(Math.round(bs.gapValue)), tx(r0.left + r0.width / 2), ty(r0.top + r0.height / 2), depth)
+  }
+
+  // Dimension tag (depth 0 below element, depth 1 inside top-left)
+  if (depth <= 1) {
+    const tagText = `${Math.round(bs.rect.width)} × ${Math.round(bs.rect.height)}`
+    const tagX = tx(bs.rect.left + bs.rect.width / 2)
+    const tagY = depth === 0
+      ? ty(bs.rect.top + bs.rect.height) + 10
+      : ty(bs.rect.top) + 10
+    drawLabel(ctx, tagText, tagX, tagY, depth)
+  }
+}
+
+function drawSideBands(
+  ctx: CanvasRenderingContext2D,
+  outerRect: Rect,
+  innerRect: Rect,
+  sides: BandSides,
+  type: 'padding' | 'margin',
+  alpha: number,
+  isDashed: boolean,
+  tx: (x: number) => number,
+  ty: (y: number) => number,
+): void {
+  const rgb = type === 'padding' ? '110,200,130' : '244,162,97'
+
+  if (isDashed) {
+    ctx.save()
+    ctx.strokeStyle = `rgba(${rgb}, 0.7)`
+    ctx.lineWidth = 1
+    ctx.setLineDash([3, 3])
+    ctx.strokeRect(tx(outerRect.left), ty(outerRect.top), outerRect.width, outerRect.height)
+    ctx.setLineDash([])
+    ctx.restore()
+    return
+  }
+
+  ctx.fillStyle = `rgba(${rgb}, ${alpha})`
+
+  if (sides.top > 0) {
+    ctx.fillRect(tx(outerRect.left), ty(outerRect.top), outerRect.width, sides.top)
+  }
+  if (sides.bottom > 0) {
+    ctx.fillRect(
+      tx(outerRect.left),
+      ty(innerRect.top + innerRect.height),
+      outerRect.width,
+      sides.bottom,
+    )
+  }
+  if (sides.left > 0) {
+    ctx.fillRect(tx(outerRect.left), ty(innerRect.top), sides.left, innerRect.height)
+  }
+  if (sides.right > 0) {
+    ctx.fillRect(
+      tx(innerRect.left + innerRect.width),
+      ty(innerRect.top),
+      sides.right,
+      innerRect.height,
+    )
+  }
+}
+
+function drawLabel(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  depth: number,
+): void {
+  const fontSize = depth === 0 ? 11 : depth === 1 ? 10 : 9
+  ctx.save()
+  ctx.font = `${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+
+  const metrics = ctx.measureText(text)
+  const pw = 4
+  const tw = metrics.width + pw * 2
+  const th = fontSize + 4
+
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.8)'
+  if ((ctx as CanvasRenderingContext2D & { roundRect?: (x: number, y: number, w: number, h: number, r: number) => void }).roundRect) {
+    ctx.beginPath()
+    ;(ctx as unknown as { roundRect: (x: number, y: number, w: number, h: number, r: number) => void })
+      .roundRect(x - tw / 2, y - th / 2, tw, th, 3)
+    ctx.fill()
+  } else {
+    ctx.fillRect(x - tw / 2, y - th / 2, tw, th)
+  }
+
+  ctx.fillStyle = '#fff'
+  ctx.fillText(text, x, y)
+  ctx.restore()
 }
 
 // ---------------------------------------------------------------------------

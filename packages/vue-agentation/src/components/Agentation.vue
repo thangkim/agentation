@@ -57,6 +57,7 @@ import { useInspectMode } from '../composables/use-inspect-mode'
 import { useHandoffDraft } from '../composables/use-handoff-draft'
 import { useHandoffMode } from '../composables/use-handoff-mode'
 import { useHandoffElementTracking } from '../composables/use-handoff-element-tracking'
+import { captureElementWithBands } from '../utils/screenshot'
 
 // Agentation-internal composables
 import { useOverlayStyles } from '../composables/agentation/use-overlay-styles'
@@ -373,6 +374,43 @@ function handleHandoffClearAll(): void {
   if (!confirmDestructive(`Clear ${handoffDraft.notes.value.length} handoff note${handoffDraft.notes.value.length > 1 ? 's' : ''}? This cannot be undone.`)) return
   handoffDraft.clearDraft()
   popovers.showHandoff.value = false
+}
+
+/**
+ * Export the annotated element as a PNG with its spacing overlay (padding /
+ * margin / gap bands) baked in. Writes to clipboard on success, falls back
+ * to a file download if ClipboardItem is unavailable.
+ */
+async function handleHandoffExportBands(id: string): Promise<void> {
+  const note = handoffDraft.notes.value.find((n) => n.id === id)
+  if (!note) return
+
+  let el: HTMLElement | null = null
+  try { el = document.querySelector(note.element.cssSelector) as HTMLElement | null } catch { /* invalid selector */ }
+  if (!el) return
+
+  try {
+    const result = await captureElementWithBands(el, { format: 'blob' })
+    if (result.format !== 'blob') return
+    const blob = result.blob
+
+    // Try clipboard first (requires user gesture — button click satisfies this)
+    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+      return
+    }
+
+    // Fallback: download
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    const name = (note.element.elementName || note.element.tagName || 'element').toLowerCase().replace(/\s+/g, '-')
+    a.download = `${name}-spacing.png`
+    a.click()
+    URL.revokeObjectURL(url)
+  } catch (err) {
+    console.warn('[Agentation] Export with spacing failed:', err)
+  }
 }
 
 // Blank canvas state
@@ -1267,6 +1305,7 @@ defineExpose({
             :notes="handoffDraft.notes.value"
             @jump="handleHandoffJump"
             @copy-spec="handleHandoffCopySpec"
+            @export-bands="handleHandoffExportBands"
             @delete="handoff.deleteNote"
             @clear-all="handleHandoffClearAll"
             @copy-packet="() => { /* wired in phase 8 */ }"

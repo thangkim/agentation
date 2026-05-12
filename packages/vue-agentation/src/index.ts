@@ -75,6 +75,9 @@ export {
   captureDomRegion,
   captureDrawingStrokes,
   isDomCaptureAvailable,
+  captureElementWithBands,
+  type CaptureWithBandsOpts,
+  type CaptureWithBandsResult,
 } from './utils/screenshot'
 
 export {

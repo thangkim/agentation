@@ -21,6 +21,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   jump: [id: string]
   'copy-spec': [id: string]
+  'export-bands': [id: string]
   delete: [id: string]
   'clear-all': []
   'copy-packet': []
@@ -28,12 +29,19 @@ const emit = defineEmits<{
 }>()
 
 const copiedId = ref<string | null>(null)
+const exportingBandsId = ref<string | null>(null)
 const confirmingClearAll = ref(false)
 
 function handleCopy(id: string) {
   emit('copy-spec', id)
   copiedId.value = id
   setTimeout(() => { copiedId.value = null }, 2000)
+}
+
+function handleExportBands(id: string) {
+  emit('export-bands', id)
+  exportingBandsId.value = id
+  setTimeout(() => { exportingBandsId.value = null }, 2500)
 }
 
 function handleClearAllClick() {
@@ -135,6 +143,27 @@ const isEmpty = computed(() => props.notes.length === 0)
                   <path d="M17.25 14.25H17.75C18.5784 14.25 19.25 13.5784 19.25 12.75V6.25C19.25 5.42157 18.5784 4.75 17.75 4.75H11.25C10.4216 4.75 9.75 5.42157 9.75 6.25V6.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
                 </g>
                 <g :class="['ag-icon-state', copiedId === note.id ? 'ag-visible-scaled' : 'ag-hidden-scaled']">
+                  <path d="M12 20C7.58172 20 4 16.4182 4 12C4 7.58172 7.58172 4 12 4C16.4182 4 20 7.58172 20 12C20 16.4182 16.4182 20 12 20Z" stroke="var(--agentation-color-green)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M15 10L11 14.25L9.25 12.25" stroke="var(--agentation-color-green)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                </g>
+              </svg>
+            </button>
+          </AgentationTooltip>
+
+          <!-- Export with spacing (bakes padding/margin/gap overlay into PNG) -->
+          <AgentationTooltip content="Export with spacing" placement="top" :delay="200">
+            <button
+              class="handoff-action"
+              :class="{ 'handoff-action--exporting': exportingBandsId === note.id }"
+              @click.stop="handleExportBands(note.id)"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <g :class="['ag-icon-state', exportingBandsId === note.id ? 'ag-hidden-scaled' : 'ag-visible-scaled']">
+                  <!-- Box model / layout grid icon -->
+                  <rect x="3" y="3" width="18" height="18" rx="2" />
+                  <path d="M3 9h18M3 15h18M9 3v18" />
+                </g>
+                <g :class="['ag-icon-state', exportingBandsId === note.id ? 'ag-visible-scaled' : 'ag-hidden-scaled']">
                   <path d="M12 20C7.58172 20 4 16.4182 4 12C4 7.58172 7.58172 4 12 4C16.4182 4 20 7.58172 20 12C20 16.4182 16.4182 20 12 20Z" stroke="var(--agentation-color-green)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
                   <path d="M15 10L11 14.25L9.25 12.25" stroke="var(--agentation-color-green)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
                 </g>

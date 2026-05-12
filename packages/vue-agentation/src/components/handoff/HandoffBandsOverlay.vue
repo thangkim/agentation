@@ -181,16 +181,18 @@ const captureIncludeMargin = computed(() =>
 
 <style scoped>
 .handoff-bands {
-  /* Pure tagging anchor — `data-handoff-bands` attribute lets the screenshot
-     filter opt-in, but the container itself must not affect layout/paint.
-     Children paint via their own `position: fixed` + inline coords. */
+  /* Zero-size anchor — tagging only via data-handoff-bands attribute.
+     Must NOT have contain:layout — that would create a new fixed positioning
+     context, clipping the 0×0 box and hiding all child band strips.
+     z-index: 100000 places the stacking context above the locked rect
+     outline (same level) while DOM source order ensures bands paint last. */
   position: fixed;
   top: 0;
   left: 0;
   width: 0;
   height: 0;
   pointer-events: none;
-  contain: layout style;
+  z-index: 100000;
 }
 
 @media (prefers-reduced-motion: reduce) {
