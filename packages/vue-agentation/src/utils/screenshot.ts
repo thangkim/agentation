@@ -348,17 +348,19 @@ export async function captureElementWithBands(
   const h = out.height
 
   if (opts.format === 'blob') {
-    // WebP at 0.92 quality — visually identical to PNG for UI screenshots but
-    // ~80-90% smaller. Falls back to PNG if WebP is not supported (e.g. Safari 13-).
+    // WebP at quality 1.0: Chrome/Edge internally use lossless WebP mode at q=1,
+    // giving pixel-perfect output ~20-30% smaller than PNG. Firefox doesn't support
+    // lossless WebP via Canvas so it returns a large blob or falls through to PNG.
+    // Lossless is critical for UI screenshots — lossy compression blurs text/borders.
     const tryBlob = (type: string, quality?: number) =>
       new Promise<Blob | null>((res) => out.toBlob(res, type, quality))
     const blob =
-      (await tryBlob('image/webp', 0.92)) ??
+      (await tryBlob('image/webp', 1.0)) ??
       (await tryBlob('image/png')) ??
       (() => { throw new Error('toBlob returned null') })()
     return { format: 'blob', blob, width: w, height: h }
   }
-  return { format: 'dataUrl', dataUrl: out.toDataURL('image/webp', 0.92), width: w, height: h }
+  return { format: 'dataUrl', dataUrl: out.toDataURL('image/webp', 1.0), width: w, height: h }
 }
 
 // ---------------------------------------------------------------------------
