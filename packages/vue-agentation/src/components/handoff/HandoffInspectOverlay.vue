@@ -39,6 +39,9 @@ const emit = defineEmits<{
   /** Designer clicked an ancestor chip in the spec card — re-lock onto the
    *  ancestor's el AND record the chip's name as the forced current label. */
   're-target': [ancestor: { el: HTMLElement; name: string }]
+  /** Export the locked element as a PNG with spacing bands baked in. No
+   *  handoff note is created; the export is ephemeral. */
+  'export-bands': [el: HTMLElement]
 }>()
 
 // ---------------------------------------------------------------------------
@@ -211,7 +214,7 @@ const cardStyle = computed(() => {
           :collapsible="false"
           @re-target="(ancestor) => emit('re-target', ancestor)"
         />
-        <!-- Show/hide spacing overlay toggle -->
+        <!-- Footer actions: show/hide spacing overlay + export-with-spacing PNG -->
         <div class="inspect-spacing-toggle">
           <button
             class="inspect-spacing-btn"
@@ -223,6 +226,19 @@ const cardStyle = computed(() => {
               <path d="M3 9h18M3 15h18M9 3v18" />
             </svg>
             {{ showSpacing ? 'Hide spacing' : 'Show spacing' }}
+          </button>
+          <button
+            v-if="selectedEl"
+            class="inspect-spacing-btn active"
+            title="Save a PNG of this element with its spacing baked in"
+            @click="emit('export-bands', selectedEl)"
+          >
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            Export spacing
           </button>
         </div>
       </div>
@@ -311,6 +327,7 @@ const cardStyle = computed(() => {
 .inspect-spacing-toggle {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   padding: 4px 10px 8px;
 }
 

@@ -377,25 +377,18 @@ function handleHandoffClearAll(): void {
 }
 
 /**
- * Export the annotated element as a PNG with its spacing overlay (padding /
- * margin / gap bands) baked in. Uses showSaveFilePicker when available so the
- * user can choose the file name and destination; falls back to auto-download
- * in browsers that don't support the File System Access API.
+ * Export an element as a PNG with its spacing overlay (padding / margin / gap
+ * bands) baked in. Uses showSaveFilePicker when available so the user can
+ * choose the file name and destination; falls back to auto-download in
+ * browsers that don't support the File System Access API.
  * Cross-origin images are proxied via /api/img-proxy.
  */
-async function handleHandoffExportBands(id: string): Promise<void> {
-  const note = handoffDraft.notes.value.find((n) => n.id === id)
-  if (!note) return
-
-  let el: HTMLElement | null = null
-  try { el = document.querySelector(note.element.cssSelector) as HTMLElement | null } catch { /* invalid selector */ }
-  if (!el) return
-
+async function exportElementSpacing(el: HTMLElement, baseName: string): Promise<void> {
   try {
     const result = await captureElementWithBands(el, { format: 'blob', includeMargin: true })
     if (result.format !== 'blob') return
-    const baseName = (note.element.elementName || note.element.tagName || 'element').toLowerCase().replace(/\s+/g, '-')
-    const suggestedName = `${baseName}-spacing.png`
+    const slug = (baseName || 'element').toLowerCase().replace(/\s+/g, '-')
+    const suggestedName = `${slug}-spacing.png`
 
     // showSaveFilePicker opens a native Save-As dialog (Chrome/Edge 86+).
     // Cast to any — this API is not yet in TypeScript 5.6's DOM lib.
@@ -414,7 +407,6 @@ async function handleHandoffExportBands(id: string): Promise<void> {
     }
 
     // Fallback: anchor-based download (Safari, Firefox, older Chromium).
-
     const url = URL.createObjectURL(result.blob)
     const a = document.createElement('a')
     a.href = url
@@ -428,6 +420,24 @@ async function handleHandoffExportBands(id: string): Promise<void> {
     if (err instanceof DOMException && err.name === 'AbortError') return
     console.warn('[Agentation] Export with spacing failed:', err)
   }
+}
+
+/** Export from a saved handoff note (panel row action). */
+async function handleHandoffExportBands(id: string): Promise<void> {
+  const note = handoffDraft.notes.value.find((n) => n.id === id)
+  if (!note) return
+  let el: HTMLElement | null = null
+  try { el = document.querySelector(note.element.cssSelector) as HTMLElement | null } catch { /* invalid selector */ }
+  if (!el) return
+  await exportElementSpacing(el, note.element.elementName || note.element.tagName || 'element')
+}
+
+/** Export from inspect mode — locked element, no note required. */
+async function handleInspectExportBands(el: HTMLElement): Promise<void> {
+  if (!el) return
+  const ctx = inspectState.value.phase === 'selected' ? inspectState.value.context : null
+  const baseName = ctx?.elementName || ctx?.tagName || el.tagName.toLowerCase() || 'element'
+  await exportElementSpacing(el, baseName)
 }
 
 // Blank canvas state
@@ -1502,6 +1512,7 @@ defineExpose({
         :hovered-el="inspectHoveredEl"
         :feedback-published="false"
         @re-target="(ancestor) => lockInspectEl(ancestor.el, ancestor.name)"
+        @export-bands="handleInspectExportBands"
       />
 
       <!-- Handoff overlay — markers, connectors, composer.
