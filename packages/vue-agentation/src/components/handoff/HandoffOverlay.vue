@@ -13,7 +13,7 @@
 import { computed, ref, onUnmounted } from 'vue'
 import type { CSSProperties } from 'vue'
 import type { HandoffNote } from '../../handoff/types'
-import { dominantSectionTone } from '../../handoff/section-tone'
+import { dominantSectionTone, SECTION_TONE_COLORS } from '../../handoff/section-tone'
 import type { UseHandoffModeReturn } from '../../composables/use-handoff-mode'
 import type { UseHandoffElementTrackingReturn } from '../../composables/use-handoff-element-tracking'
 import { register } from '../../measurement/composables/use-live-element-tracking'
@@ -226,12 +226,21 @@ const pendingComposeHighlightStyle = computed<CSSProperties | null>(() => {
   if (props.handoff.editingNoteId.value) return null
   const r = composerAnchorRect.value
   if (!r) return null
+  // Set --handoff-tone inline so the outline's color-mix resolves to a
+  // visible color. The fallback chain in .handoff-target-outline CSS
+  // (var(--handoff-tone, var(--agentation-color-accent))) would otherwise
+  // resolve to nothing here — this overlay teleports to body, outside the
+  // [data-agentation-accent] scope where --agentation-color-accent lives.
+  // Use the user's default section type so the pending outline previews
+  // the same tone the marker will pick up once the note is saved.
+  const tone = SECTION_TONE_COLORS[props.handoff.preferences.defaultSectionType]
   return {
     left: `${r.left}px`,
     top: `${r.top}px`,
     width: `${r.width}px`,
     height: `${r.height}px`,
-  }
+    '--handoff-tone': tone,
+  } as CSSProperties
 })
 
 // ---------------------------------------------------------------------------
