@@ -501,6 +501,10 @@ export function useOverlayInteraction(options: {
   let justFinishedDrag = false
 
   async function handleCaptureClick(e: MouseEvent): Promise<void> {
+    // Ignore programmatic/synthetic clicks (e.g. a.click() for file downloads).
+    // isTrusted is false for script-dispatched events, true for real user gestures.
+    if (!e.isTrusted) return
+
     // React line 1931-1934: swallow click after drag
     if (justFinishedDrag) {
       justFinishedDrag = false

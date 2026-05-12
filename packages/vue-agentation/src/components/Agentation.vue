@@ -378,8 +378,10 @@ function handleHandoffClearAll(): void {
 
 /**
  * Export the annotated element as a PNG with its spacing overlay (padding /
- * margin / gap bands) baked in. Always triggers a file download so the user
- * can choose where to save. Cross-origin images are proxied via /api/img-proxy.
+ * margin / gap bands) baked in. Uses showSaveFilePicker when available so the
+ * user can choose the file name and destination; falls back to auto-download
+ * in browsers that don't support the File System Access API.
+ * Cross-origin images are proxied via /api/img-proxy.
  */
 async function handleHandoffExportBands(id: string): Promise<void> {
   const note = handoffDraft.notes.value.find((n) => n.id === id)
@@ -392,16 +394,36 @@ async function handleHandoffExportBands(id: string): Promise<void> {
   try {
     const result = await captureElementWithBands(el, { format: 'blob', includeMargin: true })
     if (result.format !== 'blob') return
-    const name = (note.element.elementName || note.element.tagName || 'element').toLowerCase().replace(/\s+/g, '-')
+    const suggestedName = `${(note.element.elementName || note.element.tagName || 'element').toLowerCase().replace(/\s+/g, '-')}-spacing.png`
+
+    // showSaveFilePicker opens a native Save-As dialog (Chrome/Edge 86+).
+    // Cast to any — this API is not yet in TypeScript 5.6's DOM lib.
+    const showPicker = (window as Window & Record<string, unknown>)['showSaveFilePicker'] as
+      | ((opts: { suggestedName?: string; types?: { description?: string; accept: Record<string, string[]> }[] }) => Promise<{ createWritable(): Promise<{ write(d: Blob): Promise<void>; close(): Promise<void> }> }>)
+      | undefined
+    if (typeof showPicker === 'function') {
+      const handle = await showPicker({
+        suggestedName,
+        types: [{ description: 'PNG image', accept: { 'image/png': ['.png'] } }],
+      })
+      const writable = await handle.createWritable()
+      await writable.write(result.blob)
+      await writable.close()
+      return
+    }
+
+    // Fallback: anchor-based download (Safari, Firefox, older Chromium).
     const url = URL.createObjectURL(result.blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `${name}-spacing.png`
+    a.download = suggestedName
     document.body.appendChild(a)
     a.click()
     document.body.removeChild(a)
     URL.revokeObjectURL(url)
   } catch (err) {
+    // AbortError = user cancelled the Save-As dialog — not a real error.
+    if (err instanceof DOMException && err.name === 'AbortError') return
     console.warn('[Agentation] Export with spacing failed:', err)
   }
 }
