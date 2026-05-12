@@ -120,17 +120,19 @@ const TYPE_COLORS = SECTION_TONE_COLORS
 const TYPE_LABELS: Record<HandoffSectionType, string> = {
   development:   'Development',
   accessibility: 'Accessibility',
-  design:        'Design',
+  writing:       'UX writing',
+  'edge-case':   'Edge case',
   question:      'Question',
   asset:         'Asset',
 }
 
 const TYPE_PLACEHOLDERS: Record<HandoffSectionType, string> = {
-  development:   'Use HButton type="primary-highlight"',
-  accessibility: 'Needs aria-label, keyboard focus order',
-  design:        'Expand on hover after 300ms',
-  question:      "What's the empty-state copy?",
-  asset:         'Icon: chart/bar — exists in HDS catalog',
+  development:   'Describe component specs, props, or implementation notes...',
+  accessibility: 'Describe ARIA requirements, focus order, or keyboard behavior...',
+  writing:       'Note copy, labels, button text, or tone requirements...',
+  'edge-case':   'Describe overflow, empty state, cardinality, or concurrency behavior...',
+  question:      'Ask a question for the team...',
+  asset:         'Describe the asset, icon name, or where to find it...',
 }
 
 // ---------------------------------------------------------------------------

@@ -35,7 +35,8 @@ type TypeMeta = { type: HandoffSectionType; label: string; color: string }
 const TYPE_LABELS: Record<HandoffSectionType, string> = {
   development:   'Development',
   accessibility: 'Accessibility',
-  design:        'Design',
+  writing:       'UX writing',
+  'edge-case':   'Edge case',
   question:      'Question',
   asset:         'Asset',
 }

@@ -7,13 +7,14 @@
 
 export type HandoffSectionType =
   | 'development'   // green
-  | 'accessibility' // pink
-  | 'design'        // purple
-  | 'question'      // amber
+  | 'accessibility' // red
+  | 'writing'       // indigo — UX writing (was 'design')
+  | 'edge-case'     // orange — edge cases (new)
+  | 'question'      // yellow
   | 'asset'         // cyan
 
 export const HANDOFF_SECTION_TYPES: HandoffSectionType[] = [
-  'development', 'accessibility', 'design', 'question', 'asset',
+  'development', 'accessibility', 'writing', 'edge-case', 'question', 'asset',
 ]
 
 export type HandoffSectionProperty = { key: string; value: string }

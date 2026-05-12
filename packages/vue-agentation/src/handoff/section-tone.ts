@@ -18,8 +18,9 @@ import type { HandoffNote, HandoffSectionType } from './types'
 export const SECTION_TONE_COLORS: Record<HandoffSectionType, string> = {
   development:   'var(--agentation-color-green)',
   accessibility: 'var(--agentation-color-red)',
-  design:        'var(--agentation-color-indigo)',
-  question:      'var(--agentation-color-orange)',
+  writing:       'var(--agentation-color-indigo)',
+  'edge-case':   'var(--agentation-color-orange)',
+  question:      'var(--agentation-color-yellow)',
   asset:         'var(--agentation-color-cyan)',
 }
 
@@ -32,7 +33,7 @@ export function dominantSectionType(note: HandoffNote): HandoffSectionType {
   for (const s of note.sections) {
     counts.set(s.type, (counts.get(s.type) ?? 0) + 1)
   }
-  let best: HandoffSectionType = note.sections[0]?.type ?? 'development'
+  let best: HandoffSectionType = note.sections[0]?.type ?? 'development'  // 'development' is always a valid type
   let bestCount = 0
   for (const [type, count] of counts) {
     if (count > bestCount) {
