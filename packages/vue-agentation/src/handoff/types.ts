@@ -126,6 +126,17 @@ export type HandoffPacket = {
 }
 
 // =============================================================================
+// Bands overlay (phase 7b) — re-exported from bands-geometry for public API.
+// =============================================================================
+
+export type {
+  BandSet,
+  BandTreeNode,
+  BandSides,
+  BuildBandTreeOpts,
+} from './bands-geometry'
+
+// =============================================================================
 // Validation limits (consumed by storage.ts schema validator)
 // =============================================================================
 

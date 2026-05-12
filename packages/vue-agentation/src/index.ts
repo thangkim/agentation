@@ -142,7 +142,20 @@ export type {
   HandoffPreferences,
   HandoffPacket,
   HandoffPacketViewport,
+  BandSet,
+  BandTreeNode,
+  BandSides,
+  BuildBandTreeOpts,
 } from './handoff/types'
+
+export {
+  computeBandSet,
+  detectGapRects,
+  buildBandTree,
+} from './handoff/bands-geometry'
+
+export { default as HandoffBandsOverlay } from './components/handoff/HandoffBandsOverlay.vue'
+export { default as HandoffBandSetLayer } from './components/handoff/HandoffBandSetLayer.vue'
 
 export {
   buildHandoffPacket,

@@ -23,6 +23,7 @@ import HandoffMarker from './HandoffMarker.vue'
 import HandoffReadCard from './HandoffReadCard.vue'
 import HandoffConnector, { type ConnectorPoint } from './HandoffConnector.vue'
 import HandoffComposerPopup from './HandoffComposerPopup.vue'
+import HandoffBandsOverlay from './HandoffBandsOverlay.vue'
 
 // ---------------------------------------------------------------------------
 // Props
@@ -58,7 +59,8 @@ const props = defineProps<{
 const MARKER_SIZE = 22
 const MARKER_GAP = 10
 const CARD_GAP = 8
-/** Card cap — used only to decide right vs left flip, never for anchoring. */
+/** Card width used for left-side anchoring math. Matches the card's max-width
+ *  so the card sits its `CARD_GAP` away from the marker's near edge. */
 const CARD_WIDTH_CAP = 320
 
 type Placement = {
@@ -195,6 +197,17 @@ const composerStyle = computed<CSSProperties>(() => {
 // ---------------------------------------------------------------------------
 
 const hoveredNoteId = ref<string | null>(null)
+
+/** Element under the currently-hovered marker — drives the bands preview.
+ *  Reuses `hoveredNoteId` so bands appear immediately alongside the read
+ *  card, with no separate dwell timer. */
+const bandsHoveredEl = computed<HTMLElement | null>(() => {
+  const id = hoveredNoteId.value
+  if (!id) return null
+  const note = props.handoff.notes.value.find((n) => n.id === id)
+  if (!note) return null
+  return document.querySelector(note.element.cssSelector) as HTMLElement | null
+})
 
 const editingNoteId = computed(() => props.handoff.editingNoteId.value)
 const composerOpen = computed(() => props.handoff.composerOpen.value)
@@ -381,6 +394,15 @@ defineExpose({
           @hover-end="onMarkerHoverEnd"
         />
       </template>
+
+      <!-- Bands preview on marker dwell (200ms). Sits between the outline
+           and the composer in DOM order so its fixed-positioned layers
+           render above the outline but below the composer popup. -->
+      <HandoffBandsOverlay
+        v-if="bandsHoveredEl"
+        :target="bandsHoveredEl"
+        mode="hover-preview"
+      />
 
       <!-- Composer popup -->
       <HandoffComposerPopup

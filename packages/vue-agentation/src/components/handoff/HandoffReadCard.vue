@@ -45,14 +45,25 @@ const emit = defineEmits<{
 // Layout
 // ---------------------------------------------------------------------------
 
-const cardStyle = computed<CSSProperties>(() => ({
-  left: `${props.x}px`,
-  top: `${props.y}px`,
-  // When flipped to the left side, anchor by the card's right edge by
-  // shifting it 100% leftward — keeps `x` aligned with the visible edge
-  // regardless of how wide the card actually renders.
-  transform: props.side === 'left' ? 'translateX(-100%)' : 'none',
-}))
+const cardStyle = computed<CSSProperties>(() => {
+  // For side='right', anchor by the card's LEFT edge at `x`.
+  // For side='left', anchor by the card's RIGHT edge at `x` — done via the
+  // `right` CSS property (offset from viewport's right edge) rather than
+  // `transform: translateX(-100%)` so it works regardless of the actual
+  // rendered card width AND can't be overwritten by the entrance animation's
+  // own `transform`.
+  if (props.side === 'left') {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1024
+    return {
+      right: `${vw - props.x}px`,
+      top: `${props.y}px`,
+    }
+  }
+  return {
+    left: `${props.x}px`,
+    top: `${props.y}px`,
+  }
+})
 
 // ---------------------------------------------------------------------------
 // Identity strip — mirrors HandoffSectionList:

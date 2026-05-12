@@ -43,6 +43,9 @@ export function useInspectMode(active: Ref<boolean>) {
   const state = ref<InspectState>({ phase: 'idle' })
   /** Element under the cursor — drives the lightweight hover preview overlay. */
   const hoveredEl = ref<HTMLElement | null>(null)
+  /** Alt key held — when true and an element ≠ locked is hovered, the bands
+   *  overlay will render a distance line from locked to hovered (phase 7b). */
+  const altPressed = ref(false)
 
   // Tracks the element that initiated the in-flight getElementContext call,
   // so we can discard stale results when the user clicks elsewhere quickly.
@@ -123,6 +126,12 @@ export function useInspectMode(active: Ref<boolean>) {
 
   function onKeydown(e: KeyboardEvent) {
     if (!active.value) return
+    if (e.key === 'Alt') {
+      // Only relevant once an element is locked — gates a distance overlay
+      // between the locked rect and whatever the cursor is currently on.
+      if (state.value.phase === 'selected') altPressed.value = true
+      return
+    }
     if (e.key !== 'Escape') return
     if (state.value.phase === 'selected') {
       e.stopImmediatePropagation()
@@ -130,6 +139,16 @@ export function useInspectMode(active: Ref<boolean>) {
       pendingEl = null
     }
     // When idle, let it bubble — toolbar's Esc chain handles toolbar exit.
+  }
+
+  function onKeyup(e: KeyboardEvent) {
+    if (e.key === 'Alt') altPressed.value = false
+  }
+
+  function onBlur() {
+    // Window blur drops modifier key state on most platforms; mirror that
+    // so a stuck Alt doesn't outlive the focus loss.
+    altPressed.value = false
   }
 
   // -------------------------------------------------------------------------
@@ -140,22 +159,28 @@ export function useInspectMode(active: Ref<boolean>) {
     document.addEventListener('pointermove', onPointerMove, { passive: true })
     document.addEventListener('click', onClick, { capture: true })
     document.addEventListener('keydown', onKeydown)
+    document.addEventListener('keyup', onKeyup)
+    window.addEventListener('blur', onBlur)
   })
 
   onUnmounted(() => {
     document.removeEventListener('pointermove', onPointerMove)
     document.removeEventListener('click', onClick, { capture: true })
     document.removeEventListener('keydown', onKeydown)
+    document.removeEventListener('keyup', onKeyup)
+    window.removeEventListener('blur', onBlur)
     state.value = { phase: 'idle' }
     hoveredEl.value = null
+    altPressed.value = false
     pendingEl = null
   })
 
   function reset() {
     state.value = { phase: 'idle' }
     hoveredEl.value = null
+    altPressed.value = false
     pendingEl = null
   }
 
-  return { state, hoveredEl, reset, lockEl }
+  return { state, hoveredEl, altPressed, reset, lockEl }
 }

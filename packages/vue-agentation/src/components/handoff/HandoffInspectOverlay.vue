@@ -22,6 +22,7 @@ import type { InspectState } from '../../composables/use-inspect-mode'
 import { register } from '../../measurement/composables/use-live-element-tracking'
 import type { Rect } from '../../measurement/types'
 import HandoffSpecCard from './HandoffSpecCard.vue'
+import HandoffBandsOverlay from './HandoffBandsOverlay.vue'
 
 // ---------------------------------------------------------------------------
 // Props
@@ -32,6 +33,8 @@ const props = defineProps<{
   hoveredEl: HTMLElement | null
   /** Hide everything when feedback published overlay is active. */
   feedbackPublished?: boolean
+  /** Show box-model bands on the locked element. Default true (phase 7b). */
+  showBands?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -166,7 +169,7 @@ const cardStyle = computed(() => {
 
 <template>
   <Teleport to="body">
-    <template v-if="isMounted">
+    <div v-if="isMounted" class="handoff-inspect-overlay">
       <!-- Hover preview highlight — only when nothing selected (or hovering a different element) -->
       <div
         v-if="hoverPreviewRect"
@@ -174,11 +177,23 @@ const cardStyle = computed(() => {
         :style="hoverStyle"
       />
 
-      <!-- Locked (selected) highlight -->
+      <!-- Locked (selected) highlight — kept as a 1px outline so the lock is
+           always visible even when the element has zero padding/margin/border
+           (i.e. when bands would render nothing). -->
       <div
         v-if="lockedRect"
         class="inspect-overlay-rect inspect-overlay-rect--locked"
         :style="lockedStyle"
+      />
+
+      <!-- Box-model bands on the locked element (phase 7b). Mounted AFTER the
+           locked outline so its strips paint above the outline's tint at the
+           same z-index. Has its own internal Teleport to body. -->
+      <HandoffBandsOverlay
+        v-if="lockedRect && (showBands ?? true)"
+        :target="selectedEl"
+        mode="locked"
+        :feedback-published="feedbackPublished"
       />
 
       <!-- Spec card popup -->
@@ -196,7 +211,7 @@ const cardStyle = computed(() => {
           @re-target="(ancestor) => emit('re-target', ancestor)"
         />
       </div>
-    </template>
+    </div>
   </Teleport>
 </template>
 
