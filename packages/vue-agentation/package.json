@@ -21,11 +21,17 @@
     "vue": "^3.5.0"
   },
   "peerDependenciesMeta": {
-    "@holistics/configs": { "optional": true }
+    "@holistics/configs": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@holistics/configs": "^1.2.0",
+    "@types/upng-js": "^2.1.5",
     "modern-screenshot": "^4.6.8",
     "vue-tsc": "^2.2.0"
+  },
+  "dependencies": {
+    "upng-js": "^2.1.0"
   }
 }

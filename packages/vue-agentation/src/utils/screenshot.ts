@@ -13,6 +13,7 @@
 // capturing document.body with fixed-positioned band strips.
 //
 
+import UPNG from 'upng-js'
 import {
   buildBandTree,
   computeBandSet,
@@ -284,10 +285,12 @@ export async function captureElementWithBands(
   const captureRect = opts.includeMargin ? root.marginRect : root.rect
   const PADDING = 16
 
-  // Capture element's visual content at scale:1 so CSS-pixel band coordinates
-  // align directly with canvas pixels without DPR scaling to account for.
-  // Cross-origin images are proxied through /api/img-proxy (same pattern used
-  // by captureAnnotationScreenshot) so external images render in the export.
+  // Capture at device pixel ratio so the export is crisp on retina displays.
+  // DPR is rounded to avoid sub-pixel rounding artifacts (e.g. 1.5 → 2).
+  const DPR = Math.round(window.devicePixelRatio || 1)
+
+  // Cross-origin images are proxied through /api/img-proxy so external images
+  // render correctly in the export (same pattern as captureAnnotationScreenshot).
   const sameOrigin = (url: string) => {
     try { return new URL(url, window.location.href).origin === window.location.origin } catch { return true }
   }
@@ -301,21 +304,25 @@ export async function captureElementWithBands(
 
   let elemCanvas: HTMLCanvasElement | null = null
   try {
-    elemCanvas = await mod.domToCanvas(el, { timeout: 8000, scale: 1, fetchFn })
+    elemCanvas = await mod.domToCanvas(el, { timeout: 8000, scale: DPR, fetchFn })
   } catch (err) {
     console.warn('[Agentation] captureElementWithBands: domToCanvas failed', err)
   }
 
-  const outW = Math.max(1, Math.round(captureRect.width + PADDING * 2))
-  const outH = Math.max(1, Math.round(captureRect.height + PADDING * 2))
+  // Physical-pixel canvas dimensions. ctx.scale(DPR, DPR) lets all subsequent
+  // drawing use CSS-pixel coordinates — band geometry from getBoundingClientRect
+  // stays correct without any coordinate adjustments.
+  const outW = Math.max(1, Math.round((captureRect.width + PADDING * 2) * DPR))
+  const outH = Math.max(1, Math.round((captureRect.height + PADDING * 2) * DPR))
   const out = document.createElement('canvas')
   out.width = outW
   out.height = outH
   const ctx = out.getContext('2d')!
+  ctx.scale(DPR, DPR)
 
-  // White background
+  // White background (coordinates in CSS px — ctx.scale handles DPR)
   ctx.fillStyle = '#ffffff'
-  ctx.fillRect(0, 0, outW, outH)
+  ctx.fillRect(0, 0, captureRect.width + PADDING * 2, captureRect.height + PADDING * 2)
 
   // Draw element content at its rect position within the output canvas
   if (elemCanvas) {
@@ -328,7 +335,7 @@ export async function captureElementWithBands(
     )
   }
 
-  // Coordinate helpers: viewport → output canvas
+  // Coordinate helpers: viewport → CSS-pixel canvas space (ctx.scale handles DPR)
   const tx = (x: number) => x - captureRect.left + PADDING
   const ty = (y: number) => y - captureRect.top + PADDING
 
@@ -347,20 +354,22 @@ export async function captureElementWithBands(
   const w = out.width
   const h = out.height
 
+  // upng-js produces much smaller lossless PNGs than the browser's canvas.toBlob
+  // encoder (which uses under-optimised deflate). UPNG.encode with cnum=0 keeps
+  // full RGBA colour depth — no palette reduction, no quality loss.
+  const imageData = ctx.getImageData(0, 0, w, h)
+  const pngBuffer = UPNG.encode([imageData.data.buffer], w, h, 0)
+  const blob = new Blob([pngBuffer], { type: 'image/png' })
+
   if (opts.format === 'blob') {
-    // WebP at quality 1.0: Chrome/Edge internally use lossless WebP mode at q=1,
-    // giving pixel-perfect output ~20-30% smaller than PNG. Firefox doesn't support
-    // lossless WebP via Canvas so it returns a large blob or falls through to PNG.
-    // Lossless is critical for UI screenshots — lossy compression blurs text/borders.
-    const tryBlob = (type: string, quality?: number) =>
-      new Promise<Blob | null>((res) => out.toBlob(res, type, quality))
-    const blob =
-      (await tryBlob('image/webp', 1.0)) ??
-      (await tryBlob('image/png')) ??
-      (() => { throw new Error('toBlob returned null') })()
     return { format: 'blob', blob, width: w, height: h }
   }
-  return { format: 'dataUrl', dataUrl: out.toDataURL('image/webp', 1.0), width: w, height: h }
+  return {
+    format: 'dataUrl',
+    dataUrl: URL.createObjectURL(blob),
+    width: w,
+    height: h,
+  }
 }
 
 // ---------------------------------------------------------------------------
