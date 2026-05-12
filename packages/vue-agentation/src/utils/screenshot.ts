@@ -304,7 +304,10 @@ export async function captureElementWithBands(
 
   let elemCanvas: HTMLCanvasElement | null = null
   try {
-    elemCanvas = await mod.domToCanvas(el, { timeout: 8000, scale: DPR, fetchFn })
+    // Pin width/height to the element's actual CSS dimensions so the cloned
+    // layout doesn't reflow when scale > 1 changes the effective container size.
+    const { width: elW, height: elH } = el.getBoundingClientRect()
+    elemCanvas = await mod.domToCanvas(el, { timeout: 8000, scale: DPR, width: elW, height: elH, fetchFn })
   } catch (err) {
     console.warn('[Agentation] captureElementWithBands: domToCanvas failed', err)
   }
