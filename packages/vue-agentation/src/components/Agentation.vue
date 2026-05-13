@@ -599,6 +599,7 @@ const actions = useOrchestratorActions({
   isActive,
   isToolbarHiding,
   isToolbarHidden,
+  setMode,
   isDesignMode: design.isDesignMode,
   blankCanvas: design.blankCanvas,
   designPlacements: design.designPlacements,

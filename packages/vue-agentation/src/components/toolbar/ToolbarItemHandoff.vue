@@ -81,15 +81,19 @@ const IconNote = defineComponent({
 
 <style scoped>
 /* Scoped duplicate of AgentationToolbar's `.control-button` and badge rules.
-   See ToolbarItemInspect.vue for the rationale — Vue scoped styles don't
-   reach into child components, so each extracted item carries its own copy.
-   Keep these in sync with the dev toolbar's originals at
+   See ToolbarItemInspect.vue for the rationale — same `button.control-button`
+   specificity bump applies here so the dev pill's parent button-reset at
+   AgentationToolbar.vue:1143 can't beat us when CSS ordering across SFCs
+   is bundler-dependent. Keep in sync with the dev originals at
    AgentationToolbar.vue:1279 (badge) and 1303 (control-button). */
 .button-wrapper {
-  display: inline-flex;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.control-button {
+button.control-button {
   position: relative;
   cursor: pointer;
   display: flex;
@@ -108,21 +112,21 @@ const IconNote = defineComponent({
     opacity 0.2s ease;
 }
 
-.control-button:hover:not(:disabled):not([data-active="true"]) {
+button.control-button:hover:not(:disabled):not([data-active="true"]) {
   background: rgba(255, 255, 255, 0.12);
   color: #fff;
 }
 
-.control-button:active:not(:disabled) {
+button.control-button:active:not(:disabled) {
   transform: scale(0.92);
 }
 
-.control-button:disabled {
+button.control-button:disabled {
   opacity: 0.35;
   cursor: not-allowed;
 }
 
-.control-button[data-active="true"] {
+button.control-button[data-active="true"] {
   color: var(--agentation-color-blue);
   background-color: color-mix(in srgb, var(--agentation-color-blue) 25%, transparent);
 }

@@ -15,6 +15,7 @@ import { ref, type Ref } from 'vue'
 import type { Annotation } from '../types'
 import type { PendingAnnotation } from './use-annotations'
 import type { ToolbarSettings } from './use-toolbar-state'
+import type { AgentationMode } from '../extension-api'
 import type { DrawStroke } from './use-draw-mode'
 import type { DesignPlacement, RearrangeState } from '../utils/design-mode-types'
 import { generateOutput, type OutputDetailLevel } from '../utils/generate-output'
@@ -74,6 +75,10 @@ export type OrchestratorDeps = {
   resetStashes: () => void
   designClearSignal: Ref<number>
   rearrangeClearSignal: Ref<number>
+  /** Set the toolbar mode (annotate/inspect/handoff/idle/...). Used by
+   *  deactivate/hideToolbarTemporarily to fully drop into 'idle' so the
+   *  targeting click-shield + cursor override release with the toolbar. */
+  setMode: (mode: AgentationMode) => void
 }
 
 // Simple URL validation — checks for valid http(s) URL format
@@ -116,6 +121,7 @@ export function useOrchestratorActions(deps: OrchestratorDeps) {
     onCopy, onSubmit, onCopyRecorded,
     closeDesignMode, clearStrokes, resetStashes,
     designClearSignal, rearrangeClearSignal,
+    setMode,
   } = deps
 
   // ─── Animation state ──────────────────────────────────────────────────────
@@ -478,7 +484,14 @@ export function useOrchestratorActions(deps: OrchestratorDeps) {
     if (isDesignMode.value) {
       closeDesignMode()
     }
-    isActive.value = false
+    // setMode('idle') flips isActive=false AND mode='idle'. The mode reset is
+    // critical: without it, every exit path (X button, Esc, anything that
+    // calls deactivate) left mode at whatever it was — 'inspect', 'handoff',
+    // or even 'annotate' — which kept isElementTargetingMode true. That in
+    // turn kept the page-blocking click-shield mounted and the targeting
+    // cursor override engaged, making the page unusable until the user
+    // re-activated the toolbar and explicitly switched modes.
+    setMode('idle')
   }
 
   // ─── hideToolbarTemporarily (React 1131-1141) ─────────────────────────────
@@ -487,7 +500,9 @@ export function useOrchestratorActions(deps: OrchestratorDeps) {
     if (isToolbarHiding.value) return
     isToolbarHiding.value = true
     showSettings.value = false
-    isActive.value = false
+    // Same as deactivate — go fully to 'idle' so targeting state drops with
+    // the toolbar. The hide animation runs over the 400ms timeout below.
+    setMode('idle')
     originalSetTimeout(() => {
       saveToolbarHidden(true)
       isToolbarHidden.value = true

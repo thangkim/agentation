@@ -77,15 +77,21 @@ const IconCrosshair = defineComponent({
 <style scoped>
 /* Mirror AgentationToolbar.vue's `.control-button` rules verbatim — scoped
    styles don't bleed into child components, so each extracted toolbar item
-   carries its own copy. The cost is ~50 lines per item; the win is that
-   ToolbarItemInspect is a drop-in replacement visually identical to the
-   inline button it replaced. If a third item gets extracted, refactor into
-   a shared base style file. */
+   carries its own copy.
+   IMPORTANT: selector uses `button.control-button` (tag + class) rather than
+   `.control-button` alone. AgentationToolbar.vue:1143 declares a parent
+   reset (`.controls-content :where(button, …) { border-radius: unset; … }`)
+   which has equivalent specificity to `.control-button` in a sibling scoped
+   sheet — and cross-SFC ordering isn't deterministic, so the reset can win.
+   Bumping the tag in front gives us +1 element specificity to lock the win. */
 .button-wrapper {
-  display: inline-flex;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.control-button {
+button.control-button {
   position: relative;
   cursor: pointer;
   display: flex;
@@ -104,21 +110,21 @@ const IconCrosshair = defineComponent({
     opacity 0.2s ease;
 }
 
-.control-button:hover:not(:disabled):not([data-active="true"]) {
+button.control-button:hover:not(:disabled):not([data-active="true"]) {
   background: rgba(255, 255, 255, 0.12);
   color: #fff;
 }
 
-.control-button:active:not(:disabled) {
+button.control-button:active:not(:disabled) {
   transform: scale(0.92);
 }
 
-.control-button:disabled {
+button.control-button:disabled {
   opacity: 0.35;
   cursor: not-allowed;
 }
 
-.control-button[data-active="true"] {
+button.control-button[data-active="true"] {
   color: var(--agentation-color-blue);
   background-color: color-mix(in srgb, var(--agentation-color-blue) 25%, transparent);
 }
