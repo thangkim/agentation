@@ -58,6 +58,8 @@ import { useHandoffDraft } from '../composables/use-handoff-draft'
 import { useHandoffMode } from '../composables/use-handoff-mode'
 import { useHandoffElementTracking } from '../composables/use-handoff-element-tracking'
 import { captureElementWithBands } from '../utils/screenshot'
+import { writePacketToClipboard, packetContainsTextContent } from '../handoff/clipboard'
+import { captureHandoffScreenshot } from '../handoff/screenshot'
 
 // Agentation-internal composables
 import { useOverlayStyles } from '../composables/agentation/use-overlay-styles'
@@ -392,7 +394,7 @@ async function exportElementSpacing(el: HTMLElement, baseName: string): Promise<
 
     // showSaveFilePicker opens a native Save-As dialog (Chrome/Edge 86+).
     // Cast to any — this API is not yet in TypeScript 5.6's DOM lib.
-    const showPicker = (window as Window & Record<string, unknown>)['showSaveFilePicker'] as
+    const showPicker = (window as unknown as Record<string, unknown>)['showSaveFilePicker'] as
       | ((opts: { suggestedName?: string; types?: { description?: string; accept: Record<string, string[]> }[] }) => Promise<{ createWritable(): Promise<{ write(d: Blob): Promise<void>; close(): Promise<void> }> }>)
       | undefined
     if (typeof showPicker === 'function') {
@@ -438,6 +440,52 @@ async function handleInspectExportBands(el: HTMLElement): Promise<void> {
   const ctx = inspectState.value.phase === 'selected' ? inspectState.value.context : null
   const baseName = ctx?.elementName || ctx?.tagName || el.tagName.toLowerCase() || 'element'
   await exportElementSpacing(el, baseName)
+}
+
+// ─── Toast feedback ─────────────────────────────────────────────────────────
+
+const toastMessage = ref<string | null>(null)
+let toastTimer: ReturnType<typeof setTimeout> | null = null
+
+function showToast(message: string, durationMs = 2000) {
+  if (toastTimer) clearTimeout(toastTimer)
+  toastMessage.value = message
+  toastTimer = setTimeout(() => { toastMessage.value = null }, durationMs)
+}
+
+// ─── Phase 8: Copy packet + Export screenshot ───────────────────────────────
+
+async function handleHandoffCopyPacket(): Promise<void> {
+  const notes = handoffDraft.notes.value
+  if (notes.length === 0) return
+
+  // [C2] PII guard: confirm if any note includes textContent
+  if (packetContainsTextContent(notes)) {
+    const proceed = window.confirm(
+      'This packet includes captured text from the page. Continue?',
+    )
+    if (!proceed) return
+  }
+
+  const ok = await writePacketToClipboard({
+    pathname: window.location.pathname,
+    notes,
+    preferences: { ...handoffDraft.preferences },
+  })
+  showToast(ok ? 'Copied packet' : 'Clipboard write failed')
+}
+
+async function handleHandoffExportScreenshot(): Promise<void> {
+  const el = handoff.selectedElement.value
+  const meta = await captureHandoffScreenshot({
+    element: el ?? undefined,
+    pathname: window.location.pathname,
+  })
+  if (meta) {
+    showToast(`Screenshot saved: ${meta.fileName}`)
+  } else {
+    showToast('Screenshot failed')
+  }
 }
 
 // Blank canvas state
@@ -1335,8 +1383,8 @@ defineExpose({
             @export-bands="handleHandoffExportBands"
             @delete="handoff.deleteNote"
             @clear-all="handleHandoffClearAll"
-            @copy-packet="() => { /* wired in phase 8 */ }"
-            @export-screenshot="() => { /* wired in phase 8 */ }"
+            @copy-packet="handleHandoffCopyPacket"
+            @export-screenshot="handleHandoffExportScreenshot"
           />
         </template>
 
@@ -1554,6 +1602,44 @@ defineExpose({
         :annotations="annotations"
         :settings="settings"
       />
+
+      <!-- Toast (phase 8) — auto-dismiss feedback for clipboard/screenshot -->
+      <Transition name="ag-toast">
+        <div v-if="toastMessage" class="ag-toast" data-agentation-root>
+          {{ toastMessage }}
+        </div>
+      </Transition>
     </div>
   </Teleport>
 </template>
+
+<style>
+.ag-toast {
+  position: fixed;
+  bottom: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 100010;
+  background: rgba(0, 0, 0, 0.82);
+  color: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+
+[data-agentation-theme="light"] .ag-toast {
+  background: rgba(255, 255, 255, 0.95);
+  color: rgba(0, 0, 0, 0.85);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.06);
+}
+
+.ag-toast-enter-active { transition: opacity 0.15s ease, transform 0.15s ease; }
+.ag-toast-leave-active { transition: opacity 0.12s ease, transform 0.12s ease; }
+.ag-toast-enter-from { opacity: 0; transform: translateX(-50%) translateY(6px); }
+.ag-toast-leave-to { opacity: 0; transform: translateX(-50%) translateY(-4px); }
+</style>
