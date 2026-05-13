@@ -167,6 +167,23 @@ export {
 export type { BuildHandoffPacketInput } from './handoff/packet'
 
 export {
+  pathnameToHandoffSlug,
+  handoffPacketUrlForPathname,
+  handoffMarkdownUrlForSlug,
+  handoffDocsHrefForPathname,
+} from './handoff/prod-paths'
+
+export {
+  validateHandoffPacket,
+} from './handoff/packet-validation'
+
+export {
+  loadProdHandoffForPathname,
+  loadProdNotesForPathname,
+} from './handoff/load-prod-notes'
+export type { LoadProdNotesResult } from './handoff/load-prod-notes'
+
+export {
   loadDraft as loadHandoffDraft,
   saveDraft as saveHandoffDraft,
   clearDraft as clearHandoffDraft,

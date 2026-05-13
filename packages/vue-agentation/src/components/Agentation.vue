@@ -60,8 +60,10 @@ import { useHandoffMode } from '../composables/use-handoff-mode'
 import { useHandoffElementTracking } from '../composables/use-handoff-element-tracking'
 import { useHandoffStaleness } from '../composables/use-handoff-staleness'
 import { useHandoffKeyboard } from '../composables/use-handoff-keyboard'
+import { useHandoffSource } from '../composables/use-handoff-source'
 import { captureElementWithBands } from '../utils/screenshot'
 import { writePacketToClipboard, packetContainsTextContent } from '../handoff/clipboard'
+import { handoffDocsHrefForPathname } from '../handoff/prod-paths'
 
 // Agentation-internal composables
 import { useOverlayStyles } from '../composables/agentation/use-overlay-styles'
@@ -217,6 +219,7 @@ const annotationHistory = useAnnotationHistory()
 const isMeasurementMode = computed(() => mode.value === 'measurement')
 const isInspectModeActive = computed(() => mode.value === 'inspect')
 const isHandoffMode = computed(() => mode.value === 'handoff')
+const isHandoffReadOnly = computed(() => props.handoffReadOnly)
 
 // Refs to overlays we shake when the user tries to switch modes or open a
 // popover while a pending action is in flight. Wired in template.
@@ -294,16 +297,22 @@ function toggleInspectMode() {
 // ─── Handoff mode ───────────────────────────────────────────────────────────
 
 const handoffDraft = useHandoffDraft(pathname)
-const handoff = useHandoffMode({ isHandoffMode, draft: handoffDraft })
+const handoffSource = useHandoffSource({
+  initialPathname: pathname,
+  draft: handoffDraft,
+  readOnly: isHandoffReadOnly,
+  active: isHandoffMode,
+})
+const handoff = useHandoffMode({ isHandoffMode, draft: handoffDraft, notes: handoffSource.notes })
 const handoffTracking = useHandoffElementTracking({
-  notes: handoffDraft.notes,
+  notes: handoffSource.notes,
   enabled: isHandoffMode,
 })
 // Staleness watcher — runs only while handoff is active. Exposes a reactive
 // Set of note ids whose target selector no longer resolves; consumed by the
 // overlay/panel to grey out + label affected notes.
 const handoffStaleness = useHandoffStaleness({
-  notes: handoffDraft.notes,
+  notes: handoffSource.notes,
   active: isHandoffMode,
 })
 // Keyboard nav across markers — arrows cycle, Enter opens, Delete removes.
@@ -312,7 +321,13 @@ const handoffStaleness = useHandoffStaleness({
 useHandoffKeyboard({
   active: isHandoffMode,
   handoff,
+  readOnly: isHandoffReadOnly,
 })
+
+function openHandoffDocs(): void {
+  if (typeof window === 'undefined') return
+  window.open(handoffDocsHrefForPathname(window.location.pathname), '_blank', 'noopener,noreferrer')
+}
 
 function toggleHandoffMode() {
   if (pendingBlocksAction()) return
@@ -344,7 +359,7 @@ function toggleHandoffMode() {
  * when the outline renders.
  */
 function handleHandoffJump(id: string): void {
-  const note = handoffDraft.notes.value.find((n) => n.id === id)
+  const note = handoffSource.notes.value.find((n) => n.id === id)
   if (!note) return
   popovers.showHandoff.value = false
   const sel = note.element.cssSelector
@@ -368,7 +383,7 @@ function handleHandoffJump(id: string): void {
  * Notion, or a ticket. The full multi-note packet formatter lives in phase 8.
  */
 async function handleHandoffCopySpec(id: string): Promise<void> {
-  const note = handoffDraft.notes.value.find((n) => n.id === id)
+  const note = handoffSource.notes.value.find((n) => n.id === id)
   if (!note) return
 
   const elementName = note.element.elementName || note.element.tagName
@@ -469,7 +484,7 @@ async function exportElementCapture(
 
 /** Export from a saved handoff note (panel row action). */
 async function handleHandoffExportBands(id: string): Promise<void> {
-  const note = handoffDraft.notes.value.find((n) => n.id === id)
+  const note = handoffSource.notes.value.find((n) => n.id === id)
   if (!note) return
   let el: HTMLElement | null = null
   try { el = document.querySelector(note.element.cssSelector) as HTMLElement | null } catch { /* invalid selector */ }
@@ -495,7 +510,7 @@ async function handleInspectExportScreenshot(el: HTMLElement): Promise<void> {
 
 /** Handoff panel row — clean screenshot (no bands) for the note's element. */
 async function handleHandoffExportScreenshotForNote(id: string): Promise<void> {
-  const note = handoffDraft.notes.value.find((n) => n.id === id)
+  const note = handoffSource.notes.value.find((n) => n.id === id)
   if (!note) return
   let el: HTMLElement | null = null
   try { el = document.querySelector(note.element.cssSelector) as HTMLElement | null } catch { /* invalid selector */ }
@@ -1357,10 +1372,11 @@ defineExpose({
         v-if="props.toolbarVariant === 'prod'"
         :is-inspect-mode="isInspectModeActive"
         :is-handoff-mode="isHandoffMode"
-        :handoff-count="handoffDraft.notes.value.length"
+        :handoff-count="handoffSource.notes.value.length"
         :is-dark-mode="isDarkMode"
         @toggle-inspect-mode="toggleInspectMode"
         @toggle-handoff-mode="toggleHandoffMode"
+        @open-handoff-docs="openHandoffDocs"
       />
 
       <!-- Dev toolbar pill — full feature set -->
@@ -1414,7 +1430,7 @@ defineExpose({
         :measurement-guide-sub-mode="measurementGuideSubMode"
         :is-inspect-mode="isInspectModeActive"
         :is-handoff-mode="isHandoffMode"
-        :handoff-count="handoffDraft.notes.value.length"
+        :handoff-count="handoffSource.notes.value.length"
         :show-handoff="popovers.showHandoff.value"
         @toggle-measurement-mode="toggleMeasurementMode"
         @toggle-inspect-mode="toggleInspectMode"
@@ -1462,7 +1478,7 @@ defineExpose({
              lives inside the same AgentationPanel as settings/history/more. -->
         <template #handoff>
           <HandoffPanel
-            :notes="handoffDraft.notes.value"
+            :notes="handoffSource.notes.value"
             :stale-ids="handoffStaleness.staleIds.value"
             @jump="handleHandoffJump"
             @copy-spec="handleHandoffCopySpec"
@@ -1650,30 +1666,10 @@ defineExpose({
       />
 
       <!-- Handoff overlay — markers, connectors, composer.
-           TODO[phase-09 — prod read-only]: extend mount condition to
-           `isHandoffMode || (feedbackMode && handoffDraft.notes.value.length > 0)`
-           so engineers viewing a published preview see markers + read card on
-           hover. HandoffOverlay also needs a `readOnly` prop that:
-             - suppresses HandoffComposerPopup
-             - disables marker-click → openComposer (read card only)
-           Route-keyed draft loading already works in feedback mode
-           (useHandoffDraft listens to history events, mode-agnostic). The
-           toolbar HandoffPanel is already hidden in feedbackMode via
-           AgentationToolbar.vue's FEEDBACK_HIDDEN_IDS.
-
-           Source of notes (decision — DO NOT use D1):
-             Handoff lives in the repo, not in a database. Feedback uses D1
-             because reviewers and prototype owners are on different machines
-             with async cross-user sync. Handoff is a one-way author→reader
-             channel served from the filesystem:
-               - phase 8: designer copies packet → clipboard
-               - phase 10: skill writes docs/handoff/{date}-{slug}.md +
-                 sidecar JSON at a deterministic path
-               - phase 9 prod read-only: overlay fetches the sidecar JSON for
-                 the current route (or a URL param packet id) — no D1, no
-                 auth, no sync endpoints.
-             Only reach for D1 if a later phase explicitly needs 2-way
-             commenting or async cross-user sharing. -->
+           Dev authoring uses the local draft. Prod read-only loads a public
+           sidecar packet mirrored from docs/handoff by the design-handoff
+           skill. No D1/auth/sync endpoint: handoff is a one-way repo artifact,
+           unlike feedback comments. -->
       <HandoffOverlay
         v-if="isHandoffMode"
         ref="handoffOverlayRef"

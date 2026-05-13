@@ -21,7 +21,7 @@ import type { Rect } from '../measurement/types'
 import { register } from '../measurement/composables/use-live-element-tracking'
 
 export type UseHandoffElementTrackingOptions = {
-  notes: Ref<HandoffNote[]>
+  notes: Ref<readonly HandoffNote[]>
   /** Only run the RAF subscriptions while handoff mode is active. */
   enabled: Ref<boolean>
 }

@@ -28,10 +28,13 @@ export type UseHandoffModeOptions = {
   isHandoffMode: Ref<boolean>
   /** Draft store — receives note CRUD. */
   draft: UseHandoffDraftReturn
+  /** Optional read source. Prod read-only uses sidecar notes instead of draft notes. */
+  notes?: Readonly<Ref<HandoffNote[]>>
 }
 
 export function useHandoffMode(options: UseHandoffModeOptions) {
   const { draft } = options
+  const notes = options.notes ?? draft.notes
 
   // ---------------------------------------------------------------------------
   // Sub-mode — separate from "is handoff toggled on" (that's `isHandoffMode`).
@@ -86,7 +89,7 @@ export function useHandoffMode(options: UseHandoffModeOptions) {
    * Returns the matching note id or null.
    */
   function findNoteForElement(el: HTMLElement): string | null {
-    for (const note of draft.notes.value) {
+    for (const note of notes.value) {
       const sel = note.element.cssSelector
       if (!sel) continue
       let match: Element | null = null
@@ -115,7 +118,7 @@ export function useHandoffMode(options: UseHandoffModeOptions) {
   /** Note being edited (if any). */
   const editingNote = computed<HandoffNote | null>(() => {
     if (!editingNoteId.value) return null
-    return draft.notes.value.find((n) => n.id === editingNoteId.value) ?? null
+    return notes.value.find((n) => n.id === editingNoteId.value) ?? null
   })
 
   // ---------------------------------------------------------------------------
@@ -310,7 +313,7 @@ export function useHandoffMode(options: UseHandoffModeOptions) {
     editingNoteId,
     isEditing,
     editingNote,
-    notes: draft.notes,
+    notes,
     preferences: draft.preferences,
     recentlyRedirectedNoteId,
     handoffSubMode,

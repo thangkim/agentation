@@ -20,6 +20,7 @@
 import { computed } from 'vue'
 import ToolbarItemInspect from './toolbar/ToolbarItemInspect.vue'
 import ToolbarItemHandoff from './toolbar/ToolbarItemHandoff.vue'
+import ToolbarItemHandoffDocs from './toolbar/ToolbarItemHandoffDocs.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -35,6 +36,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   'toggle-inspect-mode': []
   'toggle-handoff-mode': []
+  'open-handoff-docs': []
 }>()
 
 // Tooltip always flips upward — prod toolbar sits at the bottom of the
@@ -74,6 +76,16 @@ const themeAttr = computed(() => (props.isDarkMode ? 'dark' : 'light'))
           {{ isHandoffMode ? 'Hide handoff notes' : 'Show handoff notes' }}
         </template>
       </ToolbarItemHandoff>
+
+      <ToolbarItemHandoffDocs
+        :placement="placement"
+        :is-dark-mode="isDarkMode"
+        @click="emit('open-handoff-docs')"
+      >
+        <template #tooltip>
+          Open handoff docs
+        </template>
+      </ToolbarItemHandoffDocs>
     </div>
   </div>
 </template>
