@@ -249,6 +249,71 @@ export function captureDrawingStrokes(
   }
 }
 
+// ---------------------------------------------------------------------------
+// Pin live wrap decisions
+// ---------------------------------------------------------------------------
+//
+// Why this exists: modern-screenshot clones the DOM into an SVG <foreignObject>
+// and lets the browser re-measure text. That re-measurement disagrees with the
+// live page by fractions of a pixel per glyph — enough to push short strings
+// sitting near their container edge (e.g. "1d ago" in a tight column) over
+// the line and force a wrap that wasn't there.
+//
+// Fix: walk the live tree, find every text-bearing element whose contents
+// currently render on exactly one line, and inline-style it with
+// `white-space: nowrap`. The user perceives nothing (it was already one line);
+// the clone is now physically forbidden from wrapping it.
+//
+// Returns a revert fn that restores original inline styles after capture.
+
+function pinLiveWrapDecisions(root: HTMLElement): () => void {
+  const reverts: Array<() => void> = []
+
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
+    acceptNode(node) {
+      const el = node as HTMLElement
+      // Only elements that directly contain non-empty text.
+      let hasText = false
+      for (const child of Array.from(el.childNodes)) {
+        if (child.nodeType === Node.TEXT_NODE && (child.textContent ?? '').trim() !== '') {
+          hasText = true
+          break
+        }
+      }
+      return hasText ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP
+    },
+  })
+
+  let node = walker.nextNode() as HTMLElement | null
+  while (node) {
+    const el = node
+    // Skip elements where author explicitly said "do wrap" — we only pin
+    // currently-single-line text, but we still want to respect pre/nowrap
+    // intent rather than re-asserting it.
+    const cs = getComputedStyle(el)
+    if (cs.whiteSpace !== 'nowrap' && cs.whiteSpace !== 'pre') {
+      // Count actual visual lines via Range — line-height math is fragile.
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const rects = range.getClientRects()
+      range.detach?.()
+
+      if (rects.length === 1) {
+        const prev = el.style.whiteSpace
+        el.style.whiteSpace = 'nowrap'
+        reverts.push(() => {
+          el.style.whiteSpace = prev
+        })
+      }
+    }
+    node = walker.nextNode() as HTMLElement | null
+  }
+
+  return () => {
+    for (const r of reverts) r()
+  }
+}
+
 // =============================================================================
 // captureElementWithBands — spec-sheet PNG with baked-in band overlay
 // =============================================================================
@@ -281,14 +346,7 @@ export async function captureElementWithBands(
   const mod = await getDomCapture()
   if (!mod) throw new Error('modern-screenshot not installed')
 
-  const bands = opts.includeBands !== false
-  const tree = bands ? buildBandTree(el, { maxDepth: opts.maxDepth ?? 4 }) : null
-  const elRect = el.getBoundingClientRect()
-  const captureRect = bands && tree
-    ? (opts.includeMargin ? tree.bandSet.marginRect : tree.bandSet.rect)
-    : { left: elRect.left, top: elRect.top, width: elRect.width, height: elRect.height }
   const PADDING = 16
-
   const DPR = Math.round(window.devicePixelRatio || 1)
 
   const sameOrigin = (url: string) => {
@@ -302,12 +360,41 @@ export async function captureElementWithBands(
     } catch { return false }
   }
 
+  // Wait for fonts so the SVG <foreignObject> embedder doesn't fall back to
+  // system metrics — that mismatch is what makes short strings like "1d ago"
+  // wrap inside the screenshot when they don't on the live page.
+  if (document.fonts && document.fonts.ready) {
+    await Promise.race([
+      document.fonts.ready,
+      new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+    ])
+  }
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+
+  // Read geometry AFTER fonts settle — font swap can reflow the element.
+  const bands = opts.includeBands !== false
+  const tree = bands ? buildBandTree(el, { maxDepth: opts.maxDepth ?? 4 }) : null
+  const elRect = el.getBoundingClientRect()
+  const captureRect = bands && tree
+    ? (opts.includeMargin ? tree.bandSet.marginRect : tree.bandSet.rect)
+    : { left: elRect.left, top: elRect.top, width: elRect.width, height: elRect.height }
+
+  // Pin the live page's wrap decisions onto the DOM so the cloned render in
+  // modern-screenshot's <foreignObject> can't re-flow text differently. We
+  // only add `white-space: nowrap` to elements whose text already fits on a
+  // single line — that's invisible to the user (single-line stays single-
+  // line) but forces the clone to keep it single-line too, killing the
+  // "1d ago" sub-pixel wrap class of bug.
+  const revertPins = pinLiveWrapDecisions(el)
+
   let elemCanvas: HTMLCanvasElement | null = null
   try {
     const { width: elW, height: elH } = elRect
     elemCanvas = await mod.domToCanvas(el, { timeout: 8000, scale: DPR, width: elW, height: elH, fetchFn })
   } catch (err) {
     console.warn('[Agentation] captureElementWithBands: domToCanvas failed', err)
+  } finally {
+    revertPins()
   }
 
   const outW = Math.max(1, Math.round((captureRect.width + PADDING * 2) * DPR))
