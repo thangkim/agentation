@@ -54,6 +54,12 @@ const placement = 'top' as const
 
 const themeAttr = computed(() => (props.isDarkMode ? 'dark' : 'light'))
 
+// Fixed expanded width — 3 items (34px ea) + divider (5px) + close (34px)
+// + 4 gaps at 0.375rem (6px ea) + padding 0.375rem×2 (6px ea) = 177px.
+// Mirrors AgentationToolbar's --toolbar-expanded-width pattern so CSS can
+// transition between two explicit pixel values (44px ↔ EXPANDED_WIDTH).
+const EXPANDED_WIDTH = 177
+
 const toolbarStyle = computed<CSSProperties | undefined>(() => {
   if (!props.toolbarPosition) return undefined
   return {
@@ -76,10 +82,10 @@ function onPillClick(): void {
     data-agentation-root
     data-agentation-toolbar
     :data-agentation-theme="themeAttr"
-    :style="toolbarStyle"
+    :style="[toolbarStyle, { '--toolbar-expanded-width': `${EXPANDED_WIDTH}px` }]"
   >
     <div
-      :class="['ag-prod-toolbar-pill', isActive ? 'expanded' : 'collapsed']"
+      :class="['ag-prod-toolbar-pill', 'ag-toolbar-pill', isActive ? 'expanded' : 'collapsed']"
       :role="!isActive ? 'button' : undefined"
       :tabindex="!isActive ? 0 : -1"
       :title="!isActive ? 'Open Agentation tools' : undefined"
@@ -88,7 +94,7 @@ function onPillClick(): void {
       @keydown.enter.stop.prevent="onPillClick"
       @keydown.space.stop.prevent="onPillClick"
     >
-      <div :class="['ag-prod-toggle-content', !isActive ? 'visible' : 'hidden']">
+      <div :class="['ag-prod-toggle-content', 'ag-toolbar-toggle', !isActive ? 'visible' : 'hidden']">
         <component :is="VIconListSparkle" />
         <span
           v-if="handoffCount > 0"
@@ -96,7 +102,7 @@ function onPillClick(): void {
         >{{ handoffCount }}</span>
       </div>
 
-      <div :class="['ag-prod-controls', isActive ? 'visible' : 'hidden']">
+      <div :class="['ag-prod-controls', 'ag-toolbar-controls', isActive ? 'visible' : 'hidden']">
         <ToolbarItemInspect
           :active="isInspectMode"
           :placement="placement"
@@ -150,78 +156,60 @@ function onPillClick(): void {
 </template>
 
 <style scoped>
+/* ── Toolbar wrapper — center-bottom positioning (prod-specific) ────────── */
 .ag-prod-toolbar {
   position: fixed;
   bottom: 20px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 99998;
+  width: var(--toolbar-expanded-width, 177px);
+  z-index: var(--ag-z-toolbar, 100010);
   pointer-events: none;
-  /* prefers-reduced-motion is respected globally; pill itself has no entrance
-     animation so there's nothing to gate. */
 }
 
+/* ── Morphing pill — colors, shape, sizing (animation via ag-toolbar-pill) */
 .ag-prod-toolbar-pill {
   position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  width: 44px;
-  height: 44px;
-  padding: 5px;
-  border-radius: 999px;
-  background: #1a1a1a;
-  box-shadow:
-    0 4px 24px rgba(0, 0, 0, 0.3),
-    0 0 0 1px rgba(255, 255, 255, 0.08);
-  pointer-events: auto;
-  cursor: grab;
-  overflow: hidden;
-  transition:
-    width 0.28s cubic-bezier(0.4, 0, 0.2, 1),
-    box-shadow 0.2s ease;
-}
-
-.ag-prod-toolbar-pill.expanded {
-  width: auto;
-  min-width: 166px;
-  padding: 6px 8px;
-}
-
-.ag-prod-toolbar-pill:active {
-  cursor: grabbing;
-}
-
-.ag-prod-toggle-content,
-.ag-prod-controls {
   display: flex;
   align-items: center;
-  gap: 4px;
-  transition:
-    opacity 0.16s ease,
-    transform 0.16s ease;
+  justify-content: center;
+  margin: 0 auto;
+  background: #1a1a1a;
+  color: #fff;
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.2),
+    0 4px 16px rgba(0, 0, 0, 0.1);
+  pointer-events: auto;
+  cursor: grab;
+
+  &.collapsed {
+    width: 44px;
+    height: 44px;
+    border-radius: 22px;
+    padding: 0;
+    cursor: pointer;
+    &:hover { background: #2a2a2a; }
+  }
+
+  &.expanded {
+    height: 44px;
+    border-radius: 1.5rem;
+    padding: 0.375rem;
+    width: var(--toolbar-expanded-width, 177px);
+  }
 }
 
+/* ── Collapsed-state icon (layout via ag-toolbar-toggle) ─────────────────── */
 .ag-prod-toggle-content {
   position: absolute;
   inset: 0;
+  display: flex;
+  align-items: center;
   justify-content: center;
   color: rgba(255, 255, 255, 0.9);
 }
 
-.ag-prod-toggle-content.hidden,
-.ag-prod-controls.hidden {
-  opacity: 0;
-  transform: scale(0.94);
-  pointer-events: none;
-}
-
-.ag-prod-toggle-content.visible,
-.ag-prod-controls.visible {
-  opacity: 1;
-  transform: scale(1);
-}
-
+/* ── Count badge ─────────────────────────────────────────────────────────── */
 .ag-prod-count-badge {
   position: absolute;
   top: 5px;
@@ -238,13 +226,15 @@ function onPillClick(): void {
   text-align: center;
 }
 
+/* ── Divider — mirrors AgentationToolbar .divider ────────────────────────── */
 .ag-prod-divider {
   width: 1px;
-  height: 20px;
-  margin: 0 2px;
-  background: rgba(255, 255, 255, 0.14);
+  height: 12px;
+  background: rgba(255, 255, 255, 0.15);
+  margin: 0 0.125rem;
 }
 
+/* ── Close button — mirrors AgentationToolbar .control-button ────────────── */
 .ag-prod-close {
   cursor: pointer;
   display: flex;
@@ -256,39 +246,29 @@ function onPillClick(): void {
   border-radius: 50%;
   background: transparent;
   color: rgba(255, 255, 255, 0.85);
-  transition:
-    background-color 0.15s ease,
-    color 0.15s ease,
-    transform 0.1s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+
+  &:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+  &:active { transform: scale(0.92); }
 }
 
-.ag-prod-close:hover {
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
-}
-
-.ag-prod-close:active {
-  transform: scale(0.92);
-}
-
+/* ── Light theme overrides ───────────────────────────────────────────────── */
 [data-agentation-theme="light"] .ag-prod-toolbar-pill {
   background: #fff;
+  color: rgba(0, 0, 0, 0.85);
   box-shadow:
-    0 4px 24px rgba(0, 0, 0, 0.12),
-    0 0 0 1px rgba(0, 0, 0, 0.06);
+    0 2px 8px rgba(0, 0, 0, 0.08),
+    0 4px 16px rgba(0, 0, 0, 0.06),
+    0 0 0 1px rgba(0, 0, 0, 0.04);
+  &.collapsed:hover { background: #f5f5f5; }
 }
 
-[data-agentation-theme="light"] .ag-prod-toggle-content,
+[data-agentation-theme="light"] .ag-prod-toggle-content { color: rgba(0, 0, 0, 0.78); }
+
 [data-agentation-theme="light"] .ag-prod-close {
-  color: rgba(0, 0, 0, 0.78);
+  color: rgba(0, 0, 0, 0.5);
+  &:hover { background: rgba(0, 0, 0, 0.06); color: rgba(0, 0, 0, 0.85); }
 }
 
-[data-agentation-theme="light"] .ag-prod-close:hover {
-  background: rgba(0, 0, 0, 0.06);
-  color: #000;
-}
-
-[data-agentation-theme="light"] .ag-prod-divider {
-  background: rgba(0, 0, 0, 0.1);
-}
+[data-agentation-theme="light"] .ag-prod-divider { background: rgba(0, 0, 0, 0.1); }
 </style>

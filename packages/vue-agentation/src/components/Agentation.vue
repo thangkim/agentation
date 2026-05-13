@@ -1038,6 +1038,11 @@ const {
 } = useOverlayInteraction({
   isInteractive: () =>
     isActive.value &&
+    // Prod toolbar exposes only inspect + handoff — no annotation creation.
+    // Without this gate, default 'annotate' mode would still hand-off clicks
+    // through overlay → pending popup, surfacing the annotation flow that
+    // the prod pill intentionally omits from its button row.
+    props.toolbarVariant !== 'prod' &&
     !design.isDesignMode.value &&
     !draw.isDrawMode.value &&
     !isMeasurementMode.value &&
@@ -1515,8 +1520,11 @@ defineExpose({
         </template>
       </AgentationToolbar>
 
-      <!-- Markers (normal + fixed layers) -->
+      <!-- Markers (normal + fixed layers).
+           Prod toolbar omits annotation creation, so annotation markers have
+           no surface to interact with there — hide them entirely. -->
       <AgentationMarkers
+        v-if="props.toolbarVariant !== 'prod'"
         :markers-visible="markers.markersVisible.value"
         :visible-annotations="visibleAnnotations"
         :exiting-annotations="exitingAnnotationsList"

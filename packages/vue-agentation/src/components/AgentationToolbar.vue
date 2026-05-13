@@ -474,6 +474,7 @@ function handleButton(action: () => void) {
     <div
       :class="[
         'toolbar-container',
+        'ag-toolbar-pill',
         isActive ? 'expanded' : 'collapsed',
         showEntranceAnimation ? 'entrance' : '',
         isToolbarHiding ? 'hiding' : '',
@@ -486,7 +487,7 @@ function handleButton(action: () => void) {
       :title="!isActive ? 'Start feedback mode' : undefined"
     >
       <!-- Toggle content: visible when collapsed -->
-      <div :class="['toggle-content', !isActive ? 'visible' : 'hidden']">
+      <div :class="['toggle-content', 'ag-toolbar-toggle', !isActive ? 'visible' : 'hidden']">
         <IconListSparkle :size="24" />
         <span
           v-if="hasAnnotations"
@@ -500,6 +501,7 @@ function handleButton(action: () => void) {
       <div
         :class="[
           'controls-content',
+          'ag-toolbar-controls',
           isActive ? 'visible' : 'hidden',
         ]"
         @mouseleave="onControlsLeave"
@@ -956,28 +958,6 @@ function handleButton(action: () => void) {
    Animation keyframes
    ============================================================================= */
 
-@keyframes toolbarEnter {
-  from {
-    opacity: 0;
-    transform: scale(0.5) rotate(90deg);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1) rotate(0deg);
-  }
-}
-
-@keyframes toolbarHide {
-  from {
-    opacity: 1;
-    transform: scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: scale(0.8);
-  }
-}
-
 @keyframes badgeEnter {
   from {
     opacity: 0;
@@ -1067,16 +1047,8 @@ function handleButton(action: () => void) {
     0 2px 8px rgba(0, 0, 0, 0.2),
     0 4px 16px rgba(0, 0, 0, 0.1);
   pointer-events: auto;
-  transition:
-    width 0.4s cubic-bezier(0.19, 1, 0.22, 1),
-    transform 0.4s cubic-bezier(0.19, 1, 0.22, 1);
-
-  &.entrance {
-    animation: toolbarEnter 0.5s cubic-bezier(0.34, 1.2, 0.64, 1) forwards;
-  }
 
   &.hiding {
-    animation: toolbarHide 0.4s cubic-bezier(0.4, 0, 1, 1) forwards;
     pointer-events: none;
   }
 
@@ -1093,10 +1065,6 @@ function handleButton(action: () => void) {
 
     &:hover {
       background: #2a2a2a;
-    }
-
-    &:active {
-      transform: scale(0.95);
     }
   }
 
@@ -1121,67 +1089,14 @@ function handleButton(action: () => void) {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: opacity 0.1s cubic-bezier(0.19, 1, 0.22, 1);
-
-  &.visible {
-    opacity: 1;
-    visibility: visible;
-    pointer-events: auto;
-  }
-
-  &.hidden {
-    opacity: 0;
-    pointer-events: none;
-  }
 }
 
 /* =============================================================================
    Controls content (expanded buttons row)
    ============================================================================= */
 
-/* Host-page CSS reset for interactive elements inside controls */
-.controls-content :where(button, input, select, textarea, label) {
-  background: unset;
-  border: unset;
-  border-radius: unset;
-  padding: unset;
-  margin: unset;
-  color: unset;
-  font-family: unset;
-  font-weight: unset;
-  font-style: unset;
-  line-height: unset;
-  letter-spacing: unset;
-  text-transform: unset;
-  text-decoration: unset;
-  box-shadow: unset;
-  outline: unset;
-}
-
 .controls-content {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
   z-index: 2;
-  transition:
-    filter 0.8s cubic-bezier(0.19, 1, 0.22, 1),
-    opacity 0.8s cubic-bezier(0.19, 1, 0.22, 1),
-    transform 0.6s cubic-bezier(0.19, 1, 0.22, 1);
-
-  &.visible {
-    opacity: 1;
-    filter: blur(0px);
-    transform: scale(1);
-    visibility: visible;
-    pointer-events: auto;
-  }
-
-  &.hidden {
-    pointer-events: none;
-    opacity: 0;
-    filter: blur(10px);
-    transform: scale(0.4);
-  }
 }
 
 /* =============================================================================

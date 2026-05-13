@@ -122,3 +122,58 @@
 
 }
 
+/* ─── Toolbar pill shell animation ────────────────────────────────────────
+   Shared by AgentationToolbar and AgentationProdToolbar.
+   Width transitions require two explicit pixel values — callers must set
+   --toolbar-expanded-width via :style so CSS can interpolate correctly.
+   ──────────────────────────────────────────────────────────────────────── */
+
+@keyframes ag-toolbar-enter {
+  from { opacity: 0; transform: scale(0.5) rotate(90deg); }
+  to   { opacity: 1; transform: scale(1)   rotate(0deg);  }
+}
+
+@keyframes ag-toolbar-hide {
+  from { opacity: 1; transform: scale(1);   }
+  to   { opacity: 0; transform: scale(0.8); }
+}
+
+/* Morphing pill container */
+.ag-toolbar-pill {
+  transition:
+    width     0.4s cubic-bezier(0.19, 1, 0.22, 1),
+    transform 0.4s cubic-bezier(0.19, 1, 0.22, 1);
+}
+.ag-toolbar-pill.entrance { animation: ag-toolbar-enter 0.5s cubic-bezier(0.34, 1.2, 0.64, 1) forwards; }
+.ag-toolbar-pill.hiding   { animation: ag-toolbar-hide  0.4s cubic-bezier(0.4,  0,    1,    1) forwards; pointer-events: none; }
+.ag-toolbar-pill.collapsed:active { transform: scale(0.95); }
+
+/* Collapsed-state icon */
+.ag-toolbar-toggle { transition: opacity 0.1s cubic-bezier(0.19, 1, 0.22, 1); }
+.ag-toolbar-toggle.visible { opacity: 1; visibility: visible; pointer-events: auto; }
+.ag-toolbar-toggle.hidden  { opacity: 0; pointer-events: none; }
+
+/* Expanded-state buttons row */
+.ag-toolbar-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  transition:
+    filter    0.8s cubic-bezier(0.19, 1, 0.22, 1),
+    opacity   0.8s cubic-bezier(0.19, 1, 0.22, 1),
+    transform 0.6s cubic-bezier(0.19, 1, 0.22, 1);
+}
+/* Host-page CSS reset so page styles don't bleed into toolbar buttons */
+.ag-toolbar-controls :where(button, input, select, textarea, label) {
+  background: unset; border: unset; border-radius: unset; padding: unset; margin: unset;
+  color: unset; font-family: unset; font-weight: unset; font-style: unset;
+  line-height: unset; letter-spacing: unset; text-transform: unset;
+  text-decoration: unset; box-shadow: unset; outline: unset;
+}
+.ag-toolbar-controls.visible {
+  opacity: 1; filter: blur(0px); transform: scale(1); visibility: visible; pointer-events: auto;
+}
+.ag-toolbar-controls.hidden {
+  pointer-events: none; opacity: 0; filter: blur(10px); transform: scale(0.4);
+}
+
