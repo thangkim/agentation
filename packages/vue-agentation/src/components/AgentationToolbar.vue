@@ -16,6 +16,8 @@ import SettingsPanel from './SettingsPanel.vue'
 import AnnotationHistoryDropdown from './AnnotationHistoryDropdown.vue'
 import AgentationPanel from './AgentationPanel.vue'
 import AgentationTooltip from './AgentationTooltip.vue'
+import ToolbarItemInspect from './toolbar/ToolbarItemInspect.vue'
+import ToolbarItemHandoff from './toolbar/ToolbarItemHandoff.vue'
 
 // ─── Icon components — exact port from React icons.tsx with CSS module classes ─
 
@@ -212,33 +214,6 @@ const IconRuler = defineComponent({
       h('path', { d: 'M9.5 10.5L10.5 9.5', stroke: 'currentColor', ...sw15 }),
       h('path', { d: 'M10.5 16.5L12.5 14.5', stroke: 'currentColor', ...sw15 }),
       h('path', { d: 'M13.5 13.5L14.5 12.5', stroke: 'currentColor', ...sw15 }),
-    ])
-  },
-})
-
-const IconCrosshair = defineComponent({
-  props: { size: { type: Number, default: 24 } },
-  setup(props) {
-    return () => h('svg', { width: props.size, height: props.size, viewBox: '0 0 24 24', fill: 'none' }, [
-      h('circle', { cx: 12, cy: 12, r: 7.25, stroke: 'currentColor', ...sw15 }),
-      h('circle', { cx: 12, cy: 12, r: 1.5, fill: 'currentColor' }),
-      h('path', { d: 'M12 4.75V3', stroke: 'currentColor', ...sw15NoJoin }),
-      h('path', { d: 'M12 21L12 19.25', stroke: 'currentColor', ...sw15NoJoin }),
-      h('path', { d: 'M19.25 12H21', stroke: 'currentColor', ...sw15NoJoin }),
-      h('path', { d: 'M3 12H4.75', stroke: 'currentColor', ...sw15NoJoin }),
-    ])
-  },
-})
-
-const IconNote = defineComponent({
-  props: { size: { type: Number, default: 24 } },
-  setup(props) {
-    return () => h('svg', { width: props.size, height: props.size, viewBox: '0 0 24 24', fill: 'none' }, [
-      // Document outline with corner pin
-      h('path', { d: 'M14.25 4.75H6.75C5.92 4.75 5.25 5.42 5.25 6.25V17.75C5.25 18.58 5.92 19.25 6.75 19.25H17.25C18.08 19.25 18.75 18.58 18.75 17.75V9.25L14.25 4.75Z', stroke: 'currentColor', ...sw15 }),
-      h('path', { d: 'M14.25 4.75V9.25H18.75', stroke: 'currentColor', ...sw15 }),
-      h('path', { d: 'M8.5 12.5H15', stroke: 'currentColor', ...sw15NoJoin }),
-      h('path', { d: 'M8.5 15.5H13', stroke: 'currentColor', ...sw15NoJoin }),
     ])
   },
 })
@@ -631,66 +606,43 @@ function handleButton(action: () => void) {
           </template>
         </AgentationTooltip>
 
-        <!-- Inspect element (DevMode) — dev only -->
-        <AgentationTooltip
+        <!-- Inspect element (DevMode) — dev only. Extracted as shared item
+             so the prod read-only toolbar can render the same button. -->
+        <ToolbarItemInspect
           v-if="isPinned('devmode') && !feedbackMode"
-          class="button-wrapper"
+          :active="!!isInspectMode"
+          :disabled="!isActive"
           :placement="isNearTop ? 'bottom' : 'top'"
-          :delay="200"
-          :disabled="tooltipsSuppressed"
+          :tooltip-disabled="tooltipsSuppressed"
           :is-dark-mode="isDarkMode"
-          content=""
-        >
-          <button
-            class="control-button"
-            :data-active="isInspectMode"
-            :disabled="!isActive"
-            @click.stop="handleButton(() => emit('toggle-inspect-mode'))"
-          >
-            <IconCrosshair :size="20" />
-          </button>
-          <template #content>
-            Inspect element (DevMode)
-            <span class="shortcut">D</span>
-          </template>
-        </AgentationTooltip>
+          @click="handleButton(() => emit('toggle-inspect-mode'))"
+        />
 
-        <!-- Handoff notes — dev only -->
-        <AgentationTooltip
+        <!-- Handoff notes — dev only. Same shared item as prod; dev click
+             logic toggles compose vs panel based on current handoff state. -->
+        <ToolbarItemHandoff
           v-if="isPinned('handoff') && !feedbackMode"
-          class="button-wrapper"
+          :active="!!(isHandoffMode || showHandoff)"
+          :disabled="!isActive"
+          :count="handoffCount ?? 0"
           :placement="isNearTop ? 'bottom' : 'top'"
-          :delay="200"
-          :disabled="tooltipsSuppressed"
+          :tooltip-disabled="tooltipsSuppressed"
           :is-dark-mode="isDarkMode"
-          content=""
+          @click="handleButton(() => {
+            if (isHandoffMode) {
+              emit('toggle-handoff')
+            } else {
+              emit('toggle-handoff-mode')
+            }
+          })"
         >
-          <button
-            class="control-button"
-            data-toolbar-item="handoff"
-            :data-active="isHandoffMode || showHandoff"
-            :disabled="!isActive"
-            @click.stop="handleButton(() => {
-              if (isHandoffMode) {
-                emit('toggle-handoff')
-              } else {
-                emit('toggle-handoff-mode')
-              }
-            })"
-          >
-            <IconNote :size="20" />
-            <span
-              v-if="(handoffCount ?? 0) > 0"
-              class="handoff-count-badge"
-            >{{ handoffCount }}</span>
-          </button>
-          <template #content>
+          <template #tooltip>
             {{ isHandoffMode
               ? (showHandoff ? 'Hide handoff notes' : 'Show handoff notes')
               : 'Handoff notes' }}
             <span class="shortcut">N</span>
           </template>
-        </AgentationTooltip>
+        </ToolbarItemHandoff>
 
         <!-- Show/Hide markers -->
         <AgentationTooltip

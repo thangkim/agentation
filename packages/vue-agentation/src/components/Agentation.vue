@@ -72,6 +72,7 @@ import { useDesignRearrangeCoordinator } from '../composables/agentation/use-des
 
 // Child components
 import AgentationToolbar from './AgentationToolbar.vue'
+import AgentationProdToolbar from './AgentationProdToolbar.vue'
 import DesignPalette from './DesignPalette.vue'
 import DrawCanvas from './DrawCanvas.vue'
 import MeasurementOverlay from '../measurement/components/MeasurementOverlay.vue'
@@ -122,12 +123,28 @@ export interface AgentationProps {
    * feedback where the server hard-deletes — no undo is possible.
    */
   confirmDelete?: boolean
+  /**
+   * Which toolbar variant to render.
+   *   'dev'  — full AgentationToolbar (default; all features)
+   *   'prod' — slim AgentationProdToolbar (inspect + handoff only).
+   * The two share ToolbarItemInspect / ToolbarItemHandoff so the buttons
+   * themselves stay visually consistent.
+   */
+  toolbarVariant?: 'dev' | 'prod'
+  /**
+   * Mount the handoff overlay in read-only mode (no composer, marker click
+   * does nothing, hover read card is the only surface). Forced sub-mode 'read'.
+   * Typically paired with `toolbarVariant: 'prod'`.
+   */
+  handoffReadOnly?: boolean
 }
 
 const props = withDefaults(defineProps<AgentationProps>(), {
   copyToClipboard: true,
   demoDelay: 1000,
   enableDemoMode: false,
+  toolbarVariant: 'dev',
+  handoffReadOnly: false,
 })
 
 const emit = defineEmits<{
@@ -1332,8 +1349,22 @@ defineExpose({
       :data-agentation-theme="isDarkMode ? 'dark' : 'light'"
       :data-agentation-accent="settings?.annotationColorId"
     >
-      <!-- Toolbar pill -->
+      <!-- Prod toolbar — slim variant exposing only inspect + handoff for
+           read-only contexts (deployed previews). Mutually exclusive with
+           the dev pill via toolbarVariant. -->
+      <AgentationProdToolbar
+        v-if="props.toolbarVariant === 'prod'"
+        :is-inspect-mode="isInspectModeActive"
+        :is-handoff-mode="isHandoffMode"
+        :handoff-count="handoffDraft.notes.value.length"
+        :is-dark-mode="isDarkMode"
+        @toggle-inspect-mode="toggleInspectMode"
+        @toggle-handoff-mode="toggleHandoffMode"
+      />
+
+      <!-- Dev toolbar pill — full feature set -->
       <AgentationToolbar
+        v-else
         :is-active="isActive"
         :annotations="annotations"
         :feedback-mode="props.feedbackMode"
@@ -1646,6 +1677,7 @@ defineExpose({
         ref="handoffOverlayRef"
         :handoff="handoff"
         :tracking="handoffTracking"
+        :read-only="props.handoffReadOnly"
       />
 
       <!-- Extension point: control panel slot -->
