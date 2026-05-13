@@ -59,7 +59,6 @@ import { useHandoffMode } from '../composables/use-handoff-mode'
 import { useHandoffElementTracking } from '../composables/use-handoff-element-tracking'
 import { captureElementWithBands } from '../utils/screenshot'
 import { writePacketToClipboard, packetContainsTextContent } from '../handoff/clipboard'
-import { captureHandoffScreenshot } from '../handoff/screenshot'
 
 // Agentation-internal composables
 import { useOverlayStyles } from '../composables/agentation/use-overlay-styles'
@@ -385,12 +384,22 @@ function handleHandoffClearAll(): void {
  * browsers that don't support the File System Access API.
  * Cross-origin images are proxied via /api/img-proxy.
  */
-async function exportElementSpacing(el: HTMLElement, baseName: string): Promise<void> {
+async function exportElementCapture(
+  el: HTMLElement,
+  baseName: string,
+  options: { bands?: boolean } = {},
+): Promise<void> {
+  const bands = options.bands !== false
   try {
-    const result = await captureElementWithBands(el, { format: 'blob', includeMargin: true })
+    const result = await captureElementWithBands(el, {
+      format: 'blob',
+      includeMargin: bands,
+      includeBands: bands,
+    })
     if (result.format !== 'blob') return
     const slug = (baseName || 'element').toLowerCase().replace(/\s+/g, '-')
-    const suggestedName = `${slug}-spacing.png`
+    const suffix = bands ? '-spacing' : ''
+    const suggestedName = `${slug}${suffix}.png`
 
     // showSaveFilePicker opens a native Save-As dialog (Chrome/Edge 86+).
     // Cast to any — this API is not yet in TypeScript 5.6's DOM lib.
@@ -431,7 +440,7 @@ async function handleHandoffExportBands(id: string): Promise<void> {
   let el: HTMLElement | null = null
   try { el = document.querySelector(note.element.cssSelector) as HTMLElement | null } catch { /* invalid selector */ }
   if (!el) return
-  await exportElementSpacing(el, note.element.elementName || note.element.tagName || 'element')
+  await exportElementCapture(el, note.element.elementName || note.element.tagName || 'element')
 }
 
 /** Export from inspect mode — locked element, no note required. */
@@ -439,7 +448,7 @@ async function handleInspectExportBands(el: HTMLElement): Promise<void> {
   if (!el) return
   const ctx = inspectState.value.phase === 'selected' ? inspectState.value.context : null
   const baseName = ctx?.elementName || ctx?.tagName || el.tagName.toLowerCase() || 'element'
-  await exportElementSpacing(el, baseName)
+  await exportElementCapture(el, baseName)
 }
 
 // ─── Toast feedback ─────────────────────────────────────────────────────────
@@ -477,15 +486,15 @@ async function handleHandoffCopyPacket(): Promise<void> {
 
 async function handleHandoffExportScreenshot(): Promise<void> {
   const el = handoff.selectedElement.value
-  const meta = await captureHandoffScreenshot({
-    element: el ?? undefined,
-    pathname: window.location.pathname,
-  })
-  if (meta) {
-    showToast(`Screenshot saved: ${meta.fileName}`)
-  } else {
-    showToast('Screenshot failed')
+  if (!el) {
+    showToast('Select an element first')
+    return
   }
+  const name = handoff.elementContext.value?.elementName
+    || handoff.elementContext.value?.tagName
+    || el.tagName.toLowerCase()
+  await exportElementCapture(el, name, { bands: false })
+  showToast('Screenshot exported')
 }
 
 // Blank canvas state

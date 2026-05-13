@@ -257,6 +257,8 @@ export type CaptureWithBandsOpts = {
   format?: 'dataUrl' | 'blob'
   maxDepth?: number
   includeMargin?: boolean
+  /** When false, captures the element without any band overlay — clean screenshot. */
+  includeBands?: boolean
 }
 
 export type CaptureWithBandsResult =
@@ -264,14 +266,13 @@ export type CaptureWithBandsResult =
   | { format: 'blob'; blob: Blob; width: number; height: number }
 
 /**
- * Capture an element with its box-model bands baked into the PNG.
+ * Capture an element as a lossless PNG.
  *
- * Hybrid approach:
- *   1. domToCanvas(el) for the element's visual content
- *   2. Canvas 2D API for band geometry (padding/margin/gap/dim-tag)
+ * When `includeBands` is true (default): bakes box-model bands (padding /
+ * margin / gap / dimension tags) on top of the element content via Canvas 2D.
  *
- * This avoids the fixed-positioning scroll-coordinate mismatch that would
- * occur when trying to capture document.body with fixed-position band strips.
+ * When `includeBands` is false: clean screenshot — same DPR-scaled, lossless
+ * UPNG pipeline but without any overlay geometry.
  */
 export async function captureElementWithBands(
   el: HTMLElement,
@@ -280,17 +281,16 @@ export async function captureElementWithBands(
   const mod = await getDomCapture()
   if (!mod) throw new Error('modern-screenshot not installed')
 
-  const tree = buildBandTree(el, { maxDepth: opts.maxDepth ?? 4 })
-  const root = tree.bandSet
-  const captureRect = opts.includeMargin ? root.marginRect : root.rect
+  const bands = opts.includeBands !== false
+  const tree = bands ? buildBandTree(el, { maxDepth: opts.maxDepth ?? 4 }) : null
+  const elRect = el.getBoundingClientRect()
+  const captureRect = bands && tree
+    ? (opts.includeMargin ? tree.bandSet.marginRect : tree.bandSet.rect)
+    : { left: elRect.left, top: elRect.top, width: elRect.width, height: elRect.height }
   const PADDING = 16
 
-  // Capture at device pixel ratio so the export is crisp on retina displays.
-  // DPR is rounded to avoid sub-pixel rounding artifacts (e.g. 1.5 → 2).
   const DPR = Math.round(window.devicePixelRatio || 1)
 
-  // Cross-origin images are proxied through /api/img-proxy so external images
-  // render correctly in the export (same pattern as captureAnnotationScreenshot).
   const sameOrigin = (url: string) => {
     try { return new URL(url, window.location.href).origin === window.location.origin } catch { return true }
   }
@@ -304,17 +304,12 @@ export async function captureElementWithBands(
 
   let elemCanvas: HTMLCanvasElement | null = null
   try {
-    // Pin width/height to the element's actual CSS dimensions so the cloned
-    // layout doesn't reflow when scale > 1 changes the effective container size.
-    const { width: elW, height: elH } = el.getBoundingClientRect()
+    const { width: elW, height: elH } = elRect
     elemCanvas = await mod.domToCanvas(el, { timeout: 8000, scale: DPR, width: elW, height: elH, fetchFn })
   } catch (err) {
     console.warn('[Agentation] captureElementWithBands: domToCanvas failed', err)
   }
 
-  // Physical-pixel canvas dimensions. ctx.scale(DPR, DPR) lets all subsequent
-  // drawing use CSS-pixel coordinates — band geometry from getBoundingClientRect
-  // stays correct without any coordinate adjustments.
   const outW = Math.max(1, Math.round((captureRect.width + PADDING * 2) * DPR))
   const outH = Math.max(1, Math.round((captureRect.height + PADDING * 2) * DPR))
   const out = document.createElement('canvas')
@@ -323,43 +318,40 @@ export async function captureElementWithBands(
   const ctx = out.getContext('2d')!
   ctx.scale(DPR, DPR)
 
-  // White background (coordinates in CSS px — ctx.scale handles DPR)
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, captureRect.width + PADDING * 2, captureRect.height + PADDING * 2)
 
-  // Draw element content at its rect position within the output canvas
   if (elemCanvas) {
-    const dstX = PADDING + (root.rect.left - captureRect.left)
-    const dstY = PADDING + (root.rect.top - captureRect.top)
+    const rootRect = tree ? tree.bandSet.rect : elRect
+    const dstX = PADDING + (rootRect.left - captureRect.left)
+    const dstY = PADDING + (rootRect.top - captureRect.top)
     ctx.drawImage(
       elemCanvas,
       0, 0, elemCanvas.width, elemCanvas.height,
-      dstX, dstY, root.rect.width, root.rect.height,
+      dstX, dstY, rootRect.width, rootRect.height,
     )
   }
 
-  // Coordinate helpers: viewport → CSS-pixel canvas space (ctx.scale handles DPR)
-  const tx = (x: number) => x - captureRect.left + PADDING
-  const ty = (y: number) => y - captureRect.top + PADDING
+  // Band overlay (only when includeBands is true)
+  if (bands && tree) {
+    const tx = (x: number) => x - captureRect.left + PADDING
+    const ty = (y: number) => y - captureRect.top + PADDING
 
-  // Draw bands deepest-first so root paints on top
-  const flat: BandTreeNode[] = []
-  const flatDeep = (node: BandTreeNode) => {
-    for (const c of node.children) flatDeep(c)
-    flat.push(node)
-  }
-  flatDeep(tree)
+    const flat: BandTreeNode[] = []
+    const flatDeep = (node: BandTreeNode) => {
+      for (const c of node.children) flatDeep(c)
+      flat.push(node)
+    }
+    flatDeep(tree)
 
-  for (const { bandSet, depth } of flat) {
-    drawBandSetOnCanvas(ctx, bandSet, depth, opts.includeMargin ?? false, tx, ty)
+    for (const { bandSet, depth } of flat) {
+      drawBandSetOnCanvas(ctx, bandSet, depth, opts.includeMargin ?? false, tx, ty)
+    }
   }
 
   const w = out.width
   const h = out.height
 
-  // upng-js produces much smaller lossless PNGs than the browser's canvas.toBlob
-  // encoder (which uses under-optimised deflate). UPNG.encode with cnum=0 keeps
-  // full RGBA colour depth — no palette reduction, no quality loss.
   const imageData = ctx.getImageData(0, 0, w, h)
   const pngBuffer = UPNG.encode([imageData.data.buffer], w, h, 0)
   const blob = new Blob([pngBuffer], { type: 'image/png' })
