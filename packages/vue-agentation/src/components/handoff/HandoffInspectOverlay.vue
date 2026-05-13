@@ -23,6 +23,7 @@ import { register } from '../../measurement/composables/use-live-element-trackin
 import type { Rect } from '../../measurement/types'
 import HandoffSpecCard from './HandoffSpecCard.vue'
 import HandoffBandsOverlay from './HandoffBandsOverlay.vue'
+import FloatingAnchoredMenu from '../FloatingAnchoredMenu.vue'
 
 // ---------------------------------------------------------------------------
 // Props
@@ -42,6 +43,8 @@ const emit = defineEmits<{
   /** Export the locked element as a PNG with spacing bands baked in. No
    *  handoff note is created; the export is ephemeral. */
   'export-bands': [el: HTMLElement]
+  /** Export the locked element as a clean PNG (no overlay/bands). */
+  'export-screenshot': [el: HTMLElement]
 }>()
 
 // ---------------------------------------------------------------------------
@@ -104,6 +107,29 @@ const forcedCurrentName = computed(() =>
 // "Show spacing" toggle — persisted only for the session (no draft storage
 // needed; defaulting ON is the right baseline).
 const showSpacing = ref(true)
+
+// Export menu — opens beneath the "Export" button with two options
+const exportMenuOpen = ref(false)
+const exportMenuAnchor = ref<HTMLElement | null>(null)
+
+function toggleExportMenu(event: MouseEvent) {
+  if (exportMenuOpen.value) {
+    exportMenuOpen.value = false
+    exportMenuAnchor.value = null
+  } else {
+    exportMenuAnchor.value = event.currentTarget as HTMLElement
+    exportMenuOpen.value = true
+  }
+}
+
+function handleExportMenuSelect(index: number) {
+  const el = selectedEl.value
+  exportMenuOpen.value = false
+  exportMenuAnchor.value = null
+  if (!el) return
+  if (index === 0) emit('export-screenshot', el)
+  else emit('export-bands', el)
+}
 
 // ---------------------------------------------------------------------------
 // Geometry helpers
@@ -230,17 +256,56 @@ const cardStyle = computed(() => {
           <button
             v-if="selectedEl"
             class="inspect-spacing-btn active"
-            title="Save a PNG of this element with its spacing baked in"
-            @click="emit('export-bands', selectedEl)"
+            :class="{ 'menu-open': exportMenuOpen }"
+            title="Export a PNG of this element"
+            @click="toggleExportMenu($event)"
           >
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
               <polyline points="7 10 12 15 17 10" />
               <line x1="12" y1="15" x2="12" y2="3" />
             </svg>
-            Export spacing
+            Export screenshot
           </button>
         </div>
+
+        <!-- Export menu — clean or with-spacing -->
+        <FloatingAnchoredMenu
+          :open="exportMenuOpen"
+          :row-count="2"
+          :anchor-el="exportMenuAnchor"
+          aria-label="Export options"
+          @update:open="(v) => { if (!v) { exportMenuOpen = false; exportMenuAnchor = null } }"
+          @select="handleExportMenuSelect"
+        >
+          <template #default="{ focusedIndex, setFocusedIndex, select }">
+            <li
+              role="option"
+              class="inspect-export-item"
+              :class="{ focused: focusedIndex === 0 }"
+              @mouseenter="setFocusedIndex(0)"
+              @click="select(0)"
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+              </svg>
+              Screenshot
+            </li>
+            <li
+              role="option"
+              class="inspect-export-item"
+              :class="{ focused: focusedIndex === 1 }"
+              @mouseenter="setFocusedIndex(1)"
+              @click="select(1)"
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <path d="M3 9h18M3 15h18M9 3v18" />
+              </svg>
+              With spacing
+            </li>
+          </template>
+        </FloatingAnchoredMenu>
       </div>
     </div>
   </Teleport>
@@ -374,5 +439,42 @@ const cardStyle = computed(() => {
 
 [data-agentation-theme="light"] .inspect-spacing-btn.active {
   color: rgb(0 0 0 / 0.55);
+}
+
+.inspect-spacing-btn.menu-open {
+  background: rgb(255 255 255 / 0.1);
+  color: rgb(255 255 255 / 0.85);
+}
+
+[data-agentation-theme="light"] .inspect-spacing-btn.menu-open {
+  background: rgb(0 0 0 / 0.06);
+  color: rgb(0 0 0 / 0.85);
+}
+
+/* Export menu items (FloatingAnchoredMenu slot content) */
+.inspect-export-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: rgb(255 255 255 / 0.75);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.inspect-export-item.focused {
+  background: rgb(255 255 255 / 0.08);
+  color: #fff;
+}
+
+[data-agentation-theme="light"] .inspect-export-item {
+  color: rgb(0 0 0 / 0.7);
+}
+
+[data-agentation-theme="light"] .inspect-export-item.focused {
+  background: rgb(0 0 0 / 0.06);
+  color: rgb(0 0 0 / 0.9);
 }
 </style>

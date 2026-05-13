@@ -451,6 +451,24 @@ async function handleInspectExportBands(el: HTMLElement): Promise<void> {
   await exportElementCapture(el, baseName)
 }
 
+/** Inspect mode — clean screenshot (no bands). */
+async function handleInspectExportScreenshot(el: HTMLElement): Promise<void> {
+  if (!el) return
+  const ctx = inspectState.value.phase === 'selected' ? inspectState.value.context : null
+  const baseName = ctx?.elementName || ctx?.tagName || el.tagName.toLowerCase() || 'element'
+  await exportElementCapture(el, baseName, { bands: false })
+}
+
+/** Handoff panel row — clean screenshot (no bands) for the note's element. */
+async function handleHandoffExportScreenshotForNote(id: string): Promise<void> {
+  const note = handoffDraft.notes.value.find((n) => n.id === id)
+  if (!note) return
+  let el: HTMLElement | null = null
+  try { el = document.querySelector(note.element.cssSelector) as HTMLElement | null } catch { /* invalid selector */ }
+  if (!el) return
+  await exportElementCapture(el, note.element.elementName || note.element.tagName || 'element', { bands: false })
+}
+
 // ─── Toast feedback ─────────────────────────────────────────────────────────
 
 const toastMessage = ref<string | null>(null)
@@ -484,18 +502,6 @@ async function handleHandoffCopyPacket(): Promise<void> {
   showToast(ok ? 'Copied packet' : 'Clipboard write failed')
 }
 
-async function handleHandoffExportScreenshot(): Promise<void> {
-  const el = handoff.selectedElement.value
-  if (!el) {
-    showToast('Select an element first')
-    return
-  }
-  const name = handoff.elementContext.value?.elementName
-    || handoff.elementContext.value?.tagName
-    || el.tagName.toLowerCase()
-  await exportElementCapture(el, name, { bands: false })
-  showToast('Screenshot exported')
-}
 
 // Blank canvas state
 const canvasReady = ref(false)
@@ -1390,10 +1396,10 @@ defineExpose({
             @jump="handleHandoffJump"
             @copy-spec="handleHandoffCopySpec"
             @export-bands="handleHandoffExportBands"
+            @export-screenshot="handleHandoffExportScreenshotForNote"
             @delete="handoff.deleteNote"
             @clear-all="handleHandoffClearAll"
             @copy-packet="handleHandoffCopyPacket"
-            @export-screenshot="handleHandoffExportScreenshot"
           />
         </template>
 
@@ -1570,6 +1576,7 @@ defineExpose({
         :feedback-published="false"
         @re-target="(ancestor) => lockInspectEl(ancestor.el, ancestor.name)"
         @export-bands="handleInspectExportBands"
+        @export-screenshot="handleInspectExportScreenshot"
       />
 
       <!-- Handoff overlay — markers, connectors, composer.

@@ -13,6 +13,7 @@ import { ref, computed } from 'vue'
 import type { HandoffNote } from '../../handoff/types'
 import { dominantSectionTone, dominantSectionType } from '../../handoff/section-tone'
 import AgentationTooltip from '../AgentationTooltip.vue'
+import FloatingAnchoredMenu from '../FloatingAnchoredMenu.vue'
 
 const props = defineProps<{
   notes: HandoffNote[]
@@ -22,26 +23,45 @@ const emit = defineEmits<{
   jump: [id: string]
   'copy-spec': [id: string]
   'export-bands': [id: string]
+  'export-screenshot': [id: string]
   delete: [id: string]
   'clear-all': []
   'copy-packet': []
-  'export-screenshot': []
 }>()
 
 const copiedId = ref<string | null>(null)
-const exportingBandsId = ref<string | null>(null)
+const exportingId = ref<string | null>(null)
 const confirmingClearAll = ref(false)
+
+// Export menu — single shared FloatingAnchoredMenu for all rows
+const exportMenuNoteId = ref<string | null>(null)
+const exportMenuAnchor = ref<HTMLElement | null>(null)
+
+function toggleExportMenu(id: string, event: MouseEvent) {
+  if (exportMenuNoteId.value === id) {
+    exportMenuNoteId.value = null
+    exportMenuAnchor.value = null
+  } else {
+    exportMenuNoteId.value = id
+    exportMenuAnchor.value = event.currentTarget as HTMLElement
+  }
+}
+
+function handleExportMenuSelect(index: number) {
+  const id = exportMenuNoteId.value
+  if (!id) return
+  exportMenuNoteId.value = null
+  exportMenuAnchor.value = null
+  if (index === 0) emit('export-screenshot', id)
+  else emit('export-bands', id)
+  exportingId.value = id
+  setTimeout(() => { exportingId.value = null }, 2500)
+}
 
 function handleCopy(id: string) {
   emit('copy-spec', id)
   copiedId.value = id
   setTimeout(() => { copiedId.value = null }, 2000)
-}
-
-function handleExportBands(id: string) {
-  emit('export-bands', id)
-  exportingBandsId.value = id
-  setTimeout(() => { exportingBandsId.value = null }, 2500)
 }
 
 function handleClearAllClick() {
@@ -150,20 +170,20 @@ const isEmpty = computed(() => props.notes.length === 0)
             </button>
           </AgentationTooltip>
 
-          <!-- Export with spacing (bakes padding/margin/gap overlay into PNG) -->
-          <AgentationTooltip content="Export with spacing" placement="top" :delay="200">
+          <!-- Export screenshot (opens menu: clean / with spacing) -->
+          <AgentationTooltip content="Export screenshot" placement="top" :delay="200">
             <button
               class="handoff-action"
-              :class="{ 'handoff-action--exporting': exportingBandsId === note.id }"
-              @click.stop="handleExportBands(note.id)"
+              :class="{ 'handoff-action--active': exportMenuNoteId === note.id }"
+              @click.stop="toggleExportMenu(note.id, $event)"
             >
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <g :class="['ag-icon-state', exportingBandsId === note.id ? 'ag-hidden-scaled' : 'ag-visible-scaled']">
-                  <!-- Box model / layout grid icon -->
-                  <rect x="3" y="3" width="18" height="18" rx="2" />
-                  <path d="M3 9h18M3 15h18M9 3v18" />
+                <g :class="['ag-icon-state', exportingId === note.id ? 'ag-hidden-scaled' : 'ag-visible-scaled']">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
                 </g>
-                <g :class="['ag-icon-state', exportingBandsId === note.id ? 'ag-visible-scaled' : 'ag-hidden-scaled']">
+                <g :class="['ag-icon-state', exportingId === note.id ? 'ag-visible-scaled' : 'ag-hidden-scaled']">
                   <path d="M12 20C7.58172 20 4 16.4182 4 12C4 7.58172 7.58172 4 12 4C16.4182 4 20 7.58172 20 12C20 16.4182 16.4182 20 12 20Z" stroke="var(--agentation-color-green)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
                   <path d="M15 10L11 14.25L9.25 12.25" stroke="var(--agentation-color-green)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
                 </g>
@@ -196,16 +216,50 @@ const isEmpty = computed(() => props.notes.length === 0)
       </div>
     </div>
 
-    <!-- Footer (Copy packet / Export screenshot are stubs wired in phase 8) -->
+    <!-- Export menu — shared across all rows, teleported to body -->
+    <FloatingAnchoredMenu
+      :open="exportMenuNoteId !== null"
+      :row-count="2"
+      :anchor-el="exportMenuAnchor"
+      aria-label="Export options"
+      @update:open="(v) => { if (!v) { exportMenuNoteId = null; exportMenuAnchor = null } }"
+      @select="handleExportMenuSelect"
+    >
+      <template #default="{ focusedIndex, setFocusedIndex, select }">
+        <li
+          role="option"
+          class="export-menu-item"
+          :class="{ focused: focusedIndex === 0 }"
+          @mouseenter="setFocusedIndex(0)"
+          @click="select(0)"
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+          </svg>
+          Screenshot
+        </li>
+        <li
+          role="option"
+          class="export-menu-item"
+          :class="{ focused: focusedIndex === 1 }"
+          @mouseenter="setFocusedIndex(1)"
+          @click="select(1)"
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <path d="M3 9h18M3 15h18M9 3v18" />
+          </svg>
+          With spacing
+        </li>
+      </template>
+    </FloatingAnchoredMenu>
+
+    <!-- Footer -->
     <div v-if="!isEmpty" class="handoff-footer">
       <button
         class="handoff-footer-action handoff-footer-primary"
         @click.stop="emit('copy-packet')"
       >Copy packet</button>
-      <button
-        class="handoff-footer-action"
-        @click.stop="emit('export-screenshot')"
-      >Export screenshot</button>
     </div>
   </div>
 </template>
@@ -440,6 +494,42 @@ const isEmpty = computed(() => props.notes.length === 0)
 
   &:hover {
     background: rgb(255 255 255 / 0.12);
+  }
+}
+
+.handoff-action--active {
+  background: rgb(255 255 255 / 0.12);
+  color: rgb(255 255 255 / 0.85);
+
+  [data-agentation-theme="light"] & {
+    background: rgb(0 0 0 / 0.08);
+    color: rgb(0 0 0 / 0.7);
+  }
+}
+
+.export-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: rgb(255 255 255 / 0.75);
+  cursor: pointer;
+  white-space: nowrap;
+
+  &.focused {
+    background: rgb(255 255 255 / 0.08);
+    color: #fff;
+  }
+
+  [data-agentation-theme="light"] & {
+    color: rgb(0 0 0 / 0.7);
+
+    &.focused {
+      background: rgb(0 0 0 / 0.06);
+      color: rgb(0 0 0 / 0.9);
+    }
   }
 }
 
