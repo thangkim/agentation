@@ -158,6 +158,12 @@ function onHoverEnd(): void {
   outline-offset: 2px;
 }
 
+/* Light theme — pure-white outline disappears on a light background. Switch
+   to a dark outline at the same opacity so the "active" ring stays visible. */
+[data-agentation-theme='light'] .handoff-marker.active {
+  outline-color: rgba(0, 0, 0, 0.55);
+}
+
 /* Brief pulse when the user clicked the underlying element and we redirected
    them to this existing note instead of creating a duplicate. */
 .handoff-marker.pulse {

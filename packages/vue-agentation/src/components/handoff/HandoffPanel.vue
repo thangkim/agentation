@@ -18,7 +18,16 @@ import FloatingMenuItem from '../FloatingMenuItem.vue'
 
 const props = defineProps<{
   notes: HandoffNote[]
+  /** Note ids whose target selector no longer resolves to a DOM element.
+   *  Comes from useHandoffStaleness in Agentation.vue. Rows for stale ids
+   *  render greyed + with a "stale" badge so the user can tell their target
+   *  vanished (route change, conditional render, etc). */
+  staleIds?: ReadonlySet<string>
 }>()
+
+function isStale(id: string): boolean {
+  return props.staleIds?.has(id) ?? false
+}
 
 const emit = defineEmits<{
   jump: [id: string]
@@ -128,7 +137,12 @@ const isEmpty = computed(() => props.notes.length === 0)
         <span class="handoff-label">No handoff notes yet</span>
       </div>
 
-      <div v-for="note in notes" :key="note.id" class="handoff-item">
+      <div
+        v-for="note in notes"
+        :key="note.id"
+        class="handoff-item"
+        :class="{ 'handoff-item--stale': isStale(note.id) }"
+      >
         <div class="handoff-row">
           <span
             class="handoff-tone"
@@ -136,6 +150,11 @@ const isEmpty = computed(() => props.notes.length === 0)
             :title="dominantSectionType(note)"
           />
           <span class="handoff-summary" :title="summaryFor(note)">{{ summaryFor(note) }}</span>
+          <span
+            v-if="isStale(note.id)"
+            class="handoff-stale-badge"
+            title="Target element no longer in the DOM — note still saved, marker hidden until it returns"
+          >stale</span>
           <span class="handoff-time">{{ formatRelativeTime(note.createdAt) }}</span>
 
           <!-- Jump to element -->
@@ -349,6 +368,34 @@ const isEmpty = computed(() => props.notes.length === 0)
 
 .handoff-item {
   position: relative;
+}
+
+/* Stale row — target element no longer resolves. Note still saved (in case
+   element returns later), but tone dot, summary, and time read dimmer so the
+   user can tell at a glance. Actions stay full opacity — user may still want
+   to copy, export, or delete. */
+.handoff-item--stale .handoff-tone,
+.handoff-item--stale .handoff-summary,
+.handoff-item--stale .handoff-time {
+  opacity: 0.45;
+}
+
+.handoff-stale-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.08);
+  color: rgb(255 255 255 / 0.55);
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  text-transform: lowercase;
+  cursor: help;
+}
+
+[data-agentation-theme="light"] .handoff-stale-badge {
+  background: rgb(0 0 0 / 0.06);
+  color: rgb(0 0 0 / 0.55);
 }
 
 .handoff-row {

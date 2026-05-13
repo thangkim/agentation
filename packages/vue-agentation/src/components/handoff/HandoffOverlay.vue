@@ -247,6 +247,11 @@ onUnmounted(() => {
   unregisterComposerAnchor?.()
 })
 
+/** Below this much vertical space the "anchor at element top" position runs
+ *  out of useful room — flip the popup upward so it extends from element
+ *  bottom toward the top of the viewport instead. */
+const MIN_USEFUL_POPUP_HEIGHT = 220
+
 const composerStyle = computed<CSSProperties>(() => {
   const el = props.handoff.selectedElement.value
   if (!el) return { display: 'none' }
@@ -257,9 +262,9 @@ const composerStyle = computed<CSSProperties>(() => {
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1024
   const vh = typeof window !== 'undefined' ? window.innerHeight : 768
 
+  // ─ Horizontal: prefer right of element, flip to left on overflow ─────────
   // PopupShell hardcodes `transform: translateX(-50%)` so its `left` style
-  // refers to the popup's HORIZONTAL CENTER, not the left edge. We compute the
-  // intended left edge, then offset by +width/2 to compensate.
+  // refers to the popup's HORIZONTAL CENTER, not the left edge.
   let leftEdge = r.left + r.width + POPUP_OFFSET
   if (leftEdge + POPUP_WIDTH > vw - VIEWPORT_PADDING) {
     leftEdge = r.left - POPUP_WIDTH - POPUP_OFFSET
@@ -267,8 +272,23 @@ const composerStyle = computed<CSSProperties>(() => {
   leftEdge = Math.max(VIEWPORT_PADDING, leftEdge)
   const centerX = leftEdge + POPUP_WIDTH / 2
 
-  const top = Math.max(VIEWPORT_PADDING, Math.min(r.top, vh - 120))
-  const maxHeight = vh - top - VIEWPORT_PADDING
+  // ─ Vertical: anchor at element top growing down, OR flip up when there's
+  //   more room above the element than below ───────────────────────────────
+  const spaceBelow = vh - r.top - VIEWPORT_PADDING
+  const spaceAbove = r.top + r.height - VIEWPORT_PADDING
+
+  let top: number
+  let maxHeight: number
+  if (spaceBelow >= MIN_USEFUL_POPUP_HEIGHT || spaceBelow >= spaceAbove) {
+    // Default position — anchor at element top, grow downward.
+    top = Math.max(VIEWPORT_PADDING, r.top)
+    maxHeight = vh - top - VIEWPORT_PADDING
+  } else {
+    // Flip up — popup bottom aligns with element bottom, extends toward top.
+    // maxHeight = available space above; top set so bottom = r.top + r.height.
+    maxHeight = spaceAbove
+    top = Math.max(VIEWPORT_PADDING, r.top + r.height - maxHeight)
+  }
 
   return {
     position: 'fixed',

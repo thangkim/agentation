@@ -1462,6 +1462,7 @@ defineExpose({
         <template #handoff>
           <HandoffPanel
             :notes="handoffDraft.notes.value"
+            :stale-ids="handoffStaleness.staleIds.value"
             @jump="handleHandoffJump"
             @copy-spec="handleHandoffCopySpec"
             @export-bands="handleHandoffExportBands"
