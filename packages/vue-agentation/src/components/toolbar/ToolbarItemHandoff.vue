@@ -149,12 +149,11 @@ const IconNote = defineComponent({
   box-shadow: 0 0 0 1.5px #fff;
 }
 
+/* Match AgentationToolbar.vue:1439 — plain 50% opacity character, no chip.
+   Used only for the item's fallback tooltip content; when the parent fills
+   the #tooltip slot the parent's scoped style applies instead. */
 .shortcut {
-  margin-left: 6px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.12);
-  font-size: 10px;
-  font-weight: 500;
+  margin-left: 4px;
+  opacity: 0.5;
 }
 </style>

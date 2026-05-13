@@ -123,12 +123,10 @@ const IconCrosshair = defineComponent({
   background-color: color-mix(in srgb, var(--agentation-color-blue) 25%, transparent);
 }
 
+/* Match AgentationToolbar.vue:1439 — every other button's shortcut hint
+   is a plain 50% opacity character, no chip. Keep these in sync. */
 .shortcut {
-  margin-left: 6px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.12);
-  font-size: 10px;
-  font-weight: 500;
+  margin-left: 4px;
+  opacity: 0.5;
 }
 </style>
