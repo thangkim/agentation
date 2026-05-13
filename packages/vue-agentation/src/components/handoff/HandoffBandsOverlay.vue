@@ -49,8 +49,6 @@ const props = withDefaults(
      * the element pushes its neighbours).
      */
     includeMargin?: boolean
-    /** Hide everything when the feedback published overlay is active. */
-    feedbackPublished?: boolean
   }>(),
   {
     target: null,
@@ -58,7 +56,6 @@ const props = withDefaults(
     showDimensions: true,
     showGap: true,
     includeMargin: undefined,
-    feedbackPublished: false,
   },
 )
 
@@ -133,7 +130,6 @@ const capturedNodes = computed<FlatNode[]>(() => {
 // ---------------------------------------------------------------------------
 
 const isVisible = computed(() => {
-  if (props.feedbackPublished) return false
   if (props.mode === 'capture') return Boolean(props.tree)
   return Boolean(props.target && interactiveBandSet.value)
 })

@@ -58,6 +58,8 @@ import { useInspectMode } from '../composables/use-inspect-mode'
 import { useHandoffDraft } from '../composables/use-handoff-draft'
 import { useHandoffMode } from '../composables/use-handoff-mode'
 import { useHandoffElementTracking } from '../composables/use-handoff-element-tracking'
+import { useHandoffStaleness } from '../composables/use-handoff-staleness'
+import { useHandoffKeyboard } from '../composables/use-handoff-keyboard'
 import { captureElementWithBands } from '../utils/screenshot'
 import { writePacketToClipboard, packetContainsTextContent } from '../handoff/clipboard'
 
@@ -279,6 +281,20 @@ const handoff = useHandoffMode({ isHandoffMode, draft: handoffDraft })
 const handoffTracking = useHandoffElementTracking({
   notes: handoffDraft.notes,
   enabled: isHandoffMode,
+})
+// Staleness watcher — runs only while handoff is active. Exposes a reactive
+// Set of note ids whose target selector no longer resolves; consumed by the
+// overlay/panel to grey out + label affected notes.
+const handoffStaleness = useHandoffStaleness({
+  notes: handoffDraft.notes,
+  active: isHandoffMode,
+})
+// Keyboard nav across markers — arrows cycle, Enter opens, Delete removes.
+// Active only while the overlay is mounted AND composer is closed. Esc cascade
+// stays with the existing handler; we deliberately don't fight it here.
+useHandoffKeyboard({
+  active: isHandoffMode,
+  handoff,
 })
 
 function toggleHandoffMode() {
@@ -1595,7 +1611,6 @@ defineExpose({
         v-if="isInspectModeActive"
         :state="inspectState"
         :hovered-el="inspectHoveredEl"
-        :feedback-published="false"
         @re-target="(ancestor) => lockInspectEl(ancestor.el, ancestor.name)"
         @export-bands="handleInspectExportBands"
         @export-screenshot="handleInspectExportScreenshot"

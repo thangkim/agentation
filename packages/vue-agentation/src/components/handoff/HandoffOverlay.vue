@@ -10,7 +10,7 @@
 // Mode wiring (entering/exiting handoff mode) is owned by Agentation.vue.
 // =============================================================================
 
-import { computed, ref, onUnmounted } from 'vue'
+import { computed, ref, onUnmounted, watch } from 'vue'
 import type { CSSProperties } from 'vue'
 import type { HandoffNote } from '../../handoff/types'
 import { dominantSectionTone, SECTION_TONE_COLORS } from '../../handoff/section-tone'
@@ -29,10 +29,36 @@ import HandoffBandsOverlay from './HandoffBandsOverlay.vue'
 // Props
 // ---------------------------------------------------------------------------
 
-const props = defineProps<{
-  handoff: UseHandoffModeReturn
-  tracking: UseHandoffElementTrackingReturn
-}>()
+const props = withDefaults(
+  defineProps<{
+    handoff: UseHandoffModeReturn
+    tracking: UseHandoffElementTrackingReturn
+    /**
+     * Prod / read-only mount. When true:
+     *   - HandoffComposerPopup never renders
+     *   - Marker click no longer opens the composer; the hover-driven read
+     *     card remains the only surface (no extra wiring needed since the
+     *     click target is the same as the hover target).
+     *   - Sub-mode is forced to 'read' so the HandoffReadCard appears on hover
+     *     for any reviewer.
+     * Consumer wiring (app.vue prod path) lands in a later session — phase 9
+     * here only ships the toggle so the prod toolbar work can flip it later.
+     */
+    readOnly?: boolean
+  }>(),
+  { readOnly: false },
+)
+
+// Sync sub-mode to 'read' whenever readOnly is on. Restoring it on the way
+// out is intentional: if the consumer later unmounts and remounts with
+// readOnly=false, the designer's compose default is back in effect.
+watch(
+  () => props.readOnly,
+  (isReadOnly) => {
+    if (isReadOnly) props.handoff.setHandoffSubMode('read')
+  },
+  { immediate: true },
+)
 
 // ---------------------------------------------------------------------------
 // Marker + read-card geometry.
@@ -80,10 +106,64 @@ type Placement = {
   side: 'right' | 'left'
 }
 
+/**
+ * Fraction of `a`'s area covered by `b` (0..1). Cheap intersection test.
+ * Used to decide when two markers would crowd each other and need offset.
+ */
+function rectAreaOverlap(a: Rect, b: Rect): number {
+  const left = Math.max(a.left, b.left)
+  const right = Math.min(a.left + a.width, b.left + b.width)
+  const top = Math.max(a.top, b.top)
+  const bottom = Math.min(a.top + a.height, b.top + b.height)
+  if (right <= left || bottom <= top) return 0
+  const inter = (right - left) * (bottom - top)
+  const aArea = a.width * a.height
+  if (aArea <= 0) return 0
+  return inter / aArea
+}
+
+const OVERLAP_THRESHOLD = 0.5
+const CASCADE_STEP = 12
+const CASCADE_CAP = 3
+
+/**
+ * Cascading offset for a note's marker when its target rect overlaps a prior
+ * note's target rect. Walks earlier notes (display order) and counts hits;
+ * each hit pushes the marker by (CASCADE_STEP, CASCADE_STEP). Capped at
+ * CASCADE_CAP so a tall stack doesn't drift the marker off-screen.
+ *
+ * Note: "same element" can't happen — useHandoffMode.findNoteForElement
+ * already redirects a duplicate-target click to edit the existing note.
+ */
+function cascadeOffsetFor(noteId: string): { dx: number; dy: number } {
+  const notes = props.handoff.notes.value
+  const idx = notes.findIndex((n) => n.id === noteId)
+  if (idx <= 0) return { dx: 0, dy: 0 }
+  const myRect = props.tracking.rects.get(noteId)
+  if (!myRect) return { dx: 0, dy: 0 }
+  let stacks = 0
+  for (let i = 0; i < idx; i++) {
+    if (stacks >= CASCADE_CAP) break
+    const other = notes[i]
+    const otherRect = props.tracking.rects.get(other.id)
+    if (!otherRect) continue
+    if (rectAreaOverlap(myRect, otherRect) >= OVERLAP_THRESHOLD) stacks++
+  }
+  return { dx: stacks * CASCADE_STEP, dy: stacks * CASCADE_STEP }
+}
+
 function placementFor(noteId: string): Placement | null {
   const r = props.tracking.rects.get(noteId)
   if (!r) return null
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1024
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 768
+
+  // Off-screen guard — when the element rect is fully outside the viewport
+  // we hide the marker/connector entirely. Mirrors feedback-annotation
+  // behaviour and avoids the marker hovering against a viewport edge with
+  // nothing to anchor to.
+  if (r.top + r.height < 0 || r.top > vh) return null
+  if (r.left + r.width < 0 || r.left > vw) return null
 
   // Decide which side first by checking if the right-side marker + card
   // chain would overflow. Worst case extent on the right:
@@ -105,7 +185,16 @@ function placementFor(noteId: string): Placement | null {
   }
 
   const cy = r.top + MARKER_SIZE / 2
-  return { cx, cy, cardAnchorX, cardTop: r.top, side }
+
+  // Apply overlap cascade — pushes the whole marker/card chain diagonally.
+  const offset = cascadeOffsetFor(noteId)
+  return {
+    cx: cx + offset.dx,
+    cy: cy + offset.dy,
+    cardAnchorX: cardAnchorX + offset.dx,
+    cardTop: r.top + offset.dy,
+    side,
+  }
 }
 
 /**
@@ -269,9 +358,27 @@ const pendingComposeHighlightStyle = computed<CSSProperties | null>(() => {
 // ---------------------------------------------------------------------------
 
 function onMarkerClick(note: HandoffNote): void {
+  // In read-only mode the marker is purely a hover affordance — the click
+  // does nothing because the read card is already attached to hover.
+  if (props.readOnly) return
   const el = document.querySelector(note.element.cssSelector) as HTMLElement | null
   if (!el) return
   props.handoff.openComposer(el, note.id)
+}
+
+/**
+ * Read card visibility — gated on the compose/read sub-mode.
+ *   - 'compose' (designer default): the rich card is suppressed so it
+ *     doesn't cover nearby elements the designer may want to annotate.
+ *   - 'read'    (engineer / prod):  the card appears on hover.
+ * `readOnly` forces 'read' via the watch above, so checking subMode alone
+ * is enough.
+ */
+function showReadCardFor(note: HandoffNote): boolean {
+  if (props.handoff.handoffSubMode.value !== 'read') return false
+  if (hoveredNoteId.value !== note.id) return false
+  if (isComposerForNote(note)) return false
+  return Boolean(placementFor(note.id))
 }
 
 // Hover lifecycle — marker → read card is a two-element hover area separated
@@ -381,18 +488,14 @@ defineExpose({
         />
       </template>
 
-      <!-- Read card — appears on marker hover. Richer engineer-facing view
-           that mirrors the composer's structure. Designer's edit flow is
-           untouched; clicking the marker (or this card) still opens the
-           composer.
-
-           TODO[phase-09]: gate by feedback/prod mode so designers don't see
-           the hover card during compose, but engineers viewing a published
-           preview do. See plans/handoff-plans/phase-09-edge-cases-polish.md.
-      -->
+      <!-- Read card — appears on marker hover, but only in `read` sub-mode
+           (engineer / prod). In `compose` (designer authoring) it stays
+           hidden so the marker doesn't cover nearby elements the designer
+           may want to annotate next. Sub-mode is forced to `read` when
+           the overlay is mounted with `readOnly`. -->
       <template v-for="note in handoff.notes.value" :key="`rc-${note.id}`">
         <HandoffReadCard
-          v-if="placementFor(note.id) && hoveredNoteId === note.id && !isComposerForNote(note)"
+          v-if="showReadCardFor(note)"
           :note="note"
           :x="placementFor(note.id)!.cardAnchorX"
           :y="placementFor(note.id)!.cardTop"
@@ -412,9 +515,9 @@ defineExpose({
         mode="hover-preview"
       />
 
-      <!-- Composer popup -->
+      <!-- Composer popup — never mounts in read-only mode. -->
       <HandoffComposerPopup
-        v-if="handoff.composerOpen.value && handoff.elementContext.value"
+        v-if="!readOnly && handoff.composerOpen.value && handoff.elementContext.value"
         ref="composerPopupRef"
         :show="handoff.composerOpen.value"
         :context="handoff.elementContext.value"
@@ -455,5 +558,12 @@ defineExpose({
 @keyframes handoff-outline-in {
   from { opacity: 0; }
   to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .handoff-target-outline {
+    animation: none;
+    transition: none;
+  }
 }
 </style>

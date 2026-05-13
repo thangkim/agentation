@@ -33,8 +33,6 @@ import FloatingMenuItem from '../FloatingMenuItem.vue'
 const props = defineProps<{
   state: InspectState
   hoveredEl: HTMLElement | null
-  /** Hide everything when feedback published overlay is active. */
-  feedbackPublished?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -85,7 +83,6 @@ watch(() => props.state.phase, (phase) => {
 // Visibility
 // ---------------------------------------------------------------------------
 
-const isMounted = computed(() => !props.feedbackPublished)
 const selectedEl = computed(() =>
   props.state.phase === 'selected' ? props.state.el : null,
 )
@@ -201,7 +198,7 @@ const cardStyle = computed(() => {
 
 <template>
   <Teleport to="body">
-    <div v-if="isMounted" class="handoff-inspect-overlay">
+    <div class="handoff-inspect-overlay">
       <!-- Hover preview highlight — only when nothing selected (or hovering a different element) -->
       <div
         v-if="hoverPreviewRect"
@@ -224,7 +221,6 @@ const cardStyle = computed(() => {
         v-if="lockedRect && showSpacing"
         :target="selectedEl"
         mode="locked"
-        :feedback-published="feedbackPublished"
       />
 
       <!-- Spec card popup -->

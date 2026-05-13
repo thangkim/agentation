@@ -76,6 +76,11 @@ const tooltipPreview = computed(() => {
   return first.body.length > 60 ? first.body.slice(0, 60) + '…' : first.body
 })
 
+const ariaLabel = computed(() => {
+  // "Handoff note N for element X" — N = 1-based marker index, X = elementName
+  return `Handoff note ${props.index + 1} for ${props.note.element.elementName}`
+})
+
 function onClick(e: MouseEvent): void {
   e.preventDefault()
   e.stopPropagation()
@@ -99,12 +104,16 @@ function onHoverEnd(): void {
     :class="{ active, pulse }"
     data-handoff-marker
     data-annotation-marker
+    role="button"
+    tabindex="0"
+    :aria-label="ariaLabel"
+    :aria-pressed="active ? 'true' : 'false'"
     :style="markerStyle"
     @click="onClick"
     @mouseenter="onHoverStart"
     @mouseleave="onHoverEnd"
   >
-    <span class="marker-index">{{ index + 1 }}</span>
+    <span class="marker-index" aria-hidden="true">{{ index + 1 }}</span>
 
     <div v-if="hovered && !active && !suppressTooltip" class="marker-tooltip">
       <span class="tooltip-quote">{{ tooltipLabel }}</span>
@@ -251,5 +260,23 @@ function onHoverEnd(): void {
 
 [data-agentation-theme='light'] .tooltip-body {
   color: rgba(0, 0, 0, 0.88);
+}
+
+/* Reduced motion — drop the entrance scale and pulse keyframes, keep a
+   subtle opacity fade-in only. Matches the toolbar's other motion-v gated
+   surfaces. */
+@media (prefers-reduced-motion: reduce) {
+  .handoff-marker,
+  .handoff-marker.pulse {
+    animation: handoff-marker-fade 0.12s ease-out both;
+  }
+  .marker-tooltip {
+    animation: none;
+  }
+}
+
+@keyframes handoff-marker-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
 }
 </style>

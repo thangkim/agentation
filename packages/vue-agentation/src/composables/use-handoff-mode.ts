@@ -34,6 +34,31 @@ export function useHandoffMode(options: UseHandoffModeOptions) {
   const { draft } = options
 
   // ---------------------------------------------------------------------------
+  // Sub-mode — separate from "is handoff toggled on" (that's `isHandoffMode`).
+  //
+  //   'compose' — designer actively annotating. Marker stays minimal on hover
+  //               (no rich card), so it doesn't cover nearby elements the
+  //               designer may want to annotate next.
+  //   'read'    — engineer browsing. Hovering a marker reveals the rich
+  //               HandoffReadCard summarising the note.
+  //
+  // Default 'read' — the rich read card is more useful than the original
+  // plan's "compose-by-default" argument anticipated: designers re-read their
+  // own notes mid-session ("did I already note this?", "what did I say about
+  // the spacing?") and the small marker tooltip is too thin for that. The
+  // marker clustering / "card covers neighbour" concern is real but rare, and
+  // best solved with smarter placement rather than hiding the card globally.
+  // Prod read-only consumers force 'read' via HandoffOverlay's `readOnly` prop
+  // either way. Not coupled to feedbackMode — see plan H10 dismissal.
+  // ---------------------------------------------------------------------------
+
+  const handoffSubMode = ref<'compose' | 'read'>('read')
+
+  function setHandoffSubMode(next: 'compose' | 'read'): void {
+    handoffSubMode.value = next
+  }
+
+  // ---------------------------------------------------------------------------
   // Composer anchor + context
   // ---------------------------------------------------------------------------
 
@@ -288,6 +313,8 @@ export function useHandoffMode(options: UseHandoffModeOptions) {
     notes: draft.notes,
     preferences: draft.preferences,
     recentlyRedirectedNoteId,
+    handoffSubMode,
+    setHandoffSubMode,
     openComposer,
     closeComposer,
     retargetComposer,
