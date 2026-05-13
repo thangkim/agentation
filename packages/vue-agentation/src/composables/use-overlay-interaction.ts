@@ -155,6 +155,7 @@ export function resolveOverlayTarget(
     (el) =>
       !closestCrossingShadow(el, '[data-feedback-toolbar]') &&
       !closestCrossingShadow(el, '[data-agentation-root]') &&
+      !closestCrossingShadow(el, '[data-agentation-shield]') &&
       !closestCrossingShadow(el, '[data-annotation-marker]') &&
       !closestCrossingShadow(el, '[data-annotation-popup]') &&
       !closestCrossingShadow(el, '[data-control-panel]') &&
@@ -218,7 +219,12 @@ export function useOverlayInteraction(options: {
    * Matches React's deepElementFromPoint (lines 238-250).
    */
   function deepElementFromPoint(x: number, y: number): HTMLElement | null {
-    let element = document.elementFromPoint(x, y) as HTMLElement | null
+    // Skip the agentation click-shield (which sits above the page in targeting
+    // modes) so we resolve the actual underlying page element. elementsFromPoint
+    // returns z-ordered results; the shield is filtered out and we take the
+    // next-deepest hit before piercing shadow DOMs.
+    const els = document.elementsFromPoint(x, y) as HTMLElement[]
+    let element = els.find(el => !el.closest('[data-agentation-shield]')) ?? null
     if (!element) return null
     while (element?.shadowRoot) {
       const deeper = element.shadowRoot.elementFromPoint(x, y) as HTMLElement | null

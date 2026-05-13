@@ -63,8 +63,11 @@ export function useInspectMode(active: Ref<boolean>) {
     if (!active.value) return
 
     // Cursor over our own chrome (the spec card overlay) → keep current
-    // hover untouched; don't drill through to page elements beneath.
-    const topEl = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null
+    // hover untouched; don't drill through to page elements beneath. Skip the
+    // click-shield from the lookup — it sits above the page and would always
+    // be the topmost hit while a targeting mode is active.
+    const els = document.elementsFromPoint(e.clientX, e.clientY) as HTMLElement[]
+    const topEl = els.find(el => !el.closest('[data-agentation-shield]')) ?? null
     if (topEl && isOnChrome(topEl)) return
 
     // Lands on the deepest DOM element under the cursor — matches annotation

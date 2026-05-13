@@ -13,6 +13,7 @@
  * Originally ported line-by-line from React source: page-toolbar-css/index.tsx.
  */
 import '../styles/tokens.css'
+import '../styles/targeting-mode.css'
 
 import {
   onMounted, onUnmounted, provide, ref, computed, watch,
@@ -823,11 +824,32 @@ watch(
   { immediate: true },
 )
 
+// Element-targeting modes (annotate/handoff/inspect) need to hit-test
+// disabled elements. HDS (and many libraries) set `pointer-events: none` on
+// disabled buttons, which makes elementFromPoint return the element BEHIND
+// them. Toggle a data attribute on <body> while a targeting mode is active so
+// the global stylesheet can re-enable pointer-events on disabled elements.
+// Safe because agentation captures clicks at the document capture phase
+// (use-inspect-mode.ts onClick) before they reach the disabled native button.
+const isElementTargetingMode = computed(() =>
+  mode.value === 'annotate' || mode.value === 'handoff' || mode.value === 'inspect',
+)
+watch(
+  isElementTargetingMode,
+  (on) => {
+    if (typeof document === 'undefined') return
+    if (on) document.body.setAttribute('data-agentation-targeting', '')
+    else document.body.removeAttribute('data-agentation-targeting')
+  },
+  { immediate: true },
+)
+
 // Unmount safety — unfreeze the page and clean up the body attribute.
 onUnmounted(() => {
   unfreezeAll()
   if (typeof document !== 'undefined') {
     document.body.removeAttribute('data-agentation-theme')
+    document.body.removeAttribute('data-agentation-targeting')
   }
 })
 
@@ -1626,10 +1648,40 @@ defineExpose({
         </div>
       </Transition>
     </div>
+
+    <!-- Click-shield — full-viewport transparent layer that catches all pointer
+         events on the underlying page while a targeting mode is active. Without
+         it, clicks on page elements (tree nodes, buttons, etc.) hit those
+         elements' own listeners before agentation can intercept; and clicks on
+         disabled <button>/disabled elements don't fire `click` at all so the
+         document capture listener never sees them. The shield is OUTSIDE
+         [data-agentation-root] so existing chrome-bail logic in the click
+         handlers treats it as a normal click target; elementsFromPoint() in
+         resolveOverlayTarget skips it via [data-agentation-shield].
+         Sits below the agentation chrome (toolbar/markers, z 99997+) so those
+         remain interactive. -->
+    <div
+      v-if="isElementTargetingMode"
+      class="ag-targeting-shield"
+      data-agentation-shield
+    />
   </Teleport>
 </template>
 
 <style>
+/* Click-shield — see template comment for rationale. Sits between page
+   content (z auto) and agentation chrome (z 99997+). pointer-events: auto
+   so it catches all clicks on the page underneath. Transparent visually;
+   the cursor hints that this is a targeting/picking mode. */
+.ag-targeting-shield {
+  position: fixed;
+  inset: 0;
+  z-index: 99996;
+  background: transparent;
+  pointer-events: auto;
+  cursor: crosshair;
+}
+
 .ag-toast {
   position: fixed;
   bottom: 72px;

@@ -1,0 +1,15 @@
+/* Targeting-mode pointer-events override.
+   When the user is in annotate/handoff/inspect mode the agentation overlay
+   needs to hit-test disabled elements (HDS HButton, etc. set `pointer-events:
+   none` on :disabled, which makes elementFromPoint return the element BEHIND
+   them). Re-enable pointer-events on disabled targets while in those modes.
+
+   Safe because agentation captures clicks at the document capture phase before
+   they reach the disabled native button — the disabled element never receives
+   its own click. */
+
+[data-agentation-targeting] :is(button, input, select, textarea, fieldset):disabled,
+[data-agentation-targeting] [disabled],
+[data-agentation-targeting] [aria-disabled="true"] {
+  pointer-events: auto !important;
+}
