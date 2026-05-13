@@ -14,6 +14,7 @@ import type { HandoffNote } from '../../handoff/types'
 import { dominantSectionTone, dominantSectionType } from '../../handoff/section-tone'
 import AgentationTooltip from '../AgentationTooltip.vue'
 import FloatingAnchoredMenu from '../FloatingAnchoredMenu.vue'
+import FloatingMenuItem from '../FloatingMenuItem.vue'
 
 const props = defineProps<{
   notes: HandoffNote[]
@@ -226,31 +227,27 @@ const isEmpty = computed(() => props.notes.length === 0)
       @select="handleExportMenuSelect"
     >
       <template #default="{ focusedIndex, setFocusedIndex, select }">
-        <li
-          role="option"
-          class="export-menu-item"
-          :class="{ focused: focusedIndex === 0 }"
+        <FloatingMenuItem
+          :focused="focusedIndex === 0"
           @mouseenter="setFocusedIndex(0)"
-          @click="select(0)"
+          @click.stop="select(0)"
         >
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="3" width="18" height="18" rx="2" />
           </svg>
           Screenshot
-        </li>
-        <li
-          role="option"
-          class="export-menu-item"
-          :class="{ focused: focusedIndex === 1 }"
+        </FloatingMenuItem>
+        <FloatingMenuItem
+          :focused="focusedIndex === 1"
           @mouseenter="setFocusedIndex(1)"
-          @click="select(1)"
+          @click.stop="select(1)"
         >
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="3" width="18" height="18" rx="2" />
             <path d="M3 9h18M3 15h18M9 3v18" />
           </svg>
           With spacing
-        </li>
+        </FloatingMenuItem>
       </template>
     </FloatingAnchoredMenu>
 
@@ -504,32 +501,6 @@ const isEmpty = computed(() => props.notes.length === 0)
   [data-agentation-theme="light"] & {
     background: rgb(0 0 0 / 0.08);
     color: rgb(0 0 0 / 0.7);
-  }
-}
-
-.export-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 5px;
-  font-size: 12px;
-  color: rgb(255 255 255 / 0.75);
-  cursor: pointer;
-  white-space: nowrap;
-
-  &.focused {
-    background: rgb(255 255 255 / 0.08);
-    color: #fff;
-  }
-
-  [data-agentation-theme="light"] & {
-    color: rgb(0 0 0 / 0.7);
-
-    &.focused {
-      background: rgb(0 0 0 / 0.06);
-      color: rgb(0 0 0 / 0.9);
-    }
   }
 }
 

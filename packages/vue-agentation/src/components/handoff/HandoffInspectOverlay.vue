@@ -24,6 +24,7 @@ import type { Rect } from '../../measurement/types'
 import HandoffSpecCard from './HandoffSpecCard.vue'
 import HandoffBandsOverlay from './HandoffBandsOverlay.vue'
 import FloatingAnchoredMenu from '../FloatingAnchoredMenu.vue'
+import FloatingMenuItem from '../FloatingMenuItem.vue'
 
 // ---------------------------------------------------------------------------
 // Props
@@ -279,31 +280,27 @@ const cardStyle = computed(() => {
           @select="handleExportMenuSelect"
         >
           <template #default="{ focusedIndex, setFocusedIndex, select }">
-            <li
-              role="option"
-              class="inspect-export-item"
-              :class="{ focused: focusedIndex === 0 }"
+            <FloatingMenuItem
+              :focused="focusedIndex === 0"
               @mouseenter="setFocusedIndex(0)"
-              @click="select(0)"
+              @click.stop="select(0)"
             >
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="3" y="3" width="18" height="18" rx="2" />
               </svg>
               Screenshot
-            </li>
-            <li
-              role="option"
-              class="inspect-export-item"
-              :class="{ focused: focusedIndex === 1 }"
+            </FloatingMenuItem>
+            <FloatingMenuItem
+              :focused="focusedIndex === 1"
               @mouseenter="setFocusedIndex(1)"
-              @click="select(1)"
+              @click.stop="select(1)"
             >
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="3" y="3" width="18" height="18" rx="2" />
                 <path d="M3 9h18M3 15h18M9 3v18" />
               </svg>
               With spacing
-            </li>
+            </FloatingMenuItem>
           </template>
         </FloatingAnchoredMenu>
       </div>
@@ -451,30 +448,4 @@ const cardStyle = computed(() => {
   color: rgb(0 0 0 / 0.85);
 }
 
-/* Export menu items (FloatingAnchoredMenu slot content) */
-.inspect-export-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 5px;
-  font-size: 12px;
-  color: rgb(255 255 255 / 0.75);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.inspect-export-item.focused {
-  background: rgb(255 255 255 / 0.08);
-  color: #fff;
-}
-
-[data-agentation-theme="light"] .inspect-export-item {
-  color: rgb(0 0 0 / 0.7);
-}
-
-[data-agentation-theme="light"] .inspect-export-item.focused {
-  background: rgb(0 0 0 / 0.06);
-  color: rgb(0 0 0 / 0.9);
-}
 </style>

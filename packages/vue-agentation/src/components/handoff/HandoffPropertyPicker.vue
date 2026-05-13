@@ -19,6 +19,7 @@
 import { computed } from 'vue'
 import type { HandoffSectionProperty } from '../../handoff/types'
 import FloatingAnchoredMenu from '../FloatingAnchoredMenu.vue'
+import FloatingMenuItem from '../FloatingMenuItem.vue'
 
 export type AvailableProp = { key: string; value: string }
 
@@ -95,13 +96,11 @@ function truncate(value: string, max = 28): string {
   >
     <template #default="{ focusedIndex, setFocusedIndex, select }">
       <!-- Batch-add header — present only when there are ≥2 props to add. -->
-      <li
+      <FloatingMenuItem
         v-if="hasAddAll"
-        role="option"
-        :aria-selected="focusedIndex === 0"
-        class="property-picker-item property-picker-add-all"
-        :class="{ 'is-focused': focusedIndex === 0 }"
-        @mousedown.prevent
+        :focused="focusedIndex === 0"
+        divider="bottom"
+        class="property-picker-add-all"
         @click.stop="select(0)"
         @mouseenter="setFocusedIndex(0)"
       >
@@ -112,62 +111,38 @@ function truncate(value: string, max = 28): string {
           Add all properties
         </span>
         <span class="prop-value">{{ available.length }}</span>
-      </li>
+      </FloatingMenuItem>
 
-      <li
+      <FloatingMenuItem
         v-for="(item, propIdx) in available"
         :key="item.key"
-        role="option"
-        :aria-selected="focusedIndex === rowFromPropIndex(propIdx)"
-        class="property-picker-item"
-        :class="{ 'is-focused': focusedIndex === rowFromPropIndex(propIdx) }"
-        @mousedown.prevent
+        :focused="focusedIndex === rowFromPropIndex(propIdx)"
         @click.stop="select(rowFromPropIndex(propIdx))"
         @mouseenter="setFocusedIndex(rowFromPropIndex(propIdx))"
       >
         <span class="prop-key">{{ item.key }}</span>
         <span class="prop-value" :title="item.value">{{ truncate(item.value) }}</span>
-      </li>
+      </FloatingMenuItem>
 
       <li v-if="available.length === 0" class="property-picker-empty">
         No detected component props
       </li>
 
-      <li
-        role="option"
-        :aria-selected="focusedIndex === customIndex"
-        class="property-picker-item property-picker-custom"
-        :class="{ 'is-focused': focusedIndex === customIndex }"
-        @mousedown.prevent
+      <FloatingMenuItem
+        :focused="focusedIndex === customIndex"
+        divider="top"
+        class="property-picker-custom"
         @click.stop="select(customIndex)"
         @mouseenter="setFocusedIndex(customIndex)"
       >
         <span class="prop-key">Custom property…</span>
-      </li>
+      </FloatingMenuItem>
     </template>
   </FloatingAnchoredMenu>
 </template>
 
 <style scoped>
-.property-picker-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 8px;
-  border-radius: var(--ag-radius-md, 6px);
-  cursor: pointer;
-  transition: background var(--ag-duration-fast, 150ms) ease;
-  user-select: none;
-
-  &.is-focused {
-    background: rgb(255 255 255 / 0.08);
-  }
-}
-
 .property-picker-add-all {
-  margin-bottom: 2px;
-  border-bottom: 1px solid rgb(255 255 255 / 0.07);
-  padding-bottom: 8px;
   color: rgb(255 255 255 / 0.85);
 
   .prop-key {
@@ -191,9 +166,6 @@ function truncate(value: string, max = 28): string {
 }
 
 .property-picker-custom {
-  margin-top: 2px;
-  border-top: 1px solid rgb(255 255 255 / 0.07);
-  padding-top: 8px;
   color: rgb(255 255 255 / 0.6);
   font-style: italic;
 }
@@ -228,12 +200,7 @@ function truncate(value: string, max = 28): string {
 }
 
 /* --- Light theme overrides --- */
-[data-agentation-theme='light'] .property-picker-item.is-focused {
-  background: rgb(0 0 0 / 0.05);
-}
-
 [data-agentation-theme='light'] .property-picker-add-all {
-  border-bottom-color: rgb(0 0 0 / 0.07);
   color: rgb(0 0 0 / 0.85);
 
   .prop-value {
@@ -243,7 +210,6 @@ function truncate(value: string, max = 28): string {
 }
 
 [data-agentation-theme='light'] .property-picker-custom {
-  border-top-color: rgb(0 0 0 / 0.07);
   color: rgb(0 0 0 / 0.55);
 }
 

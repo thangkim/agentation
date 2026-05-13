@@ -10,6 +10,7 @@
 import { HANDOFF_SECTION_TYPES, type HandoffSectionType } from '../../handoff/types'
 import { SECTION_TONE_COLORS } from '../../handoff/section-tone'
 import FloatingAnchoredMenu from '../FloatingAnchoredMenu.vue'
+import FloatingMenuItem from '../FloatingMenuItem.vue'
 
 const props = defineProps<{
   modelValue: HandoffSectionType
@@ -74,14 +75,11 @@ function onSelect(index: number) {
     @update:open="emit('update:open', $event)"
   >
     <template #default="{ focusedIndex, setFocusedIndex, select }">
-      <li
+      <FloatingMenuItem
         v-for="(meta, idx) in TYPE_META"
         :key="meta.type"
-        role="option"
-        :aria-selected="modelValue === meta.type"
-        class="type-picker-item"
-        :class="{ 'is-focused': focusedIndex === idx, 'is-selected': modelValue === meta.type }"
-        @mousedown.prevent
+        :focused="focusedIndex === idx"
+        :selected="modelValue === meta.type"
         @click.stop="select(idx)"
         @mouseenter="setFocusedIndex(idx)"
       >
@@ -103,27 +101,12 @@ function onSelect(index: number) {
             stroke-linejoin="round"
           />
         </svg>
-      </li>
+      </FloatingMenuItem>
     </template>
   </FloatingAnchoredMenu>
 </template>
 
 <style scoped>
-.type-picker-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: var(--ag-radius-md, 6px);
-  cursor: pointer;
-  transition: background var(--ag-duration-fast, 150ms) ease;
-  user-select: none;
-
-  &.is-focused {
-    background: rgb(255 255 255 / 0.08);
-  }
-}
-
 .type-dot {
   width: 8px;
   height: 8px;
@@ -144,10 +127,6 @@ function onSelect(index: number) {
 }
 
 /* --- Light theme overrides --- */
-[data-agentation-theme='light'] .type-picker-item.is-focused {
-  background: rgb(0 0 0 / 0.05);
-}
-
 [data-agentation-theme='light'] .type-label {
   color: rgb(0 0 0 / 0.85);
 }
