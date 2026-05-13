@@ -3,7 +3,7 @@
 // =============================================================================
 
 import type { HandoffNote, HandoffPacket } from './types'
-import { handoffPacketUrlForPathname } from './prod-paths'
+import { handoffMarkdownUrlForSlug, handoffPacketUrlForPathname, pathnameToHandoffSlug } from './prod-paths'
 import { validateHandoffPacket } from './packet-validation'
 
 export type LoadProdNotesResult = {
@@ -32,6 +32,28 @@ export async function loadProdNotesForPathname(pathname: string): Promise<Handof
   return result.notes
 }
 
+export async function hasProdHandoffDocForPathname(pathname: string): Promise<boolean> {
+  if (typeof fetch !== 'function') return false
+  try {
+    const response = await fetch(handoffMarkdownUrlForSlug(pathnameToHandoffSlug(pathname)), {
+      cache: 'no-store',
+      headers: { Accept: 'text/markdown,text/plain,*/*' },
+    })
+    if (!response.ok) return false
+    const text = await response.text()
+    return !isHtmlFallback(text, response.headers.get('content-type'))
+  } catch {
+    return false
+  }
+}
+
 function emptyResult(): LoadProdNotesResult {
   return { packet: null, notes: [] }
+}
+
+function isHtmlFallback(text: string, contentType: string | null): boolean {
+  const trimmed = text.trimStart().toLowerCase()
+  return contentType?.includes('text/html') === true
+    || trimmed.startsWith('<!doctype html')
+    || trimmed.startsWith('<html')
 }

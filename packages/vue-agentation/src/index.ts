@@ -178,6 +178,7 @@ export {
 } from './handoff/packet-validation'
 
 export {
+  hasProdHandoffDocForPathname,
   loadProdHandoffForPathname,
   loadProdNotesForPathname,
 } from './handoff/load-prod-notes'

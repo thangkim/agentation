@@ -5,7 +5,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { HandoffNote } from '../handoff/types'
-import { loadProdNotesForPathname } from '../handoff/load-prod-notes'
+import { hasProdHandoffDocForPathname, loadProdNotesForPathname } from '../handoff/load-prod-notes'
 import type { UseHandoffDraftReturn } from './use-handoff-draft'
 
 export type UseHandoffSourceOptions = {
@@ -19,6 +19,7 @@ export function useHandoffSource(options: UseHandoffSourceOptions) {
   const { draft, readOnly, active } = options
   const currentPathname = ref(options.initialPathname)
   const prodNotes = ref<HandoffNote[]>([])
+  const hasDoc = ref(false)
   const loading = ref(false)
 
   const notes = computed(() => (readOnly.value ? prodNotes.value : draft.notes.value))
@@ -27,7 +28,12 @@ export function useHandoffSource(options: UseHandoffSourceOptions) {
     if (!readOnly.value) return
     loading.value = true
     try {
-      prodNotes.value = await loadProdNotesForPathname(currentPathname.value)
+      const [nextNotes, nextHasDoc] = await Promise.all([
+        loadProdNotesForPathname(currentPathname.value),
+        hasProdHandoffDocForPathname(currentPathname.value),
+      ])
+      prodNotes.value = nextNotes
+      hasDoc.value = nextHasDoc
     } finally {
       loading.value = false
     }
@@ -46,6 +52,7 @@ export function useHandoffSource(options: UseHandoffSourceOptions) {
       void refresh()
     } else {
       prodNotes.value = []
+      hasDoc.value = false
     }
   }, { immediate: true })
 
@@ -64,6 +71,7 @@ export function useHandoffSource(options: UseHandoffSourceOptions) {
 
   return {
     notes,
+    hasDoc,
     loading,
     refresh,
   }

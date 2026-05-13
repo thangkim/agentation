@@ -303,6 +303,7 @@ const handoffSource = useHandoffSource({
   readOnly: isHandoffReadOnly,
   active: isHandoffMode,
 })
+const hasReadableHandoff = computed(() => handoffSource.notes.value.length > 0)
 const handoff = useHandoffMode({ isHandoffMode, draft: handoffDraft, notes: handoffSource.notes })
 const handoffTracking = useHandoffElementTracking({
   notes: handoffSource.notes,
@@ -331,6 +332,7 @@ function openHandoffDocs(): void {
 
 function toggleHandoffMode() {
   if (pendingBlocksAction()) return
+  if (props.handoffReadOnly && !hasReadableHandoff.value) return
   if (mode.value === 'handoff') {
     handoff.closeComposer()
     // Close the panel when exiting handoff mode — otherwise the dropdown
@@ -880,9 +882,10 @@ watch(
 // the global stylesheet can re-enable pointer-events on disabled elements.
 // Safe because agentation captures clicks at the document capture phase
 // (use-inspect-mode.ts onClick) before they reach the disabled native button.
-const isElementTargetingMode = computed(() =>
-  mode.value === 'annotate' || mode.value === 'handoff' || mode.value === 'inspect',
-)
+const isElementTargetingMode = computed(() => {
+  if (mode.value === 'handoff' && props.handoffReadOnly) return false
+  return mode.value === 'annotate' || mode.value === 'handoff' || mode.value === 'inspect'
+})
 watch(
   isElementTargetingMode,
   (on) => {
@@ -1039,6 +1042,7 @@ const {
     !draw.isDrawMode.value &&
     !isMeasurementMode.value &&
     !isInspectModeActive.value &&
+    !(props.handoffReadOnly && isHandoffMode.value) &&
     !pendingAnnotation.value &&
     !actions.editingAnnotation.value &&
     !handoff.composerOpen.value,
@@ -1072,6 +1076,7 @@ const {
     // Target = the deepest clicked DOM element (matches annotation mode);
     // designer can re-anchor via breadcrumb chips in the composer.
     if (isHandoffMode.value) {
+      if (props.handoffReadOnly) return
       if (!pending.isMultiSelect && pending.targetElement) {
         handoff.openComposer(pending.targetElement)
       }
@@ -1369,14 +1374,21 @@ defineExpose({
            read-only contexts (deployed previews). Mutually exclusive with
            the dev pill via toolbarVariant. -->
       <AgentationProdToolbar
-        v-if="props.toolbarVariant === 'prod'"
+        v-if="props.toolbarVariant === 'prod' && !isToolbarHidden"
+        :is-active="isActive"
         :is-inspect-mode="isInspectModeActive"
         :is-handoff-mode="isHandoffMode"
         :handoff-count="handoffSource.notes.value.length"
+        :has-handoff-doc="handoffSource.hasDoc.value"
         :is-dark-mode="isDarkMode"
+        :is-dragging="drag.isDragging.value"
+        :toolbar-position="drag.toolbarPosition.value"
+        @toggle-active="() => { if (!drag.consumeJustFinishedDrag()) toggleActive() }"
         @toggle-inspect-mode="toggleInspectMode"
         @toggle-handoff-mode="toggleHandoffMode"
         @open-handoff-docs="openHandoffDocs"
+        @drag-start="(e: MouseEvent) => drag.handleToolbarMouseDown(e)"
+        @close="actions.deactivate"
       />
 
       <!-- Dev toolbar pill — full feature set -->
