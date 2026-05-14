@@ -35,6 +35,8 @@ const props = defineProps<{
   /** Show a top-level expand/collapse affordance for the whole card. */
   collapsible?: boolean
   initiallyCollapsed?: boolean
+  /** True when mounted on a light-mode surface — passed down to ComponentBreadcrumb. */
+  lightMode?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -140,6 +142,7 @@ function onChipClick(ancestor: ComponentAncestor) {
     <ComponentBreadcrumb
       :ancestors="breadcrumb.ancestors"
       :current="breadcrumb.current"
+      :light-mode="lightMode"
       @chip-click="onChipClick"
     />
 

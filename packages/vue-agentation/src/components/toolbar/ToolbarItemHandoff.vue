@@ -153,6 +153,15 @@ button.control-button[data-active="true"] {
   box-shadow: 0 0 0 1.5px #fff;
 }
 
+[data-agentation-theme="light"] button.control-button {
+  color: rgba(0, 0, 0, 0.6);
+}
+
+[data-agentation-theme="light"] button.control-button:hover:not(:disabled):not([data-active="true"]) {
+  background: rgba(0, 0, 0, 0.06);
+  color: rgba(0, 0, 0, 0.85);
+}
+
 /* Match AgentationToolbar.vue:1439 — plain 50% opacity character, no chip.
    Used only for the item's fallback tooltip content; when the parent fills
    the #tooltip slot the parent's scoped style applies instead. */

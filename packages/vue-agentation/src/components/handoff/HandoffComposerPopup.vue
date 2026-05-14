@@ -35,6 +35,8 @@ const props = defineProps<{
   /** When the composer was re-anchored via a breadcrumb chip click, the
    *  chip's name. Used to force the current chip label. */
   forcedCurrentName?: string | null
+  /** True when mounted on a light-mode toolbar — passed down to ComponentBreadcrumb. */
+  lightMode?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -158,6 +160,7 @@ defineExpose({
       <ComponentBreadcrumb
         :ancestors="breadcrumb.ancestors"
         :current="breadcrumb.current"
+        :light-mode="lightMode"
         @chip-click="onChipClick"
       />
       <HandoffSectionList

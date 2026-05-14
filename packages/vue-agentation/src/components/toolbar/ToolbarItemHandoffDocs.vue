@@ -89,4 +89,13 @@ button.control-button:disabled {
   opacity: 0.35;
   cursor: not-allowed;
 }
+
+[data-agentation-theme="light"] button.control-button {
+  color: rgba(0, 0, 0, 0.6);
+}
+
+[data-agentation-theme="light"] button.control-button:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.06);
+  color: rgba(0, 0, 0, 0.85);
+}
 </style>

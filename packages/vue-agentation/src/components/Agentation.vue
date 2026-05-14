@@ -1680,6 +1680,7 @@ defineExpose({
         v-if="isInspectModeActive"
         :state="inspectState"
         :hovered-el="inspectHoveredEl"
+        :is-dark-mode="isDarkMode"
         @re-target="(ancestor) => lockInspectEl(ancestor.el, ancestor.name)"
         @export-bands="handleInspectExportBands"
         @export-screenshot="handleInspectExportScreenshot"
@@ -1696,6 +1697,7 @@ defineExpose({
         :handoff="handoff"
         :tracking="handoffTracking"
         :read-only="props.handoffReadOnly"
+        :is-dark-mode="isDarkMode"
       />
 
       <!-- Extension point: control panel slot -->

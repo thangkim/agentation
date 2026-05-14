@@ -33,6 +33,7 @@ import FloatingMenuItem from '../FloatingMenuItem.vue'
 const props = defineProps<{
   state: InspectState
   hoveredEl: HTMLElement | null
+  isDarkMode?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -198,7 +199,10 @@ const cardStyle = computed(() => {
 
 <template>
   <Teleport to="body">
-    <div class="handoff-inspect-overlay">
+    <div
+      class="handoff-inspect-overlay"
+      :data-agentation-theme="isDarkMode === false ? 'light' : 'dark'"
+    >
       <!-- Hover preview highlight — only when nothing selected (or hovering a different element) -->
       <div
         v-if="hoverPreviewRect"
@@ -235,6 +239,7 @@ const cardStyle = computed(() => {
           :target-el="selectedEl"
           :forced-current-name="forcedCurrentName"
           :collapsible="false"
+          :light-mode="isDarkMode === false"
           @re-target="(ancestor) => emit('re-target', ancestor)"
         />
         <!-- Footer actions: show/hide spacing overlay + export-with-spacing PNG -->
@@ -419,6 +424,17 @@ const cardStyle = computed(() => {
 
 .inspect-spacing-btn.active:hover {
   color: rgb(255 255 255 / 0.85);
+}
+
+[data-agentation-theme="light"] .inspect-card {
+  background: #fff;
+  box-shadow:
+    0 4px 24px rgba(0, 0, 0, 0.1),
+    0 0 0 1px rgba(0, 0, 0, 0.06);
+}
+
+[data-agentation-theme="light"] .inspect-card::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.15);
 }
 
 [data-agentation-theme="light"] .inspect-spacing-btn {

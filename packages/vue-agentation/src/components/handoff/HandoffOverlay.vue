@@ -45,8 +45,9 @@ const props = withDefaults(
      * here only ships the toggle so the prod toolbar work can flip it later.
      */
     readOnly?: boolean
+    isDarkMode?: boolean
   }>(),
-  { readOnly: false },
+  { readOnly: false, isDarkMode: true },
 )
 
 // Sync sub-mode to 'read' whenever readOnly is on. Restoring it on the way
@@ -546,6 +547,7 @@ defineExpose({
         :style="composerStyle"
         :target-el="handoff.selectedElement.value"
         :forced-current-name="handoff.composerForcedName.value"
+        :light-mode="!isDarkMode"
         @save="onSave"
         @cancel="onCancel"
         @delete="onDelete"
