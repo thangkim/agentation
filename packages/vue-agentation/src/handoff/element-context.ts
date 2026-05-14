@@ -54,6 +54,24 @@ function captureTextContent(el: HTMLElement): string | undefined {
 }
 
 /**
+ * Convert a component name (kebab-case or PascalCase) to a readable label.
+ * e.g. "content-with-local-nav" → "Content with local nav"
+ *      "DevelopmentShell" → "Development shell"
+ */
+function formatComponentName(raw: string): string {
+  // Convert PascalCase to words first
+  const words = raw
+    .replace(/([A-Z])/g, ' $1')
+    .replace(/-/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  if (!words.length) return raw
+  return words[0].charAt(0).toUpperCase() + words[0].slice(1).toLowerCase()
+    + (words.length > 1 ? ' ' + words.slice(1).join(' ').toLowerCase() : '')
+}
+
+/**
  * Build the full HandoffElementContext for an element. Composes all five
  * layers (identify + selector + source + role + box model) into one packet-
  * ready value.
@@ -65,15 +83,21 @@ export async function getElementContext(
   const opts = { ...DEFAULT_OPTIONS, ...options }
   const ident = identifyElement(el)
   const sourceFile = redactSourceFile(await detectSourceFile(el))
+  const boxModel = getHandoffBoxModel(el)
+
+  // Prefer Vue component name over DOM-derived name (phase 10b)
+  const elementName = boxModel?.component?.name
+    ? formatComponentName(boxModel.component.name)
+    : ident.name
 
   return {
-    elementName: ident.name,
+    elementName,
     tagName: el.tagName.toLowerCase(),
     elementPath: ident.path,
     cssSelector: getCssSelector(el),
     sourceFile,
     role: el.getAttribute('role') ?? undefined,
     textContent: opts.includeTextContent ? captureTextContent(el) : undefined,
-    boxModel: getHandoffBoxModel(el),
+    boxModel,
   }
 }

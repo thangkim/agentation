@@ -21,7 +21,6 @@ export function buildHandoffPacket(input: BuildHandoffPacketInput): HandoffPacke
     id: `handoff-${Date.now()}`,
     page: {
       pathname: input.pathname,
-      url: hasWindow ? window.location.href : undefined,
       viewport: hasWindow
         ? { width: window.innerWidth, height: window.innerHeight }
         : { width: 0, height: 0 },
