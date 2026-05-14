@@ -154,12 +154,17 @@ button.control-button[data-active="true"] {
 }
 
 [data-agentation-theme="light"] button.control-button {
-  color: rgba(0, 0, 0, 0.6);
+  color: rgba(0, 0, 0, 0.5);
 }
 
 [data-agentation-theme="light"] button.control-button:hover:not(:disabled):not([data-active="true"]) {
   background: rgba(0, 0, 0, 0.06);
   color: rgba(0, 0, 0, 0.85);
+}
+
+[data-agentation-theme="light"] button.control-button[data-active="true"] {
+  color: var(--agentation-color-blue);
+  background-color: color-mix(in srgb, var(--agentation-color-blue) 15%, transparent);
 }
 
 /* Match AgentationToolbar.vue:1439 — plain 50% opacity character, no chip.

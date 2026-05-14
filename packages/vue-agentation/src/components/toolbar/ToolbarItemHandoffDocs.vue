@@ -91,7 +91,7 @@ button.control-button:disabled {
 }
 
 [data-agentation-theme="light"] button.control-button {
-  color: rgba(0, 0, 0, 0.6);
+  color: rgba(0, 0, 0, 0.5);
 }
 
 [data-agentation-theme="light"] button.control-button:hover:not(:disabled) {
