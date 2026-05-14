@@ -116,6 +116,40 @@ function onCopy(payload: { label: string; value: string }) {
   emit('copy', payload)
 }
 
+// Copy component tag — builds `<Name prop="val" :boolProp="true" />` and writes to clipboard.
+const copyComponentFlash = ref(false)
+let copyComponentTimer: ReturnType<typeof setTimeout> | null = null
+
+function formatComponentTag(comp: NonNullable<typeof component.value>): string {
+  const { name, props: propMap, slotText } = comp
+  const entries = Object.entries(propMap)
+
+  const parts = entries.map(([key, val]) => {
+    // Empty string or boolean true → shorthand (e.g. `unified`, `disabled`)
+    if (val === '' || val === true) return key
+    if (val === false) return `:${key}="false"`
+    if (typeof val === 'string') return `${key}="${val}"`
+    if (typeof val === 'number') return `:${key}="${val}"`
+    try { return `:${key}='${JSON.stringify(val)}'` } catch { return `:${key}="..."` }
+  })
+
+  const attrs = parts.length > 0 ? ` ${parts.join(' ')}` : ''
+  if (slotText) return `<${name}${attrs}>${slotText}</${name}>`
+  return `<${name}${attrs} />`
+}
+
+async function copyComponentTag() {
+  const comp = component.value
+  if (!comp) return
+  const text = formatComponentTag(comp)
+  try {
+    await navigator.clipboard.writeText(text)
+    if (copyComponentTimer) clearTimeout(copyComponentTimer)
+    copyComponentFlash.value = true
+    copyComponentTimer = setTimeout(() => { copyComponentFlash.value = false }, 900)
+  } catch { /* clipboard unavailable */ }
+}
+
 // Breadcrumb view — chips + current label come from the shared helper so
 // inspect / annotation / handoff all show identical breadcrumbs for the
 // same element.
@@ -182,7 +216,21 @@ function onChipClick(ancestor: ComponentAncestor) {
     <div v-if="!collapsed" class="spec-body">
       <!-- Component props — Vue-prop rows; copy yields `key="value"`. -->
       <template v-if="propRows.length > 0">
-        <div class="spec-group-label">Component</div>
+        <div class="spec-group-label">
+          Component
+          <button
+            class="spec-copy-component"
+            :class="{ 'spec-copy-component--flash': copyComponentFlash }"
+            type="button"
+            @click.stop="copyComponentTag"
+          >
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4.75 11.25C4.75 10.4216 5.42157 9.75 6.25 9.75H12.75C13.5784 9.75 14.25 10.4216 14.25 11.25V17.75C14.25 18.5784 13.5784 19.25 12.75 19.25H6.25C5.42157 19.25 4.75 18.5784 4.75 17.75V11.25Z" />
+              <path d="M17.25 14.25H17.75C18.5784 14.25 19.25 13.5784 19.25 12.75V6.25C19.25 5.42157 18.5784 4.75 17.75 4.75H11.25C10.4216 4.75 9.75 5.42157 9.75 6.25V6.75" stroke-linecap="round" />
+            </svg>
+            {{ copyComponentFlash ? 'Copied!' : 'Copy' }}
+          </button>
+        </div>
         <div class="spec-section">
           <template v-for="row in propRows" :key="`prop-${row.label}`">
             <HandoffSpecRow
@@ -330,6 +378,9 @@ function onChipClick(ancestor: ComponentAncestor) {
    CSS (box-model) groups read as distinct categories rather than a single
    flat list. Mirrors Figma's "Properties" / "Layout" section banners. */
 .spec-group-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   margin: 2px 4px 0;
   padding-bottom: 2px;
   font-size: 10px;
@@ -341,6 +392,50 @@ function onChipClick(ancestor: ComponentAncestor) {
 
 [data-agentation-theme="light"] .spec-group-label {
   color: rgb(0 0 0 / 0.45);
+}
+
+.spec-copy-component {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 16px;
+  padding: 0 5px;
+  border: none;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.07);
+  color: rgb(255 255 255 / 0.5);
+  font-family: inherit;
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.spec-copy-component:hover {
+  background: rgb(255 255 255 / 0.14);
+  color: rgb(255 255 255 / 0.9);
+}
+
+.spec-copy-component--flash {
+  background: color-mix(in srgb, rgb(140 220 160) 28%, transparent) !important;
+  color: rgb(200 255 210) !important;
+}
+
+[data-agentation-theme="light"] .spec-copy-component {
+  background: rgb(0 0 0 / 0.05);
+  color: rgb(0 0 0 / 0.45);
+}
+
+[data-agentation-theme="light"] .spec-copy-component:hover {
+  background: rgb(0 0 0 / 0.10);
+  color: rgb(0 0 0 / 0.85);
+}
+
+[data-agentation-theme="light"] .spec-copy-component--flash {
+  background: color-mix(in srgb, rgb(50 160 90) 15%, transparent) !important;
+  color: rgb(30 120 60) !important;
 }
 
 .spec-divider {

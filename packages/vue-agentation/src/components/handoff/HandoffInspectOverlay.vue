@@ -242,7 +242,7 @@ const cardStyle = computed(() => {
           :light-mode="isDarkMode === false"
           @re-target="(ancestor) => emit('re-target', ancestor)"
         />
-        <!-- Footer actions: show/hide spacing overlay + export-with-spacing PNG -->
+        <!-- Footer actions: show/hide spacing overlay + export PNG -->
         <div class="inspect-spacing-toggle">
           <button
             class="inspect-spacing-btn"

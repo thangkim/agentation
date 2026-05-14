@@ -202,6 +202,36 @@ export function extractUserDefinedProps(element: HTMLElement): Record<string, un
   }
 }
 
+// -----------------------------------------------------------------------------
+// Default slot text — walks vnode children returned by slots.default() and
+// collects direct text nodes only. Ignores nested component vnodes so we
+// don't accidentally capture an icon label or sub-component text.
+// -----------------------------------------------------------------------------
+
+function extractDefaultSlotText(instance: any): string | undefined {
+  try {
+    const defaultSlot = instance.slots?.default
+    if (typeof defaultSlot !== 'function') return undefined
+
+    const vnodes: any[] = defaultSlot() ?? []
+    const parts: string[] = []
+
+    for (const vnode of vnodes) {
+      // Text vnode: type is Symbol(v-txt) or the string type is null/undefined
+      // with a string children value.
+      if (typeof vnode.children === 'string') {
+        const t = vnode.children.trim()
+        if (t) parts.push(t)
+      }
+    }
+
+    const result = parts.join(' ').trim()
+    return result || undefined
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Detect the nearest Vue component for an element and snapshot its props.
  * Returns undefined when no component can be detected.
@@ -212,7 +242,7 @@ export function extractUserDefinedProps(element: HTMLElement): Record<string, un
  */
 export function detectComponent(
   element: HTMLElement,
-): { name: string; props: Record<string, unknown> } | undefined {
+): { name: string; props: Record<string, unknown>; slotText?: string } | undefined {
   const instance = getInstance(element)
   if (!instance) return undefined
 
@@ -222,5 +252,9 @@ export function detectComponent(
   const name = chain.components[0] || getInstanceTypeName(instance)
   if (!name) return undefined
 
-  return { name, props: extractUserDefinedProps(element) }
+  return {
+    name,
+    props: extractUserDefinedProps(element),
+    slotText: extractDefaultSlotText(instance),
+  }
 }

@@ -60,7 +60,7 @@ export type HandoffBoxModel = {
   computed: HandoffComputedStyles
   tailwind: HandoffMatchedClass[]
   tokens: HandoffMatchedToken[]
-  component?: { name: string; props: Record<string, unknown> }
+  component?: { name: string; props: Record<string, unknown>; slotText?: string }
   allClasses: string[]
 }
 
