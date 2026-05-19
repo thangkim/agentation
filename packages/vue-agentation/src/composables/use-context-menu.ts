@@ -70,17 +70,22 @@ export function useContextMenu(options: UseContextMenuOptions) {
       return
     }
 
-    // Find the actual element under cursor
-    const elementUnder = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null
+    // Find the actual element under cursor. Skip the click-shield (sits above
+    // the page in targeting modes, z 99996) and other agentation chrome —
+    // `elementFromPoint` would otherwise return the shield itself and source
+    // resolution would run against an empty <div>. Mirrors the skip list in
+    // `resolveOverlayTarget` (use-overlay-interaction.ts).
+    const stack = document.elementsFromPoint(e.clientX, e.clientY) as HTMLElement[]
+    const elementUnder = stack.find(el =>
+      !el.closest('[data-agentation-shield]') &&
+      !el.closest('[data-agentation-root]') &&
+      !el.closest('[data-feedback-toolbar]') &&
+      !el.closest('[data-annotation-marker]') &&
+      !el.closest('[data-annotation-popup]') &&
+      !el.closest('[data-control-panel]') &&
+      !el.closest('[data-control-panel-dropdown]'),
+    ) ?? null
     if (!elementUnder) return
-
-    // Skip if it's a marker or toolbar element
-    if (
-      elementUnder.closest('[data-annotation-marker]') ||
-      elementUnder.closest('[data-feedback-toolbar]')
-    ) {
-      return
-    }
 
     e.preventDefault()
     e.stopPropagation()
