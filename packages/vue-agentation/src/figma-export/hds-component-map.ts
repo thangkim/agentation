@@ -26,6 +26,7 @@
 // =============================================================================
 
 import { HDS_ICON_LIBRARY } from './hds-icon-library'
+import { HDS_ICON_NAME_ALIASES } from './hds-icon-name-aliases'
 
 // HDS Icon `size` prop → pixel dimensions. Source of truth:
 // node_modules/@holistics/icon/src/constants/sizes.ts (ICON_SIZE). Icons are
@@ -838,7 +839,13 @@ export function findRegisteredMapping(
   if (entry.figmaKey === '__icon_by_name__') {
     const name = typeof props.name === 'string' ? props.name : null
     if (!name) return null
-    const iconKey = HDS_ICON_LIBRARY[name]
+    // Catalog/codebase HIcon names diverge from Figma's literal component
+    // names (spaces around slashes, `ds/*` vs `data-source / *`, TitleCase
+    // onboarding labels, legacy renames). HDS_ICON_NAME_ALIASES bridges
+    // the two; fall through to the raw library if no alias matches so
+    // already-correct names keep working.
+    const libraryKey = HDS_ICON_NAME_ALIASES[name] ?? name
+    const iconKey = HDS_ICON_LIBRARY[libraryKey]
     if (!iconKey) return null
     const sizeValue = typeof props.size === 'string' ? props.size : 'md'
     const px = HDS_ICON_SIZE_PX[sizeValue] ?? 16

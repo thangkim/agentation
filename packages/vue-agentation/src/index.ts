@@ -214,6 +214,8 @@ export type { GetElementContextOptions } from './handoff/element-context'
 export {
   FIGMA_EXPORT_LIMITS,
   validateFigmaExportPacket,
+  HDS_ICON_LIBRARY,
+  HDS_ICON_NAME_ALIASES,
 } from './figma-export'
 export type {
   FigmaExportPacket,

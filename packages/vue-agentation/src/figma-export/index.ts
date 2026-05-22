@@ -23,6 +23,7 @@ export type { ValidationResult as FigmaExportValidationResult } from './packet-v
 export { findRegisteredMapping, HDS_COMPONENT_MAP } from './hds-component-map'
 export type { ComponentMapEntry, PropMapping } from './hds-component-map'
 export { HDS_ICON_LIBRARY } from './hds-icon-library'
+export { HDS_ICON_NAME_ALIASES } from './hds-icon-name-aliases'
 
 // The walker, packet-builder, and clipboard helpers are implementation details
 // of `useFigmaExport` (source side) and are not re-exported from this barrel.

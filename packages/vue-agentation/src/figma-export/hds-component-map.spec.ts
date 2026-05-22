@@ -105,6 +105,31 @@ describe('findRegisteredMapping — HIcon (sentinel)', () => {
     const hint = findRegisteredMapping('HIcon', { name: 'chart/bar' })
     expect(hint?.figmaKey).toBe(HDS_ICON_LIBRARY['chart/bar'])
   })
+
+  it('resolves catalog `ds/*` names to the `data-source / *` library keys', () => {
+    const hint = findRegisteredMapping('HIcon', { name: 'ds/postgresql' })
+    expect(hint?.figmaKey).toBe(HDS_ICON_LIBRARY['data-source / Postgre'])
+  })
+
+  it('resolves catalog `onboarding/*` names to the TitleCase library keys', () => {
+    const hint = findRegisteredMapping('HIcon', { name: 'onboarding/chat' })
+    expect(hint?.figmaKey).toBe(HDS_ICON_LIBRARY['onboarding / Chat'])
+  })
+
+  it('resolves the `ai/sparkle-solid` catalog shorthand', () => {
+    const hint = findRegisteredMapping('HIcon', { name: 'ai/sparkle-solid' })
+    expect(hint?.figmaKey).toBe(HDS_ICON_LIBRARY['ai / solid'])
+  })
+
+  it('resolves catalog `warning` shorthand to alert/warning/solid', () => {
+    const hint = findRegisteredMapping('HIcon', { name: 'warning' })
+    expect(hint?.figmaKey).toBe(HDS_ICON_LIBRARY['alert / warning / solid'])
+  })
+
+  it('resolves the `chart/heatmap` catalog drift to chart/heat-map', () => {
+    const hint = findRegisteredMapping('HIcon', { name: 'chart/heatmap' })
+    expect(hint?.figmaKey).toBe(HDS_ICON_LIBRARY['chart/heat-map'])
+  })
 })
 
 describe('findRegisteredMapping — HBadge (Intent/Tier drift)', () => {
