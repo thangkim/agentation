@@ -107,3 +107,41 @@ export function recognizeSemanticTokens(classList: string[]): HandoffMatchedToke
   }
   return matched
 }
+
+/**
+ * `divide-y` / `divide-x` paints a border on each sibling via a `~` selector,
+ * so the colour utility (`divide-default`, `divide-strong`, …) lives on the
+ * parent while the actual `border-{side}-color` computes on the child. The
+ * walker needs to surface that on the child node so the destination can bind
+ * the same `border/*` variable a direct `border-default` class would produce.
+ *
+ * Returns synthetic `border-color` tokens — only when the parent actually uses
+ * `divide-y/x` (or `divide-y-{n}`/`divide-x-{n}`); a stray `divide-default`
+ * without an axis utility doesn't paint anything and shouldn't yield tokens.
+ */
+export function recognizeDivideTokens(parentClassList: string[]): HandoffMatchedToken[] {
+  let hasAxis = false
+  for (const cls of parentClassList) {
+    const base = stripModifiers(cls)
+    if (base === 'divide-y' || base === 'divide-x' || base.startsWith('divide-y-') || base.startsWith('divide-x-')) {
+      hasAxis = true
+      break
+    }
+  }
+  if (!hasAxis) return []
+
+  const matched: HandoffMatchedToken[] = []
+  for (const cls of parentClassList) {
+    const base = stripModifiers(cls)
+    if (!base.startsWith('divide-')) continue
+    const root = base.slice('divide-'.length)
+    // Skip the axis utilities themselves (`divide-y`, `divide-x-2`, …).
+    if (root === 'y' || root === 'x' || root.startsWith('y-') || root.startsWith('x-')) continue
+    if (!ROOT_SETS.border.has(root)) continue
+    // Reuse the `border-{root}` token name so TAILWIND_TO_FIGMA_TOKEN_NAME
+    // maps it to the same `border/{root}` Figma variable as a direct
+    // `border-{root}` class would.
+    matched.push({ class: cls, tokenName: `border-${root}`, cssProperty: 'border-color' })
+  }
+  return matched
+}

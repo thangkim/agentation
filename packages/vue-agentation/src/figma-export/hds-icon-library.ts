@@ -267,7 +267,7 @@ export const HDS_ICON_LIBRARY: Record<string, string> = {
   "eye-open": "4d09350335918b5402f4e927407f82adb0175f0d",
   "eye-slash": "3e26ac98f8a1a1fbc76800c3f8bff93bafcbb54c",
   "favorite": "d52bc655fac2588986f00759cbe3d42c1b985ef1",
-  "file-document": "39f6fa80c00b9b59caba98613324a67a5e7eebc4",
+  "file/document": "39f6fa80c00b9b59caba98613324a67a5e7eebc4",
   "file-search": "86370fec5800c1511c68efd99d212b16cf5ee51f",
   "file-sql": "7286ed7921eb29d71ed28b732e2fe8e56f36f784",
   "file/csv": "223399e4592fa9830b5e0cf310955c4896a796aa",

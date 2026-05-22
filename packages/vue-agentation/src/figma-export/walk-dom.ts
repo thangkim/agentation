@@ -16,7 +16,7 @@ import type { FigmaExportNode, ComputedStyles, BoxSides, TokenRef, MappingHint }
 import { FIGMA_EXPORT_LIMITS } from './limits'
 import { findRegisteredMapping, HDS_COMPONENT_MAP } from './hds-component-map'
 import { detectComponentChain, type ComponentChainEntry } from '../handoff/component-detection'
-import { recognizeSemanticTokens } from '../handoff/design-system-context'
+import { recognizeSemanticTokens, recognizeDivideTokens } from '../handoff/design-system-context'
 import { TAILWIND_TO_FIGMA_TOKEN_NAME } from './tailwind-to-figma-token-name'
 
 // ---------------------------------------------------------------------------
@@ -321,10 +321,29 @@ function resolveComponent(el: HTMLElement): ResolvedComponent | undefined {
   }
 }
 
-function extractTokens(el: HTMLElement): TokenRef[] | undefined {
+function extractTokens(el: HTMLElement, styles: CSSStyleDeclaration): TokenRef[] | undefined {
   const classList = Array.from(el.classList)
-  if (!classList.length) return undefined
-  const tokens = recognizeSemanticTokens(classList)
+  const ownTokens = classList.length ? recognizeSemanticTokens(classList) : []
+
+  // `divide-y` / `divide-x` paints a border on each sibling via a `~`
+  // selector, so a parent's `divide-{color}` is the effective border colour
+  // for THIS child even though the class isn't on this element. Surface it
+  // here as a synthetic `border-color` token — but ONLY when this child
+  // actually has a non-zero border width on some side. `divide-y` skips the
+  // first sibling (via `~`); without that gate the plugin's bindPaintVariable
+  // would auto-create a default-weight stroke and visually paint a full box.
+  const hasOwnBorderColor = ownTokens.some(t => t.cssProperty === 'border-color')
+  const parent = el.parentElement
+  const hasComputedBorder =
+    pxVal(styles.getPropertyValue('border-top-width')) > 0 ||
+    pxVal(styles.getPropertyValue('border-right-width')) > 0 ||
+    pxVal(styles.getPropertyValue('border-bottom-width')) > 0 ||
+    pxVal(styles.getPropertyValue('border-left-width')) > 0
+  const divideTokens = !hasOwnBorderColor && parent && hasComputedBorder
+    ? recognizeDivideTokens(Array.from(parent.classList))
+    : []
+
+  const tokens = [...ownTokens, ...divideTokens]
   if (!tokens.length) return undefined
   // Figma export captures the currently-rendered state. Modifier-prefixed
   // utilities (`hover:bg-hover`, `md:text-default`, `dark:border-strong`, …)
@@ -391,7 +410,7 @@ async function walkNode(
     h: Math.round(rect.height),
   }
 
-  const tokens = extractTokens(el)
+  const tokens = extractTokens(el, styles)
   const resolved = resolveComponent(el)
   const vueComponent = resolved
     ? { name: resolved.name, props: resolved.props }
