@@ -416,6 +416,11 @@ async function walkNode(
     ? { name: resolved.name, props: resolved.props }
     : undefined
   const mapping = resolved?.mapping
+  // Class list — the Figma plugin reads Tailwind sizing utilities (`w-*`,
+  // `h-*`, `flex-1`, `w-full`, …) directly from here to decide per-axis
+  // FIXED/FILL/HUG, since computed pixel values can't distinguish an
+  // explicit dimension from `auto`.
+  const classList = Array.from(el.classList)
 
   // Skip computed extraction for always-instance mapped nodes (full + full):
   // the plugin renders those as Figma component instances and never reads
@@ -433,6 +438,7 @@ async function walkNode(
     rect: nodeRect,
     ...(computed && { computed }),
     ...(tokens && { tokens }),
+    ...(classList.length > 0 && { classes: classList }),
     ...(vueComponent && { vueComponent }),
     ...(mapping && { mapping }),
     children: [],

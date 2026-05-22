@@ -51,6 +51,15 @@ export type FigmaExportNode = {
   computed?: ComputedStyles
   /** Design-token bindings detected by the source pipeline. */
   tokens?: TokenRef[]
+  /**
+   * Raw class list captured from `el.classList` at walk time. The Figma
+   * plugin reads these to recognize Tailwind sizing utilities (`w-64`,
+   * `h-12`, `w-full`, `flex-1`, `max-w-*`) and set the corresponding
+   * Figma `layoutSizingHorizontal/Vertical` per axis. Computed CSS values
+   * can't distinguish `w-64` from `width: auto` (both resolve to a pixel
+   * value); the class list carries the author's intent.
+   */
+  classes?: string[]
   vueComponent?: { name: string; props: Record<string, unknown> }
   /**
    * Present iff a registry entry matched (decision made by the source
