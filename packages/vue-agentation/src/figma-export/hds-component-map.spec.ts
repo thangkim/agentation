@@ -201,21 +201,13 @@ describe('findRegisteredMapping — HProgressBar (number → text)', () => {
   })
 })
 
-describe('findRegisteredMapping — HTooltip (placement strip + array presence)', () => {
-  it('strips compound placement to base direction', () => {
-    const hint = findRegisteredMapping('HTooltip', { content: 'Hi', placement: 'top-start' })
-    expect(hint?.variantOverrides?.['Beak position']).toBe('Top')
-    expect(hint?.slotOverrides?.Content).toEqual({ type: 'text', value: 'Hi' })
-  })
-
-  it('empty shortcuts array does NOT flip hasShortcut?', () => {
-    const hint = findRegisteredMapping('HTooltip', { content: 'Hi', shortcuts: [] })
-    expect(hint?.slotOverrides?.['hasShortcut?']).toEqual({ type: 'boolean', value: false })
-  })
-
-  it('non-empty shortcuts array flips hasShortcut? to True', () => {
-    const hint = findRegisteredMapping('HTooltip', { content: 'Hi', shortcuts: ['⌘', 'S'] })
-    expect(hint?.slotOverrides?.['hasShortcut?']).toEqual({ type: 'boolean', value: true })
+describe('findRegisteredMapping — HTooltip (passthrough)', () => {
+  // WYSIWYG: a tooltip only shows on hover, so it has no inline Figma
+  // counterpart. The walker must recurse into the trigger child instead of
+  // sealing the subtree on the wrapper.
+  it('returns null so the walker recurses into the trigger child', () => {
+    expect(findRegisteredMapping('HTooltip', { content: 'Hi', placement: 'top-start' })).toBeNull()
+    expect(findRegisteredMapping('HTooltip', { content: 'Hi', shortcuts: ['⌘', 'S'] })).toBeNull()
   })
 })
 

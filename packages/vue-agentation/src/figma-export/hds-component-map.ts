@@ -275,22 +275,6 @@ const BANNER_WIDTH_VALUES: Record<string, string> = {
   inline: 'False', 'full-width': 'True',
 }
 
-/**
- * HTooltip placement → Beak position. Vue placements include compound forms
- * (`top-start`); we strip the modifier and title-case the base direction.
- */
-function tooltipBeakValue(placement: unknown): string | null {
-  if (typeof placement !== 'string') return null
-  const base = placement.split('-')[0]
-  switch (base) {
-    case 'top': return 'Top'
-    case 'bottom': return 'Bottom'
-    case 'left': return 'Left'
-    case 'right': return 'Right'
-    default: return null
-  }
-}
-
 // =============================================================================
 // Registry — `full` entries
 // =============================================================================
@@ -611,25 +595,6 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     ],
   },
 
-  {
-    vueName: 'HTooltip',
-    figmaKey: 'f9622a70dd776327e5d522c6e7e3ec8f9edfdd11',
-    mappingMode: 'full',
-    defaultVariant: { 'Beak position': 'Left' },
-    propMap: [
-      { kind: 'text', vueProp: 'content', figmaSlot: 'Content' },
-      { kind: 'boolean-presence', vueProp: 'shortcuts', figmaSlot: 'hasShortcut?' },
-      // Vue `placement` carries compound values (top-start, bottom-end);
-      // we strip the modifier — see tooltipBeakValue translator above.
-      { kind: 'variant', vueProp: 'placement', figmaProperty: 'Beak position', values: {
-        top: 'Top', 'top-start': 'Top', 'top-end': 'Top',
-        bottom: 'Bottom', 'bottom-start': 'Bottom', 'bottom-end': 'Bottom',
-        left: 'Left', 'left-start': 'Left', 'left-end': 'Left',
-        right: 'Right', 'right-start': 'Right', 'right-end': 'Right',
-      } },
-    ],
-  },
-
   // ---- Layout ------------------------------------------------------------
   {
     vueName: 'HDivider',
@@ -809,10 +774,11 @@ const FALLBACK_ONLY_ENTRIES: ComponentMapEntry[] = [
   { vueName: 'HPill', figmaKey: '', mappingMode: 'fallback-only', propMap: [] },
   { vueName: 'HTagInput', figmaKey: '', mappingMode: 'fallback-only', propMap: [] },
   { vueName: 'HTextHighlight', figmaKey: '', mappingMode: 'fallback-only', propMap: [] },
+  // HTooltip is a hover-only overlay — rendering it inline in Figma at the
+  // trigger position is visual noise. Treat as passthrough so the walker
+  // recurses into the trigger child instead of sealing on the wrapper.
+  { vueName: 'HTooltip', figmaKey: '', mappingMode: 'fallback-only', propMap: [], notes: 'Passthrough: render the trigger child, not the tooltip overlay.' },
 ]
-
-// Suppress unused-variable lint on the helper kept for documentation.
-void tooltipBeakValue
 
 // =============================================================================
 // Aggregated registry + lookup
