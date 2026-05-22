@@ -251,40 +251,43 @@ const cardStyle = computed(() => {
           <button
             class="inspect-spacing-btn"
             :class="{ active: showSpacing }"
+            :title="showSpacing ? 'Hide spacing overlay' : 'Show spacing overlay'"
             @click.stop="showSpacing = !showSpacing"
           >
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <rect x="3" y="3" width="18" height="18" rx="2" />
               <path d="M3 9h18M3 15h18M9 3v18" />
             </svg>
-            {{ showSpacing ? 'Hide spacing' : 'Show spacing' }}
+            Spacing
           </button>
-          <button
-            v-if="selectedEl"
-            class="inspect-spacing-btn active"
-            :class="{ 'menu-open': exportMenuOpen }"
-            title="Export a PNG of this element"
-            @click.stop="toggleExportMenu($event)"
-          >
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="7 10 12 15 17 10" />
-              <line x1="12" y1="15" x2="12" y2="3" />
-            </svg>
-            Export screenshot
-          </button>
-          <button
-            v-if="selectedEl"
-            class="inspect-spacing-btn active"
-            title="Copy the locked element as a FigmaExportPacket — paste into the Holistics Design Figma plugin"
-            @click.stop="selectedEl && emit('copy-to-figma', selectedEl)"
-          >
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="9" y="9" width="13" height="13" rx="2" />
-              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-            </svg>
-            Copy to Figma
-          </button>
+          <div class="inspect-spacing-actions">
+            <button
+              v-if="selectedEl"
+              class="inspect-spacing-btn active"
+              :class="{ 'menu-open': exportMenuOpen }"
+              title="Export a PNG of this element"
+              @click.stop="toggleExportMenu($event)"
+            >
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              Export
+            </button>
+            <button
+              v-if="selectedEl"
+              class="inspect-spacing-btn active"
+              title="Copy to Figma — paste into the Holistics Design Figma plugin"
+              @click.stop="selectedEl && emit('copy-to-figma', selectedEl)"
+            >
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="9" y="9" width="13" height="13" rx="2" />
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+              </svg>
+              Copy to Figma
+            </button>
+          </div>
         </div>
 
         <!-- Export menu — clean or with-spacing -->
@@ -432,6 +435,12 @@ const cardStyle = computed(() => {
 .inspect-spacing-btn:hover {
   background: rgb(255 255 255 / 0.08);
   color: rgb(255 255 255 / 0.85);
+}
+
+.inspect-spacing-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
 }
 
 .inspect-spacing-btn.active {
