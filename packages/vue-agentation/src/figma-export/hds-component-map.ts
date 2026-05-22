@@ -1,0 +1,1008 @@
+// =============================================================================
+// HDS ↔ Figma component map
+//
+// Hand-maintained registry mapping Vue HDS components to Figma library
+// components. Read by the source pipeline to seal mapped subtrees and emit a
+// `MappingHint`; read by the Figma plugin to import library instances and
+// apply variant/slot overrides.
+//
+// Seeded from the phase 1 spike (plans/.../hds-figma-keys.json) and the
+// codebase H-component contracts (.claude/skills/holistics-ds/references/).
+// When a component changes in HDS or Vue, edit this file by PR; CI runs the
+// validator.
+//
+// Mapping intent (per entry):
+//   • `full`             — propMap covers the expected Vue prop surface.
+//                          Plugin instances + applies overrides. Coverage
+//                          flips to `partial` when the captured node carries
+//                          Vue props the propMap doesn't cover.
+//   • `default-instance` — instance creatable but propMap is intentionally
+//                          empty. Plugin prompts user at paste time.
+//   • `fallback-only`    — never instance. findRegisteredMapping returns null
+//                          so phase 3 walker recurses to fallback path.
+//
+// HIcon is the only non-standard case: figmaKey is a sentinel; the lookup
+// resolves `props.name` through HDS_ICON_LIBRARY to the actual icon key.
+// =============================================================================
+
+import { HDS_ICON_LIBRARY } from './hds-icon-library'
+
+// HDS Icon `size` prop → pixel dimensions. Source of truth:
+// node_modules/@holistics/icon/src/constants/sizes.ts (ICON_SIZE). Icons are
+// published at a single intrinsic size in Figma; we resize the instance to
+// the requested size in the plugin.
+const HDS_ICON_SIZE_PX: Record<string, number> = {
+  xs: 8,
+  sm: 12,
+  md: 16,
+  lg: 20,
+  xl: 24,
+  '2x': 32,
+  '3x': 48,
+  '4x': 64,
+  onboarding: 36,
+  100: 100,
+}
+import type { MappingHint, NestedOverride, SlotOverride } from './types'
+
+export type ComponentMapEntry = {
+  /** Vue component name as captured on FigmaExportNode.vueComponent.name. */
+  vueName: string
+  /**
+   * Figma component (or component-set) key. Empty for fallback-only.
+   * Sentinel `'__icon_by_name__'` for HIcon — resolved via HDS_ICON_LIBRARY.
+   */
+  figmaKey: string
+  /**
+   * Disambiguator when one Vue component maps to multiple Figma components
+   * (HSelect → Trigger | Option; HTabs → Horizontal | Vertical). The first
+   * entry by insertion order wins at lookup time; phase 3 / phase 6 may
+   * refine the choice using HDS internal data attributes.
+   */
+  figmaSubcomponent?: string
+  mappingMode: 'full' | 'default-instance' | 'fallback-only'
+  /** Applied before propMap; overwritten by matching mappings. */
+  defaultVariant?: Record<string, string>
+  /** Empty for default-instance and fallback-only. */
+  propMap: PropMapping[]
+  notes?: string
+}
+
+export type PropMapping =
+  | VariantMapping
+  | TextMapping
+  | BooleanMapping
+  | PresenceMapping
+  | BooleanPresenceMapping
+  | IconSwapMapping
+  | NestedVariantMapping
+  | NestedTextMapping
+  | NestedIconSwapMapping
+
+/** Map a Vue prop value to a Figma VARIANT-typed property. */
+type VariantMapping = {
+  kind: 'variant'
+  vueProp: string
+  figmaProperty: string
+  /** Vue value → Figma variant value. Missing entries pass through verbatim. */
+  values?: Record<string, string>
+}
+
+/** Map a Vue prop scalar (string/number/boolean) to a Figma TEXT slot. */
+type TextMapping = {
+  kind: 'text'
+  vueProp: string
+  /** Slot name as it appears in Figma source (without `#NN:NN` suffix). */
+  figmaSlot: string
+}
+
+/** Map a Vue boolean to a Figma BOOLEAN slot. */
+type BooleanMapping = {
+  kind: 'boolean'
+  vueProp: string
+  figmaSlot: string
+}
+
+/**
+ * Vue prop's presence (defined, non-empty) flips a Figma VARIANT property.
+ * Treats empty strings, false, null, undefined, and empty arrays as absent.
+ */
+type PresenceMapping = {
+  kind: 'presence'
+  vueProp: string
+  figmaProperty: string
+  trueValue: string
+  falseValue: string
+}
+
+/**
+ * Vue prop's presence (defined, non-empty) flips a Figma BOOLEAN slot.
+ * Same presence semantics as `presence` but the target is a BOOLEAN
+ * `componentProperties` entry (needs the runtime '#NN:NN' suffix), not a
+ * VARIANT. The plugin's slot resolver maps `figmaSlot` to its suffixed key.
+ *
+ * Use this for any property whose spike entry shows `"type": "BOOLEAN"`
+ * (always with a `#NN:NN` suffix in the spike data).
+ */
+type BooleanPresenceMapping = {
+  kind: 'boolean-presence'
+  vueProp: string
+  figmaSlot: string
+}
+
+/**
+ * Vue prop holds an icon name (e.g. HButton `icon`). The matching icon's
+ * library key replaces the INSTANCE_SWAP slot's default icon.
+ */
+type IconSwapMapping = {
+  kind: 'icon-swap'
+  vueProp: string
+  figmaSlot: string
+  iconLibraryKeyByName: Record<string, string>
+}
+
+// --- Nested overrides (composite components) --------------------------------
+// These three kinds target a NAMED descendant INSTANCE inside the main
+// instance. The plugin matches every descendant whose name equals
+// `nestedLayerName` and applies the override to each — required for cases
+// like HAvatarGroup which renders multiple Avatars with identical names.
+
+/** Set a variant on the nested INSTANCE's main component. */
+type NestedVariantMapping = {
+  kind: 'nested-variant'
+  vueProp: string
+  nestedLayerName: string
+  figmaProperty: string
+  values?: Record<string, string>
+}
+
+/** Set a TEXT slot on the nested INSTANCE. */
+type NestedTextMapping = {
+  kind: 'nested-text'
+  vueProp: string
+  nestedLayerName: string
+  figmaSlot: string
+}
+
+/** Swap a nested INSTANCE_SWAP slot using the icon library. */
+type NestedIconSwapMapping = {
+  kind: 'nested-icon-swap'
+  vueProp: string
+  nestedLayerName: string
+  figmaSlot: string
+  iconLibraryKeyByName: Record<string, string>
+}
+
+// =============================================================================
+// Shared variant translators
+// =============================================================================
+
+const BOOL_VARIANT_VALUES: Record<string, string> = { true: 'True', false: 'False' }
+
+/** HButton + HSplitButton — kebab `tier-intent` → title-case `Tier/Intent`. */
+const BUTTON_TYPE_VALUES: Record<string, string> = {
+  'primary-highlight': 'Primary/Highlight',
+  'primary-danger': 'Primary/Danger',
+  'primary-warning': 'Primary/Warning',
+  'primary-success': 'Primary/Success',
+  'secondary-default': 'Secondary/Default',
+  'tertiary-default': 'Tertiary/Default',
+  'tertiary-highlight': 'Tertiary/Highlight',
+  'tertiary-danger': 'Tertiary/Danger',
+  'clear-default': 'Clear/Default',
+  'clear-highlight': 'Clear/Highlight',
+  'clear-danger': 'Clear/Danger',
+  'outline-highlight': 'Outline/Highlight',
+  'outline-danger': 'Outline/Danger',
+  'outline-warning': 'Outline/Warning',
+  'outline-success': 'Outline/Success',
+}
+
+/** HBadge — note reversed `Intent/Tier` order and `Primar/Warning` typo. */
+const BADGE_TYPE_VALUES: Record<string, string> = {
+  default: 'Default',
+  'info-primary': 'Primary/Info',
+  'danger-primary': 'Primary/Danger',
+  'warning-primary': 'Primar/Warning',
+  'success-primary': 'Primary/Success',
+  'info-secondary': 'Secondary/Info',
+  'danger-secondary': 'Secondary/Danger',
+  'warning-secondary': 'Secondary/Warning',
+  'success-secondary': 'Secondary/Success',
+}
+
+/** HAlert + HBanner. */
+const ALERT_TYPE_VALUES: Record<string, string> = {
+  info: 'Info', danger: 'Danger', warning: 'Warning', success: 'Success', neutral: 'Neutral',
+}
+
+const LIGHT_DARK_VALUES: Record<string, string> = { light: 'Light', dark: 'Dark' }
+
+const TAG_THEME_VALUES: Record<string, string> = {
+  green: 'Green', blue: 'Blue', orange: 'Orange', red: 'Red',
+  purple: 'Purple', gray: 'Gray', white: 'White',
+}
+
+const ORIENTATION_VALUES: Record<string, string> = {
+  horizontal: 'Horizontal', vertical: 'Vertical',
+}
+
+const ROUND_SQUARE_VALUES: Record<string, string> = { round: 'Round', square: 'Square' }
+
+/** HAvatar — Vue `sm`/`md`/`lg`/`xl` → Figma `sm - 24` etc. */
+const AVATAR_SIZE_VALUES: Record<string, string> = {
+  sm: 'sm - 24', md: 'md - 32', lg: 'lg - 40', xl: 'xl - 64',
+}
+
+const AVATAR_BADGE_VALUES: Record<string, string> = { sm: 'Small', lg: 'Large' }
+
+/** HModal — Vue size token → Figma pixel-suffixed variant. */
+const MODAL_SIZE_VALUES: Record<string, string> = {
+  sm: 'sm - 300', md: 'md - 600', lg: 'lg - 900',
+  xl: 'xl - 1200', full: 'full', fullscreen: 'full',
+}
+
+/** HDrawer — Vue size token → Figma rem-suffixed variant. */
+const DRAWER_SIZE_VALUES: Record<string, string> = {
+  sm: 'sm (20rem)', md: 'md (28rem)', lg: 'lg (32rem)',
+}
+
+/** HPopover floatingPadding → Padding variant. */
+const POPOVER_PADDING_VALUES: Record<string, string> = {
+  default: 'Compact (8px)', thick: 'Loose (16px)',
+}
+
+/** HCollapsibleSection size → Padding size variant. */
+const COLLAPSIBLE_PADDING_VALUES: Record<string, string> = { sm: 'S', md: 'M' }
+
+/** HHeroBanner color. */
+const HERO_COLOR_VALUES: Record<string, string> = {
+  blue: 'Blue', white: 'White', green: 'Green',
+}
+
+/** HCopyBox multiline → Type variant. */
+const COPYBOX_TYPE_VALUES: Record<string, string> = {
+  true: 'Multi-line Textarea', false: 'Single-line TextInput',
+}
+
+/** HSelect theme. */
+const SELECT_THEME_VALUES: Record<string, string> = {
+  normal: 'Default', underline: 'Underline',
+}
+
+/** HBanner theme → "is Full width?" variant. */
+const BANNER_WIDTH_VALUES: Record<string, string> = {
+  inline: 'False', 'full-width': 'True',
+}
+
+/**
+ * HTooltip placement → Beak position. Vue placements include compound forms
+ * (`top-start`); we strip the modifier and title-case the base direction.
+ */
+function tooltipBeakValue(placement: unknown): string | null {
+  if (typeof placement !== 'string') return null
+  const base = placement.split('-')[0]
+  switch (base) {
+    case 'top': return 'Top'
+    case 'bottom': return 'Bottom'
+    case 'left': return 'Left'
+    case 'right': return 'Right'
+    default: return null
+  }
+}
+
+// =============================================================================
+// Registry — `full` entries
+// =============================================================================
+
+const FULL_ENTRIES: ComponentMapEntry[] = [
+  // ---- Actions ------------------------------------------------------------
+  {
+    vueName: 'HButton',
+    figmaKey: '8616f8dfac93463127f0e72a3beee3e9fe165e46',
+    mappingMode: 'full',
+    defaultVariant: { State: 'Default', Theme: 'Light', Size: 'md', 'Icon Only': 'False' },
+    propMap: [
+      { kind: 'variant', vueProp: 'type', figmaProperty: 'Type', values: BUTTON_TYPE_VALUES },
+      { kind: 'variant', vueProp: 'size', figmaProperty: 'Size' },
+      { kind: 'variant', vueProp: 'theme', figmaProperty: 'Theme', values: LIGHT_DARK_VALUES },
+      { kind: 'text', vueProp: 'label', figmaSlot: 'Label' },
+      { kind: 'boolean-presence', vueProp: 'icon', figmaSlot: 'Icon Left' },
+      { kind: 'icon-swap', vueProp: 'icon', figmaSlot: '↳ Icon', iconLibraryKeyByName: HDS_ICON_LIBRARY },
+      { kind: 'boolean-presence', vueProp: 'iconRight', figmaSlot: 'Icon Right' },
+      { kind: 'icon-swap', vueProp: 'iconRight', figmaSlot: '↳ Icon Right', iconLibraryKeyByName: HDS_ICON_LIBRARY },
+      { kind: 'boolean-presence', vueProp: 'shortcut', figmaSlot: 'hasShortcut?' },
+      // Order matters — `disabled` after `active` so it wins when both are set.
+      { kind: 'presence', vueProp: 'active', figmaProperty: 'State', trueValue: 'Active', falseValue: 'Default' },
+      { kind: 'presence', vueProp: 'disabled', figmaProperty: 'State', trueValue: 'Disabled', falseValue: 'Default' },
+      { kind: 'presence', vueProp: 'unified', figmaProperty: 'Icon Only', trueValue: 'True', falseValue: 'False' },
+    ],
+    notes: 'Unmapped Vue props (loading, iconSpin, block, href, to, nativeType) intentionally trip partial-coverage.',
+  },
+
+  // HSplitButton's Figma surface only exposes top-level `Type`, but its two
+  // children ("Left Button" and "Arrow Button") are full Button instances —
+  // we propagate `type`, `size`, and `theme` to both via nested mappings.
+  {
+    vueName: 'HSplitButton',
+    figmaKey: '7b1d97f144a920b67c8288878b0eaefe3be069ce',
+    mappingMode: 'full',
+    propMap: [
+      { kind: 'variant', vueProp: 'type', figmaProperty: 'Type', values: BUTTON_TYPE_VALUES },
+      { kind: 'nested-variant', vueProp: 'type', nestedLayerName: 'Left Button', figmaProperty: 'Type', values: BUTTON_TYPE_VALUES },
+      { kind: 'nested-variant', vueProp: 'type', nestedLayerName: 'Arrow Button', figmaProperty: 'Type', values: BUTTON_TYPE_VALUES },
+      { kind: 'nested-variant', vueProp: 'size', nestedLayerName: 'Left Button', figmaProperty: 'Size' },
+      { kind: 'nested-variant', vueProp: 'size', nestedLayerName: 'Arrow Button', figmaProperty: 'Size' },
+    ],
+    notes: 'Figma Split Button exposes only Type at the top level; size + type propagate to the two nested Button instances.',
+  },
+
+  // ---- Icon (special-case sentinel) --------------------------------------
+  {
+    vueName: 'HIcon',
+    figmaKey: '__icon_by_name__',
+    mappingMode: 'full',
+    propMap: [],
+    notes: 'Sentinel figmaKey — `name` prop drives icon import via HDS_ICON_LIBRARY (444 entries).',
+  },
+
+  // ---- Feedback ----------------------------------------------------------
+  {
+    vueName: 'HAlert',
+    figmaKey: 'fff3f35a01c19d160dbb5d481bd9cec8ab5f24fc',
+    mappingMode: 'full',
+    propMap: [
+      { kind: 'variant', vueProp: 'type', figmaProperty: 'Semantic', values: ALERT_TYPE_VALUES },
+      { kind: 'boolean-presence', vueProp: 'description', figmaSlot: 'hasDescription?' },
+      // Figma slot retains the misspelling "Decription" — preserve verbatim.
+      { kind: 'text', vueProp: 'description', figmaSlot: '↳ Decription' },
+      { kind: 'boolean-presence', vueProp: 'dismissible', figmaSlot: 'isDismissable?' },
+      { kind: 'boolean-presence', vueProp: 'dismissable', figmaSlot: 'isDismissable?' },
+      { kind: 'boolean-presence', vueProp: 'button', figmaSlot: 'hasButton?' },
+    ],
+    notes: 'Title is sealed in the layout — no separate Figma TEXT slot exposed.',
+  },
+
+  {
+    vueName: 'HBanner',
+    figmaKey: '31f2029a5306c99573dc36520dba165df53d79dc',
+    mappingMode: 'full',
+    defaultVariant: { Type: 'Info', 'is Full width?': 'False' },
+    propMap: [
+      { kind: 'variant', vueProp: 'type', figmaProperty: 'Type', values: ALERT_TYPE_VALUES },
+      { kind: 'boolean-presence', vueProp: 'description', figmaSlot: 'hasDescription?' },
+      { kind: 'text', vueProp: 'description', figmaSlot: '↳ Description' },
+      { kind: 'boolean-presence', vueProp: 'dismissible', figmaSlot: 'isDismissable?' },
+      { kind: 'boolean-presence', vueProp: 'dismissable', figmaSlot: 'isDismissable?' },
+      { kind: 'boolean-presence', vueProp: 'button', figmaSlot: 'hasButton?' },
+      { kind: 'variant', vueProp: 'theme', figmaProperty: 'is Full width?', values: BANNER_WIDTH_VALUES },
+    ],
+  },
+
+  {
+    vueName: 'HProgressBar',
+    figmaKey: '2758fad0bb0080fdfefd8e9ca087494d272ee4e7',
+    mappingMode: 'full',
+    defaultVariant: { State: 'Default', Size: 'sm' },
+    propMap: [
+      { kind: 'variant', vueProp: 'type', figmaProperty: 'State', values: { default: 'Default', error: 'Error' } },
+      { kind: 'variant', vueProp: 'size', figmaProperty: 'Size' },
+      { kind: 'text', vueProp: 'percentage', figmaSlot: 'Progress value' },
+    ],
+  },
+
+  // ---- Data display ------------------------------------------------------
+  {
+    vueName: 'HBadge',
+    figmaKey: '03033b74834ed5f847a2278a510068fe7acf9634',
+    mappingMode: 'full',
+    defaultVariant: { State: 'Default', 'iconOnly?': 'False' },
+    propMap: [
+      { kind: 'variant', vueProp: 'type', figmaProperty: 'Type', values: BADGE_TYPE_VALUES },
+      { kind: 'text', vueProp: 'label', figmaSlot: 'Badge Value' },
+      { kind: 'boolean-presence', vueProp: 'icon', figmaSlot: 'Icon Left' },
+      { kind: 'icon-swap', vueProp: 'icon', figmaSlot: '↳ Badge Icon', iconLibraryKeyByName: HDS_ICON_LIBRARY },
+      { kind: 'boolean-presence', vueProp: 'iconRight', figmaSlot: 'Right icon?' },
+      { kind: 'presence', vueProp: 'disabled', figmaProperty: 'State', trueValue: 'Disabled', falseValue: 'Default' },
+    ],
+    notes: '"Primar/Warning" preserves the Figma source typo.',
+  },
+
+  {
+    vueName: 'HTag',
+    figmaKey: '4b307ec102c6177365b05a1eac7c081c6bf4d841',
+    mappingMode: 'full',
+    defaultVariant: { State: 'Default', 'Nested tag?': 'False', 'has Border?': 'True', 'Dashed border?': 'False' },
+    propMap: [
+      { kind: 'text', vueProp: 'tag', figmaSlot: 'Text' },
+      { kind: 'variant', vueProp: 'theme', figmaProperty: 'Theme', values: TAG_THEME_VALUES },
+      { kind: 'boolean-presence', vueProp: 'icon', figmaSlot: 'Left icon?' },
+      { kind: 'boolean-presence', vueProp: 'iconRight', figmaSlot: 'Right icon?' },
+      { kind: 'boolean-presence', vueProp: 'closeable', figmaSlot: 'Closable?' },
+      { kind: 'presence', vueProp: 'disabled', figmaProperty: 'State', trueValue: 'Disabled', falseValue: 'Default' },
+      { kind: 'presence', vueProp: 'rootTag', figmaProperty: 'Nested tag?', trueValue: 'True', falseValue: 'False' },
+      { kind: 'text', vueProp: 'rootTag', figmaSlot: 'Nested group' },
+    ],
+    notes: 'Hex `theme` values (e.g. "#8B5CF6") fall through the translator and trip partial coverage.',
+  },
+
+  {
+    vueName: 'HAvatar',
+    figmaKey: '1ad3b06c5023dcae3ba55972038ad290c65ab4ed',
+    mappingMode: 'full',
+    defaultVariant: { Type: 'Text', Shape: 'Round', Badge: 'None' },
+    propMap: [
+      { kind: 'variant', vueProp: 'size', figmaProperty: 'Size', values: AVATAR_SIZE_VALUES },
+      { kind: 'variant', vueProp: 'shape', figmaProperty: 'Shape', values: ROUND_SQUARE_VALUES },
+      { kind: 'variant', vueProp: 'badge', figmaProperty: 'Badge', values: AVATAR_BADGE_VALUES },
+      // Avatar Type variant flips between "Text" (initials) and "Icon".
+      // Vue components pass `image` for photo (no Figma variant for that).
+      { kind: 'presence', vueProp: 'initials', figmaProperty: 'Type', trueValue: 'Text', falseValue: 'Text' },
+    ],
+    notes: 'Image-backed avatars (`image` prop) have no Figma variant counterpart — fall through to partial coverage.',
+  },
+
+  // ---- Input & control ---------------------------------------------------
+  {
+    vueName: 'HCheckbox',
+    figmaKey: '89b31ba669f404f1e249b67c24ced37fada63236',
+    mappingMode: 'full',
+    defaultVariant: { 'isChecked?': 'False', 'isIndeterminate?': 'False', 'isDisabled?': 'False' },
+    propMap: [
+      { kind: 'variant', vueProp: 'modelValue', figmaProperty: 'isChecked?', values: BOOL_VARIANT_VALUES },
+      { kind: 'variant', vueProp: 'disabled', figmaProperty: 'isDisabled?', values: BOOL_VARIANT_VALUES },
+      { kind: 'boolean-presence', vueProp: 'label', figmaSlot: 'hasLabel?' },
+      { kind: 'text', vueProp: 'label', figmaSlot: 'Label' },
+      { kind: 'boolean-presence', vueProp: 'description', figmaSlot: 'hasDescription?' },
+      { kind: 'text', vueProp: 'description', figmaSlot: 'Description' },
+    ],
+    notes: 'Indeterminate state is DOM-only on Vue HCheckbox — phase 3 must derive _isIndeterminate from the input element if needed.',
+  },
+
+  {
+    vueName: 'HRadio',
+    figmaKey: '0ba452cd96c77f98cff07b45e65f513bea19cd91',
+    mappingMode: 'full',
+    defaultVariant: { 'isChecked?': 'False', 'isDisabled?': 'False' },
+    propMap: [
+      // HRadio's checked state is parent-driven (HRadioGroup `modelValue ===
+      // this.value`). Phase 3 must compute it from DOM `[data-state=checked]`
+      // and emit as `_isChecked` for this mapping to fire.
+      { kind: 'variant', vueProp: '_isChecked', figmaProperty: 'isChecked?', values: BOOL_VARIANT_VALUES },
+      { kind: 'variant', vueProp: 'disabled', figmaProperty: 'isDisabled?', values: BOOL_VARIANT_VALUES },
+      { kind: 'boolean-presence', vueProp: 'label', figmaSlot: 'hasLabel?' },
+      { kind: 'text', vueProp: 'label', figmaSlot: 'Label' },
+    ],
+  },
+
+  {
+    vueName: 'HSwitch',
+    figmaKey: '365554bcfca9405d36be5241e18c3dcad5cd5c50',
+    mappingMode: 'full',
+    defaultVariant: { Size: 'md', 'isChecked?': 'False', 'isDisabled?': 'False' },
+    propMap: [
+      { kind: 'variant', vueProp: 'size', figmaProperty: 'Size' },
+      { kind: 'variant', vueProp: 'modelValue', figmaProperty: 'isChecked?', values: BOOL_VARIANT_VALUES },
+      { kind: 'variant', vueProp: 'disabled', figmaProperty: 'isDisabled?', values: BOOL_VARIANT_VALUES },
+      { kind: 'boolean-presence', vueProp: 'label', figmaSlot: 'hasLabel?' },
+      { kind: 'text', vueProp: 'label', figmaSlot: 'Label' },
+    ],
+  },
+
+  {
+    vueName: 'HTextInput',
+    figmaKey: 'b870558629eb71e2df8c91b59c3f87caa1ad5806',
+    mappingMode: 'full',
+    defaultVariant: { State: 'Default', 'hasTag?': 'False' },
+    propMap: [
+      { kind: 'text', vueProp: 'modelValue', figmaSlot: 'Value' },
+      { kind: 'boolean-presence', vueProp: 'iconLeft', figmaSlot: 'Icon Left?' },
+      { kind: 'icon-swap', vueProp: 'iconLeft', figmaSlot: '↳ Icon Left', iconLibraryKeyByName: HDS_ICON_LIBRARY },
+      { kind: 'boolean-presence', vueProp: 'iconRight', figmaSlot: 'Icon Right?' },
+      { kind: 'icon-swap', vueProp: 'iconRight', figmaSlot: '↳ Icon Right', iconLibraryKeyByName: HDS_ICON_LIBRARY },
+      { kind: 'boolean-presence', vueProp: 'topText', figmaSlot: 'Top Helper Text' },
+      { kind: 'text', vueProp: 'topText', figmaSlot: '↳ Top Helper Text' },
+      { kind: 'boolean-presence', vueProp: 'bottomText', figmaSlot: 'Bottom Helper Text' },
+      { kind: 'text', vueProp: 'bottomText', figmaSlot: '↳ Bottom Helper Text' },
+      { kind: 'presence', vueProp: 'isInvalid', figmaProperty: 'State', trueValue: 'Error', falseValue: 'Default' },
+      { kind: 'presence', vueProp: 'disabled', figmaProperty: 'State', trueValue: 'Disabled', falseValue: 'Default' },
+    ],
+  },
+
+  {
+    vueName: 'HTextArea',
+    figmaKey: 'b88c1695e71e0766debd8fdb88396de6c28cff5a',
+    mappingMode: 'full',
+    defaultVariant: { State: 'Default', 'hasTag?': 'False' },
+    propMap: [
+      { kind: 'text', vueProp: 'modelValue', figmaSlot: 'Value' },
+      { kind: 'boolean-presence', vueProp: 'iconLeft', figmaSlot: 'Icon Left?' },
+      { kind: 'icon-swap', vueProp: 'iconLeft', figmaSlot: '↳ Icon Left', iconLibraryKeyByName: HDS_ICON_LIBRARY },
+      { kind: 'boolean-presence', vueProp: 'iconRight', figmaSlot: 'Icon Right?' },
+      { kind: 'icon-swap', vueProp: 'iconRight', figmaSlot: '↳ Icon Right', iconLibraryKeyByName: HDS_ICON_LIBRARY },
+      { kind: 'boolean-presence', vueProp: 'topText', figmaSlot: 'Top Helper Text' },
+      { kind: 'text', vueProp: 'topText', figmaSlot: '↳ Top Helper Text' },
+      { kind: 'boolean-presence', vueProp: 'bottomText', figmaSlot: 'Bottom Helper Text' },
+      { kind: 'text', vueProp: 'bottomText', figmaSlot: '↳ Bottom Helper Text' },
+      { kind: 'presence', vueProp: 'isInvalid', figmaProperty: 'State', trueValue: 'Error', falseValue: 'Default' },
+      { kind: 'presence', vueProp: 'disabled', figmaProperty: 'State', trueValue: 'Disabled', falseValue: 'Default' },
+    ],
+  },
+
+  // HSelect Trigger entry — the closed-state instance. Open-state Options
+  // are emitted separately by phase 3 walker via DOM-as-truth, and resolved
+  // through the Option-subcomponent default-instance entry below.
+  {
+    vueName: 'HSelect',
+    figmaKey: 'e57764dddfa68e13258ff1cd34d53bb8470c1fc4',
+    figmaSubcomponent: 'Trigger',
+    mappingMode: 'full',
+    defaultVariant: { Theme: 'Default', State: 'Default', 'hasTag?': 'False' },
+    propMap: [
+      { kind: 'variant', vueProp: 'theme', figmaProperty: 'Theme', values: SELECT_THEME_VALUES },
+      { kind: 'text', vueProp: 'placeholder', figmaSlot: 'Value' },
+      { kind: 'boolean-presence', vueProp: 'icon', figmaSlot: 'Icon Left?' },
+      { kind: 'icon-swap', vueProp: 'icon', figmaSlot: '↳ Icon Left', iconLibraryKeyByName: HDS_ICON_LIBRARY },
+      { kind: 'boolean-presence', vueProp: 'clearable', figmaSlot: 'isRemovable?' },
+      { kind: 'boolean-presence', vueProp: 'refreshable', figmaSlot: 'isRefreshable?' },
+      // Selected-value display: the walker injects `_resolvedValue` when
+      // modelValue resolves against options. Overrides the placeholder text
+      // mapping above (last writer wins on the same Figma slot/property) and
+      // flips State to 'Selected'.
+      { kind: 'text', vueProp: '_resolvedValue', figmaSlot: 'Value' },
+      { kind: 'presence', vueProp: '_resolvedValue', figmaProperty: 'State', trueValue: 'Selected', falseValue: 'Default' },
+      // `disabled` MUST stay last so it overrides 'Selected' when the
+      // component is both selected and disabled.
+      { kind: 'presence', vueProp: 'disabled', figmaProperty: 'State', trueValue: 'Disabled', falseValue: 'Default' },
+    ],
+    notes: 'Duplicate key `0457285194fa…` exists in HDS source; picked older canonical pending HDS confirmation.',
+  },
+
+  // ---- Overlays ----------------------------------------------------------
+  {
+    vueName: 'HModal',
+    figmaKey: '4c93a29a98a187b1b257a7ecde27f1a331940f0a',
+    mappingMode: 'full',
+    defaultVariant: { Size: 'md - 600', Footer: 'True' },
+    propMap: [
+      { kind: 'variant', vueProp: 'size', figmaProperty: 'Size', values: MODAL_SIZE_VALUES },
+      // Vue's noFooter flips Figma's Footer boolean inversely.
+      { kind: 'variant', vueProp: 'noFooter', figmaProperty: 'Footer', values: { true: 'False', false: 'True' } },
+    ],
+  },
+
+  {
+    vueName: 'HDrawer',
+    figmaKey: '224f6c8a0c7190629a8fce28640d3f3f0c46067a',
+    mappingMode: 'full',
+    defaultVariant: { Type: 'Inline', Size: 'sm (20rem)' },
+    propMap: [
+      { kind: 'variant', vueProp: 'size', figmaProperty: 'Size', values: DRAWER_SIZE_VALUES },
+      { kind: 'text', vueProp: 'title', figmaSlot: 'Title' },
+      { kind: 'boolean-presence', vueProp: 'description', figmaSlot: 'hasDescription?' },
+      { kind: 'text', vueProp: 'description', figmaSlot: '↳ Description' },
+      { kind: 'boolean', vueProp: 'dismissible', figmaSlot: 'showCloseButton?' },
+      { kind: 'boolean', vueProp: 'resizable', figmaSlot: 'Resizable?' },
+      { kind: 'boolean-presence', vueProp: 'info', figmaSlot: 'hasInfo?' },
+    ],
+  },
+
+  {
+    vueName: 'HPopover',
+    figmaKey: '6dca7afb107a75ba4563dd24e4f0e56d0ab1133e',
+    mappingMode: 'full',
+    defaultVariant: { Padding: 'Compact (8px)', 'has Caret?': 'False' },
+    propMap: [
+      { kind: 'variant', vueProp: 'floatingPadding', figmaProperty: 'Padding', values: POPOVER_PADDING_VALUES },
+      { kind: 'variant', vueProp: 'arrow', figmaProperty: 'has Caret?', values: BOOL_VARIANT_VALUES },
+    ],
+  },
+
+  {
+    vueName: 'HPopoverOnboarding',
+    figmaKey: 'a64abcb864267c3ab2191964956134e980d62ed7',
+    mappingMode: 'full',
+    propMap: [
+      { kind: 'text', vueProp: 'title', figmaSlot: 'Title' },
+      { kind: 'text', vueProp: 'description', figmaSlot: 'Description' },
+      { kind: 'boolean-presence', vueProp: 'leftButton', figmaSlot: 'leftButton?' },
+      { kind: 'boolean-presence', vueProp: 'rightButton', figmaSlot: 'rightButton?' },
+      { kind: 'boolean-presence', vueProp: 'stepText', figmaSlot: 'hasSteps?' },
+    ],
+  },
+
+  {
+    vueName: 'HTooltip',
+    figmaKey: 'f9622a70dd776327e5d522c6e7e3ec8f9edfdd11',
+    mappingMode: 'full',
+    defaultVariant: { 'Beak position': 'Left' },
+    propMap: [
+      { kind: 'text', vueProp: 'content', figmaSlot: 'Content' },
+      { kind: 'boolean-presence', vueProp: 'shortcuts', figmaSlot: 'hasShortcut?' },
+      // Vue `placement` carries compound values (top-start, bottom-end);
+      // we strip the modifier — see tooltipBeakValue translator above.
+      { kind: 'variant', vueProp: 'placement', figmaProperty: 'Beak position', values: {
+        top: 'Top', 'top-start': 'Top', 'top-end': 'Top',
+        bottom: 'Bottom', 'bottom-start': 'Bottom', 'bottom-end': 'Bottom',
+        left: 'Left', 'left-start': 'Left', 'left-end': 'Left',
+        right: 'Right', 'right-start': 'Right', 'right-end': 'Right',
+      } },
+    ],
+  },
+
+  // ---- Layout ------------------------------------------------------------
+  {
+    vueName: 'HDivider',
+    figmaKey: 'f207e4bb1630720aa2f6f122c5ac320fbd4cafc0',
+    mappingMode: 'full',
+    defaultVariant: { Orientation: 'Horizontal', 'Compact?': 'False' },
+    propMap: [
+      { kind: 'variant', vueProp: 'orientation', figmaProperty: 'Orientation', values: ORIENTATION_VALUES },
+      { kind: 'variant', vueProp: 'compact', figmaProperty: 'Compact?', values: BOOL_VARIANT_VALUES },
+    ],
+  },
+
+  {
+    vueName: 'HAccordion',
+    figmaKey: 'bc65199a212334e550b39c79889b5301891b13f1',
+    mappingMode: 'full',
+    defaultVariant: { State: 'Default', 'isExpanded?': 'False', 'hasRightButton?': 'False', 'hasSwitch?': 'False' },
+    propMap: [
+      { kind: 'variant', vueProp: 'modelValue', figmaProperty: 'isExpanded?', values: BOOL_VARIANT_VALUES },
+      { kind: 'variant', vueProp: 'defaultExpanded', figmaProperty: 'isExpanded?', values: BOOL_VARIANT_VALUES },
+      { kind: 'boolean-presence', vueProp: 'description', figmaSlot: 'hasDescription?' },
+      { kind: 'text', vueProp: 'description', figmaSlot: '↳ Description' },
+      // hasBadge? fires when either pillIcon or pillLabel is set.
+      { kind: 'boolean-presence', vueProp: 'pillLabel', figmaSlot: 'hasBadge?' },
+      { kind: 'boolean-presence', vueProp: 'pillIcon', figmaSlot: 'hasBadge?' },
+      // hasRightButton? is the only VARIANT in HAccordion's boolean-ish surface.
+      { kind: 'presence', vueProp: 'button', figmaProperty: 'hasRightButton?', trueValue: 'True', falseValue: 'False' },
+      { kind: 'variant', vueProp: 'hasSwitch', figmaProperty: 'hasSwitch?', values: BOOL_VARIANT_VALUES },
+    ],
+  },
+
+  {
+    vueName: 'HCollapsibleSection',
+    figmaKey: '19267a632d63790319579da595bfc8dac941612b',
+    mappingMode: 'full',
+    defaultVariant: { State: 'Expanded', 'Padding size': 'M' },
+    propMap: [
+      { kind: 'variant', vueProp: 'modelValue', figmaProperty: 'State', values: { true: 'Expanded', false: 'Collapsed' } },
+      { kind: 'variant', vueProp: 'defaultExpanded', figmaProperty: 'State', values: { true: 'Expanded', false: 'Collapsed' } },
+      { kind: 'variant', vueProp: 'size', figmaProperty: 'Padding size', values: COLLAPSIBLE_PADDING_VALUES },
+      { kind: 'boolean', vueProp: 'divider', figmaSlot: 'show Divider?' },
+    ],
+  },
+
+  {
+    vueName: 'HHeroBanner',
+    figmaKey: 'edff30908558562a4cbeb5cd10ae5919ff2f436c',
+    mappingMode: 'full',
+    defaultVariant: { Direction: 'Horizontal', Color: 'White' },
+    propMap: [
+      { kind: 'text', vueProp: 'title', figmaSlot: 'Title' },
+      { kind: 'variant', vueProp: 'color', figmaProperty: 'Color', values: HERO_COLOR_VALUES },
+      { kind: 'variant', vueProp: 'direction', figmaProperty: 'Direction', values: ORIENTATION_VALUES },
+      { kind: 'boolean', vueProp: 'decoration', figmaSlot: 'Background decor?' },
+      { kind: 'boolean-presence', vueProp: 'button', figmaSlot: 'hasActions?' },
+      { kind: 'boolean-presence', vueProp: 'secondaryButton', figmaSlot: 'hasSecondaryAction?' },
+    ],
+  },
+
+  {
+    vueName: 'HFloatingToolbar',
+    figmaKey: 'afa40d3eb820a4b924c2f2b3b88b07c3421ebffb',
+    mappingMode: 'full',
+    defaultVariant: { Orientation: 'Horizontal', Theme: 'Light', 'has Text?': 'False' },
+    propMap: [
+      { kind: 'variant', vueProp: 'orientation', figmaProperty: 'Orientation', values: ORIENTATION_VALUES },
+      { kind: 'variant', vueProp: 'theme', figmaProperty: 'Theme', values: LIGHT_DARK_VALUES },
+      { kind: 'boolean', vueProp: 'draggable', figmaSlot: 'Draggable?' },
+      { kind: 'boolean', vueProp: 'closeable', figmaSlot: 'Closeable?' },
+    ],
+  },
+
+  // ---- Navigation --------------------------------------------------------
+  {
+    vueName: 'HPagination',
+    figmaKey: '8f78ba625a8fba3a523a3dce7a71d0128e370654',
+    mappingMode: 'full',
+    propMap: [
+      // Figma has no per-page TEXT slot. The booleans toggle visible elements
+      // we approximate from Vue's `max` (range select hint) and presence of
+      // info slot — out of scope for static mapping, left unmapped.
+    ],
+    notes: 'Vue surface (pages, modelValue) drives dynamic rendering with no Figma counterpart — instance shows default layout.',
+  },
+
+  {
+    vueName: 'HCopyBox',
+    figmaKey: '928f822cc894304d6c04d248f9796453e7c84b7e',
+    mappingMode: 'full',
+    defaultVariant: { Type: 'Single-line TextInput' },
+    propMap: [
+      { kind: 'variant', vueProp: 'multiline', figmaProperty: 'Type', values: COPYBOX_TYPE_VALUES },
+    ],
+    notes: 'Text content (`text` prop) renders into the input but has no Figma TEXT slot — lossy by design.',
+  },
+
+  // ---- Composite containers (use nested mappings) ------------------------
+  // HAvatarGroup: 5 nested "Avatar" instances at depth 1 — propagate size,
+  // shape to every match.
+  {
+    vueName: 'HAvatarGroup',
+    figmaKey: 'aa3a59d59210ed08512c28fe1e4e361abde4347b',
+    mappingMode: 'full',
+    propMap: [
+      { kind: 'nested-variant', vueProp: 'size', nestedLayerName: 'Avatar', figmaProperty: 'Size', values: AVATAR_SIZE_VALUES },
+      { kind: 'nested-variant', vueProp: 'shape', nestedLayerName: 'Avatar', figmaProperty: 'Shape', values: ROUND_SQUARE_VALUES },
+    ],
+    notes: 'Figma top variant `No. Avatar` caps at 4; we propagate size+shape to every nested Avatar.',
+  },
+
+  // HBreadcrumb: two nested Button instances ("Up 1 Level Item", "Current
+  // Level Item"). Figma top variant just sets visible item count.
+  {
+    vueName: 'HBreadcrumb',
+    figmaKey: '563b6f644b4706a4318f1919770b968e1cc6697a',
+    mappingMode: 'full',
+    propMap: [
+      // No Vue prop maps to top-level "No. items" — phase 3 / dom-as-truth
+      // emits one entry per visible crumb anyway. Top-level propMap is empty
+      // by design; child elements carry their own button mappings.
+    ],
+    notes: 'Per-crumb rendering happens at the DOM emit level; Figma container is left in default state.',
+  },
+
+  // HTagList: nested "#1 Tag" + "Remaining Counter" (both Tag components)
+  // share the `theme` variant. Propagate Vue tag-level theme upstream.
+  {
+    vueName: 'HTagList',
+    figmaKey: '0718b90cbb8f703b4813e2b177c284ebb3c7a5c8',
+    mappingMode: 'full',
+    propMap: [
+      // No HTagList-level Vue prop currently maps; component is a thin
+      // wrapper. Kept as full+empty so consumers know it's intentional.
+    ],
+    notes: 'HTagList is a layout wrapper; per-tag theme/state lives on the child HTag emits via DOM-as-truth.',
+  },
+]
+
+// =============================================================================
+// Registry — `default-instance` entries (instance creatable, propMap deferred)
+// =============================================================================
+
+const DEFAULT_INSTANCE_ENTRIES: ComponentMapEntry[] = [
+  // Slot-content-only — no Vue prop carries the keyboard key text.
+  { vueName: 'HShortcut', figmaKey: 'be149a1bee55643c49b50771e389314d2d9ebdae', mappingMode: 'default-instance', propMap: [], notes: 'Slot text not capturable from Vue props — phase 3 would need synthetic _textContent.' },
+
+  // Dynamic state — Vue exposes only async-derived state, no static prop.
+  { vueName: 'HCopyButton', figmaKey: '238b4dbd81aa241098e883ba9f81456637961ded', mappingMode: 'default-instance', propMap: [], notes: 'Only Figma variant is State Default/Copied — derived from runtime, not props.' },
+
+  // HSegmentedControl: items.length → No. Segments needs a phase-3 synthetic.
+  { vueName: 'HSegmentedControl', figmaKey: '907d1e1aeb9a33562d54d420fdf5355e10e06d85', mappingMode: 'default-instance', propMap: [], notes: 'No. Segments variant caps at 6 with typo "No. Segments6"; mapping items.length requires phase-3 synthetic prop.' },
+  { vueName: 'HTabs', figmaKey: 'f4feb4b9fc5a19b22fe5465c6af9192e28fe3cb3', figmaSubcomponent: 'Horizontal', mappingMode: 'default-instance', propMap: [], notes: 'No per-tab TEXT property on Figma; No. Tabs variant caps at 10.' },
+  { vueName: 'HTabs', figmaKey: 'b3cfeb3cf061d06df5bdcf512814b16a0c2b4adf', figmaSubcomponent: 'Vertical', mappingMode: 'default-instance', propMap: [], notes: 'No. Tabs variant caps at 15.' },
+
+  // Wrapper components whose Figma counterpart is at option-level — handled per-option by DOM-as-truth.
+  { vueName: 'HDropdown', figmaKey: 'c932e01d9b3ed4a7d44145c975aa79dab9a3560c', mappingMode: 'default-instance', propMap: [], notes: 'Figma "Dropdown / Option" is option-level — wrapper has no direct counterpart.' },
+  { vueName: 'HSelect', figmaKey: '39049b41c0aa20dc7491dbbf103df2e4503b9e90', figmaSubcomponent: 'Option', mappingMode: 'default-instance', propMap: [], notes: 'DOM-as-truth: open popover renders one Select/Option per visible row.' },
+
+  // INSTANCE_SWAP input-type slot strategy still open.
+  { vueName: 'HFormField', figmaKey: 'e8046dd36fd1644da161ae3bc8751403a8b9a9b5', mappingMode: 'default-instance', propMap: [], notes: 'Input Type INSTANCE_SWAP wiring deferred.' },
+
+  // HTable + HTree: prompt defaults to HTML clone per spike.
+  { vueName: 'HTable', figmaKey: '6c783ad321edf8ed7f749757f728abfa2e8b6337', mappingMode: 'default-instance', propMap: [], notes: 'Zero declared properties on Figma Table; prompt defaults to HTML clone.' },
+  { vueName: 'HTree', figmaKey: '33685bc3df4d2b76e7cb0cba3098963a88b75251', mappingMode: 'default-instance', propMap: [], notes: 'nest Level variant caps at 3 and slot system is unmappable; prompt defaults to HTML clone.' },
+]
+
+// =============================================================================
+// Registry — `fallback-only` entries (no Figma counterpart)
+// =============================================================================
+
+const FALLBACK_ONLY_ENTRIES: ComponentMapEntry[] = [
+  { vueName: 'HCodeBlock', figmaKey: '', mappingMode: 'fallback-only', propMap: [] },
+  { vueName: 'HField', figmaKey: '', mappingMode: 'fallback-only', propMap: [] },
+  { vueName: 'HFileDropZone', figmaKey: '', mappingMode: 'fallback-only', propMap: [] },
+  { vueName: 'HForm', figmaKey: '', mappingMode: 'fallback-only', propMap: [], notes: 'Composable, no UI surface.' },
+  { vueName: 'HHotspot', figmaKey: '', mappingMode: 'fallback-only', propMap: [] },
+  { vueName: 'HPill', figmaKey: '', mappingMode: 'fallback-only', propMap: [] },
+  { vueName: 'HTagInput', figmaKey: '', mappingMode: 'fallback-only', propMap: [] },
+  { vueName: 'HTextHighlight', figmaKey: '', mappingMode: 'fallback-only', propMap: [] },
+]
+
+// Suppress unused-variable lint on the helper kept for documentation.
+void tooltipBeakValue
+
+// =============================================================================
+// Aggregated registry + lookup
+// =============================================================================
+
+export const HDS_COMPONENT_MAP: readonly ComponentMapEntry[] = [
+  ...FULL_ENTRIES,
+  ...DEFAULT_INSTANCE_ENTRIES,
+  ...FALLBACK_ONLY_ENTRIES,
+]
+
+const ENTRIES_BY_VUE_NAME = new Map<string, ComponentMapEntry>()
+for (const entry of HDS_COMPONENT_MAP) {
+  if (!ENTRIES_BY_VUE_NAME.has(entry.vueName)) {
+    ENTRIES_BY_VUE_NAME.set(entry.vueName, entry)
+  }
+}
+
+/**
+ * Resolve a `MappingHint` for the source pipeline, or `null` to recurse.
+ * See ./types.ts for the MappingHint shape.
+ */
+// Some HDS exports are aliases for components defined in sub-packages.
+// At runtime `component.__name` reports the source-package name (`Icon`,
+// `Badge`), not the `H`-prefixed alias the consumer imports. Registry
+// entries use the consumer-facing name (`HIcon`, `HBadge`) for readability,
+// so we translate here. Verified by inspecting node_modules/@holistics/
+// design-system/dist/design-system.js — only these two have no `HXxx`
+// declaration in the bundle.
+const VUE_NAME_ALIASES: Record<string, string> = {
+  Icon: 'HIcon',
+  Badge: 'HBadge',
+}
+
+export function findRegisteredMapping(
+  componentName: string,
+  props: Record<string, unknown>,
+): MappingHint | null {
+  const resolvedName = VUE_NAME_ALIASES[componentName] ?? componentName
+  const entry = ENTRIES_BY_VUE_NAME.get(resolvedName)
+  if (!entry) return null
+  if (entry.mappingMode === 'fallback-only') return null
+
+  if (entry.mappingMode === 'default-instance') {
+    return {
+      figmaKey: entry.figmaKey,
+      mode: 'default-instance',
+      coverage: 'partial',
+      unmappedProps: Object.keys(props),
+    }
+  }
+
+  // HIcon sentinel — figmaKey resolved per-name via HDS_ICON_LIBRARY.
+  // size prop maps to a pixel size we apply via instance.resize() in the
+  // plugin (HDS icon components are published at a single intrinsic size;
+  // there's no Figma Size variant to set).
+  if (entry.figmaKey === '__icon_by_name__') {
+    const name = typeof props.name === 'string' ? props.name : null
+    if (!name) return null
+    const iconKey = HDS_ICON_LIBRARY[name]
+    if (!iconKey) return null
+    const sizeValue = typeof props.size === 'string' ? props.size : 'md'
+    const px = HDS_ICON_SIZE_PX[sizeValue] ?? 16
+    return {
+      figmaKey: iconKey,
+      mode: 'full',
+      coverage: 'full',
+      instanceSize: { w: px, h: px },
+    }
+  }
+
+  // Standard `full` resolution.
+  const variantOverrides: Record<string, string> = entry.defaultVariant ? { ...entry.defaultVariant } : {}
+  const slotOverrides: Record<string, SlotOverride> = {}
+  const nestedByLayer = new Map<string, NestedOverride>()
+  const handledVueProps = new Set<string>()
+
+  function getOrCreateNested(layerName: string): NestedOverride {
+    let n = nestedByLayer.get(layerName)
+    if (!n) {
+      n = { layerName, variantOverrides: {}, slotOverrides: {} }
+      nestedByLayer.set(layerName, n)
+    }
+    return n
+  }
+
+  for (const mapping of entry.propMap) {
+    const value = props[mapping.vueProp]
+    handledVueProps.add(mapping.vueProp)
+
+    switch (mapping.kind) {
+      case 'variant': {
+        if (value === undefined) break
+        const lookupKey = String(value)
+        const resolved = mapping.values?.[lookupKey] ?? lookupKey
+        variantOverrides[mapping.figmaProperty] = resolved
+        break
+      }
+      case 'text': {
+        if (value === undefined || value === null) break
+        const str = String(value)
+        if (str.length === 0) break
+        slotOverrides[mapping.figmaSlot] = { type: 'text', value: str }
+        break
+      }
+      case 'boolean': {
+        if (typeof value !== 'boolean') break
+        slotOverrides[mapping.figmaSlot] = { type: 'boolean', value }
+        break
+      }
+      case 'presence': {
+        // Only fire when the Vue prop was explicitly passed — avoids
+        // earlier-mapping wins being overwritten when a later mapping's
+        // value is simply absent. defaultVariant covers the all-absent case.
+        if (value === undefined) break
+        variantOverrides[mapping.figmaProperty] = isPresent(value)
+          ? mapping.trueValue
+          : mapping.falseValue
+        break
+      }
+      case 'boolean-presence': {
+        // BOOLEAN slot toggled by presence — emitted to slotOverrides so the
+        // plugin can resolve the runtime '#NN:NN' suffix via slotMap.
+        if (value === undefined) break
+        slotOverrides[mapping.figmaSlot] = { type: 'boolean', value: isPresent(value) }
+        break
+      }
+      case 'icon-swap': {
+        if (typeof value !== 'string' || value.length === 0) break
+        const iconKey = mapping.iconLibraryKeyByName[value]
+        if (!iconKey) break
+        slotOverrides[mapping.figmaSlot] = { type: 'instance-swap', figmaKey: iconKey }
+        break
+      }
+      case 'nested-variant': {
+        if (value === undefined) break
+        const lookupKey = String(value)
+        const resolved = mapping.values?.[lookupKey] ?? lookupKey
+        const nested = getOrCreateNested(mapping.nestedLayerName)
+        nested.variantOverrides![mapping.figmaProperty] = resolved
+        break
+      }
+      case 'nested-text': {
+        if (value === undefined || value === null) break
+        const str = String(value)
+        if (str.length === 0) break
+        const nested = getOrCreateNested(mapping.nestedLayerName)
+        nested.slotOverrides![mapping.figmaSlot] = { type: 'text', value: str }
+        break
+      }
+      case 'nested-icon-swap': {
+        if (typeof value !== 'string' || value.length === 0) break
+        const iconKey = mapping.iconLibraryKeyByName[value]
+        if (!iconKey) break
+        const nested = getOrCreateNested(mapping.nestedLayerName)
+        nested.slotOverrides![mapping.figmaSlot] = { type: 'instance-swap', figmaKey: iconKey }
+        break
+      }
+    }
+  }
+
+  const unmappedProps = Object.keys(props).filter((p) => !handledVueProps.has(p))
+  const coverage: 'full' | 'partial' = unmappedProps.length === 0 ? 'full' : 'partial'
+
+  const nestedOverrides = [...nestedByLayer.values()].filter(
+    (n) => Object.keys(n.variantOverrides ?? {}).length > 0 || Object.keys(n.slotOverrides ?? {}).length > 0,
+  )
+
+  const hint: MappingHint = {
+    figmaKey: entry.figmaKey,
+    mode: 'full',
+    coverage,
+    variantOverrides,
+    slotOverrides,
+    unmappedProps,
+  }
+  if (nestedOverrides.length > 0) hint.nestedOverrides = nestedOverrides
+  return hint
+}
+
+function isPresent(value: unknown): boolean {
+  if (value === undefined || value === null) return false
+  if (value === false) return false
+  // Empty arrays mean "no items provided" (e.g. shortcuts: []) — treat as absent.
+  if (Array.isArray(value) && value.length === 0) return false
+  // Empty string IS present: matches Vue/HTML's bare boolean attribute idiom.
+  //   <HSelect refreshable />     → vnode.props.refreshable === ''
+  //   <HSelect :refreshable="''" /> → same
+  // Both forms mean "this prop was passed", so the BOOLEAN slot should flip.
+  // Text mappings have their own zero-length check that still skips empty
+  // strings, so this only changes presence semantics.
+  return true
+}

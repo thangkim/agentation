@@ -258,3 +258,78 @@ export function detectComponent(
     slotText: extractDefaultSlotText(instance),
   }
 }
+
+// -----------------------------------------------------------------------------
+// Component chain WITH per-level props — needed by the figma-export walker so
+// when the leaf component isn't registered (e.g. HSelectTrigger), the walker
+// can fall back to a registered ancestor (HSelect) using THAT ancestor's own
+// Vue props instead of the leaf's. The leaf's render-time props (`underline`,
+// `refreshable`) typically don't line up with the public wrapper's API
+// (`theme`, `refreshFn`), so reusing leaf props at the wrapper level loses
+// most of the mapping.
+// -----------------------------------------------------------------------------
+
+export type ComponentChainEntry = {
+  name: string
+  props: Record<string, unknown>
+  slotText?: string
+}
+
+const MAX_CHAIN_DEPTH = 12
+
+function extractPropsFromInstance(instance: any): Record<string, unknown> {
+  try {
+    const vnodeProps = instance?.vnode?.props
+    if (!vnodeProps || typeof vnodeProps !== 'object') return {}
+    const result: Record<string, unknown> = {}
+    let count = 0
+    for (const rawKey of Object.keys(vnodeProps)) {
+      if (count >= MAX_PROPS) break
+      if (isInternalKey(rawKey)) continue
+      if (VNODE_BUILTIN_KEYS.has(rawKey)) continue
+      if (isEventKey(rawKey)) continue
+      const key = camelize(rawKey)
+      const raw = unwrapRef(vnodeProps[rawKey])
+      // Functions can't be serialized but their presence matters for
+      // boolean-presence mappings (HSelect.refreshFn -> isRefreshable?,
+      // HButton.onClick handlers, etc.). Preserve them as a `true` sentinel
+      // so isPresent() flips the corresponding Figma BOOLEAN slot.
+      const value = typeof raw === 'function'
+        ? true
+        : serializeValue(raw, 0)
+      if (value !== undefined) {
+        result[key] = value
+        count++
+      }
+    }
+    return result
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * Return the Vue component chain from leaf to root for `element`, each entry
+ * carrying its own props (extracted from that instance's vnode), not the
+ * leaf's. Filters out unnamed/minified internal components.
+ */
+export function detectComponentChain(element: HTMLElement): ComponentChainEntry[] {
+  const leaf = getInstance(element)
+  if (!leaf) return []
+  const out: ComponentChainEntry[] = []
+  let current: any = leaf
+  let depth = 0
+  while (current && depth < MAX_CHAIN_DEPTH) {
+    const name = getInstanceTypeName(current)
+    if (name && !name.startsWith('_') && name !== 'index') {
+      out.push({
+        name,
+        props: extractPropsFromInstance(current),
+        slotText: extractDefaultSlotText(current),
+      })
+    }
+    current = current.parent
+    depth++
+  }
+  return out
+}

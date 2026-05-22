@@ -1,0 +1,624 @@
+// =============================================================================
+// Figma export — DOM walker
+//
+// Walks the DOM subtree under a root element and produces a FigmaExportNode
+// tree. Reads getComputedStyle exactly once per element and yields every 100
+// nodes via requestAnimationFrame to keep the main thread responsive.
+//
+// Sealing rule: when findRegisteredMapping returns a MappingHint, the node
+// gets mapping set and children is left empty — no recursion into that subtree.
+//
+// Infrastructure denylist: any element inside data-agentation-root, -shield,
+// -context-menu, -feedback-toolbar, _core/ marker elements is skipped.
+// =============================================================================
+
+import type { FigmaExportNode, ComputedStyles, BoxSides, TokenRef, MappingHint } from './types'
+import { FIGMA_EXPORT_LIMITS } from './limits'
+import { findRegisteredMapping, HDS_COMPONENT_MAP } from './hds-component-map'
+import { detectComponentChain, type ComponentChainEntry } from '../handoff/component-detection'
+import { recognizeSemanticTokens } from '../handoff/design-system-context'
+import { TAILWIND_TO_FIGMA_TOKEN_NAME } from './tailwind-to-figma-token-name'
+
+// ---------------------------------------------------------------------------
+// Options
+// ---------------------------------------------------------------------------
+
+export type WalkOptions = {
+  /** When true, capture direct text node content (PII gate). Default false. */
+  includeTextContent?: boolean
+  /**
+   * When true, capture inline SVG markup. Same PII boundary as textContent.
+   * Default false.
+   */
+  includeSvgSource?: boolean
+  /** Override node counter (shared state for multi-root export). Internal. */
+  _counter?: { count: number }
+}
+
+export type WalkResult =
+  | { ok: true; root: FigmaExportNode; nodeCount: number }
+  | { ok: false; reason: string; nodeCount: number }
+
+// ---------------------------------------------------------------------------
+// Infrastructure denylist
+// ---------------------------------------------------------------------------
+
+const DENYLIST_ATTRS = [
+  '[data-agentation-root]',
+  '[data-agentation-shield]',
+  '[data-agentation-context-menu]',
+  '[data-feedback-toolbar]',
+  '[data-annotation-marker]',
+  '[data-annotation-popup]',
+  '[data-control-panel]',
+  '[data-control-panel-dropdown]',
+]
+
+function isDenylisted(el: Element): boolean {
+  for (const attr of DENYLIST_ATTRS) {
+    if (el.closest(attr)) return true
+  }
+  return false
+}
+
+// ---------------------------------------------------------------------------
+// Style extraction — getComputedStyle called exactly once per element
+// ---------------------------------------------------------------------------
+
+function pxVal(raw: string): number {
+  const n = parseFloat(raw)
+  return Number.isFinite(n) ? n : 0
+}
+
+function sides4(
+  s: CSSStyleDeclaration,
+  top: string,
+  right: string,
+  bottom: string,
+  left: string,
+): BoxSides<number> {
+  return {
+    top: pxVal(s.getPropertyValue(top)),
+    right: pxVal(s.getPropertyValue(right)),
+    bottom: pxVal(s.getPropertyValue(bottom)),
+    left: pxVal(s.getPropertyValue(left)),
+  }
+}
+
+function extractComputedStyles(el: HTMLElement, styles: CSSStyleDeclaration): ComputedStyles {
+  const display = styles.display
+  const lineHeightRaw = styles.lineHeight
+  const lineHeight: ComputedStyles['lineHeight'] =
+    lineHeightRaw === 'normal' ? 'normal' : pxVal(lineHeightRaw)
+
+  const zIndexRaw = styles.zIndex
+  const zIndex = zIndexRaw && zIndexRaw !== 'auto' ? parseInt(zIndexRaw, 10) : undefined
+
+  const transformRaw = styles.transform
+  const transform = transformRaw && transformRaw !== 'none' ? transformRaw : undefined
+
+  const bgImage = styles.backgroundImage
+  const backgroundImage = bgImage && bgImage !== 'none' ? bgImage : undefined
+
+  const filterRaw = styles.filter
+  const filter = filterRaw && filterRaw !== 'none' ? filterRaw : undefined
+
+  const backdropRaw = styles.backdropFilter
+  const backdropFilter = backdropRaw && backdropRaw !== 'none' ? backdropRaw : undefined
+
+  const boxShadowRaw = styles.boxShadow
+
+  // Flex only when display is flex or inline-flex
+  const isFlex = display === 'flex' || display === 'inline-flex'
+
+  return {
+    display,
+    position: styles.position,
+    ...(isFlex && {
+      flexDirection: styles.flexDirection || undefined,
+      justifyContent: styles.justifyContent || undefined,
+      alignItems: styles.alignItems || undefined,
+      alignContent: styles.alignContent || undefined,
+      flexWrap: styles.flexWrap || undefined,
+      gap: pxVal(styles.gap) || undefined,
+      rowGap: pxVal(styles.rowGap) || undefined,
+      columnGap: pxVal(styles.columnGap) || undefined,
+    }),
+    padding: sides4(styles, 'padding-top', 'padding-right', 'padding-bottom', 'padding-left'),
+    margin: sides4(styles, 'margin-top', 'margin-right', 'margin-bottom', 'margin-left'),
+    border: {
+      width: sides4(
+        styles,
+        'border-top-width',
+        'border-right-width',
+        'border-bottom-width',
+        'border-left-width',
+      ),
+      color: styles.borderColor,
+      style: styles.borderStyle,
+    },
+    borderRadius: {
+      tl: pxVal(styles.borderTopLeftRadius),
+      tr: pxVal(styles.borderTopRightRadius),
+      br: pxVal(styles.borderBottomRightRadius),
+      bl: pxVal(styles.borderBottomLeftRadius),
+    },
+    backgroundColor: styles.backgroundColor,
+    ...(backgroundImage && { backgroundImage }),
+    color: styles.color,
+    fontFamily: styles.fontFamily,
+    fontSize: pxVal(styles.fontSize),
+    fontWeight: pxVal(styles.fontWeight) || 400,
+    lineHeight,
+    letterSpacing: pxVal(styles.letterSpacing),
+    textAlign: styles.textAlign,
+    textTransform: styles.textTransform,
+    textDecoration: styles.textDecoration,
+    opacity: parseFloat(styles.opacity) || 1,
+    boxShadow: boxShadowRaw || 'none',
+    ...(filter && { filter }),
+    ...(backdropFilter && { backdropFilter }),
+    overflow: styles.overflow,
+    ...(transform && { transform }),
+    ...(zIndex !== undefined && !isNaN(zIndex) && { zIndex }),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Text content — direct text nodes only (no descendent element text)
+// ---------------------------------------------------------------------------
+
+function extractDirectText(el: Element): string | undefined {
+  const parts: string[] = []
+  for (const node of Array.from(el.childNodes)) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const t = (node.textContent ?? '').trim()
+      if (t) parts.push(t)
+    }
+  }
+  const result = parts.join(' ').trim()
+  if (!result) return undefined
+  if (result.length > FIGMA_EXPORT_LIMITS.textMax) {
+    return result.slice(0, FIGMA_EXPORT_LIMITS.textMax - 1) + '…'
+  }
+  return result
+}
+
+// ---------------------------------------------------------------------------
+// SVG fetch with same-origin proxy fallback
+// ---------------------------------------------------------------------------
+
+async function fetchSvgWithFallback(src: string): Promise<string | null> {
+  // Direct fetch first — fastest path, no proxy hop, works when the CDN
+  // returns Access-Control-Allow-Origin.
+  try {
+    const direct = await fetch(src)
+    if (direct.ok) {
+      const text = await direct.text()
+      if (/<svg[\s>]/i.test(text.slice(0, 2048))) {
+        console.info(`[figma-export] inlined SVG ${src} via direct fetch (${text.length} bytes)`)
+        return text
+      }
+    }
+  } catch { /* CORS / network — fall through */ }
+
+  // Proxy fallback — Nuxt server route at /api/figma-svg-proxy refetches
+  // server-side and returns the XML with permissive CORS. Same-origin, so
+  // no CORS dance needed from the browser.
+  try {
+    const proxyUrl = `/api/figma-svg-proxy?url=${encodeURIComponent(src)}`
+    const viaProxy = await fetch(proxyUrl)
+    if (viaProxy.ok) {
+      const text = await viaProxy.text()
+      if (/<svg[\s>]/i.test(text.slice(0, 2048))) {
+        console.info(`[figma-export] inlined SVG ${src} via proxy (${text.length} bytes)`)
+        return text
+      }
+      console.warn(`[figma-export] proxy returned non-SVG body for ${src}`)
+    } else {
+      console.warn(`[figma-export] proxy returned ${viaProxy.status} for ${src}`)
+    }
+  } catch (err) {
+    console.warn(`[figma-export] proxy fetch errored for ${src}:`, err)
+  }
+
+  return null
+}
+
+// ---------------------------------------------------------------------------
+// Token detection
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Component mapping resolution
+//
+// Two enrichments on top of the raw `detectComponent` + `findRegisteredMapping`
+// pair:
+//
+// 1. **Slot text injection.** `<HButton>Save</HButton>` carries the label as
+//    slot content, not a `label` prop. The default-slot text is detected and
+//    spliced into whichever vueProp the registry's first `text` mapping
+//    expects (e.g. HButton's `label`). Without this, slot-style usage renders
+//    with empty Figma text slots.
+//
+// 2. **Ancestor climb for unmapped leaves.** Many HDS wrappers expose a sub-
+//    component as the leaf Vue component for a shared DOM root (HSelectTrigger
+//    inside HSelect, HSelectOptionLabel inside HSelect's value display, etc.).
+//    The sub-component isn't registered, but its parent is. The walker climbs
+//    the Vue ancestor chain on the same el and tries each named ancestor with
+//    the leaf's props — usually those props line up enough for the registry
+//    to produce at least a partial mapping.
+// ---------------------------------------------------------------------------
+
+type ResolvedComponent = {
+  name: string
+  props: Record<string, unknown>
+  mapping: MappingHint | undefined
+}
+
+function enrichPropsWithSlotText(entry: ComponentChainEntry): Record<string, unknown> {
+  const props: Record<string, unknown> = { ...entry.props }
+
+  // Default-slot text fallback for components whose label is passed via slot
+  // instead of a prop (e.g. `<HButton>Save</HButton>`).
+  if (entry.slotText) {
+    const registryEntry = HDS_COMPONENT_MAP.find(
+      e => e.vueName === entry.name && e.mappingMode === 'full',
+    )
+    if (registryEntry) {
+      const textMapping = registryEntry.propMap.find(m => m.kind === 'text')
+      if (textMapping && props[textMapping.vueProp] === undefined) {
+        props[textMapping.vueProp] = entry.slotText
+      }
+    }
+  }
+
+  // HSelect: derive the selected option's label so the Figma `Value` slot
+  // shows the user-facing text (and `State` flips to `Selected`) instead of
+  // sitting at the default placeholder. The registry consumes this via a
+  // synthetic `_resolvedValue` prop.
+  if (entry.name === 'HSelect') {
+    const modelValue = props.modelValue
+    const options = props.options
+    if (modelValue !== undefined && Array.isArray(options)) {
+      const match = options.find(
+        (o): o is { value: unknown; label?: unknown } =>
+          !!o && typeof o === 'object' && 'value' in (o as object) &&
+          (o as { value: unknown }).value === modelValue,
+      )
+      if (match && typeof match.label === 'string') {
+        props._resolvedValue = match.label
+      }
+    }
+  }
+
+  return props
+}
+
+function resolveComponent(el: HTMLElement): ResolvedComponent | undefined {
+  const chain = detectComponentChain(el)
+  if (chain.length === 0) return undefined
+
+  // Try each level from leaf to root. Each level uses its OWN extracted Vue
+  // props — HSelectTrigger's `underline: false` is different from HSelect's
+  // `theme: 'underline'`, so reusing leaf props at the wrapper level would
+  // produce mostly-empty mappings.
+  for (const entry of chain) {
+    const enriched = enrichPropsWithSlotText(entry)
+    const mapping = findRegisteredMapping(entry.name, enriched)
+    if (mapping) {
+      return { name: entry.name, props: enriched, mapping }
+    }
+  }
+
+  // Nothing in the chain matched a registered component — keep the leaf's
+  // identity so the packet still carries the Vue name (helpful for debugging).
+  const leaf = chain[0]
+  return {
+    name: leaf.name,
+    props: enrichPropsWithSlotText(leaf),
+    mapping: undefined,
+  }
+}
+
+function extractTokens(el: HTMLElement): TokenRef[] | undefined {
+  const classList = Array.from(el.classList)
+  if (!classList.length) return undefined
+  const tokens = recognizeSemanticTokens(classList)
+  if (!tokens.length) return undefined
+  // Figma export captures the currently-rendered state. Modifier-prefixed
+  // utilities (`hover:bg-hover`, `md:text-default`, `dark:border-strong`, …)
+  // describe styles that may not be active right now — binding them would
+  // mis-style static nodes. The recognizer still emits them because the
+  // engineer-facing handoff uses that info; we just drop them here.
+  const staticOnly = tokens.filter(t => !t.class.includes(':'))
+  if (!staticOnly.length) return undefined
+  // Translate Tailwind class names → canonical Figma Variable paths so the
+  // packet reads naturally next to Figma's own variable picker
+  // (`text-weak` → `text/weak`). Tokens without a known Figma counterpart
+  // (typography utilities, shadow utilities, custom roots) keep their
+  // original class name — the plugin's style-binder maps those by Tailwind
+  // class directly.
+  return staticOnly.map(t => ({
+    cssProperty: t.cssProperty,
+    tokenName: TAILWIND_TO_FIGMA_TOKEN_NAME[t.tokenName] ?? t.tokenName,
+  }))
+}
+
+// ---------------------------------------------------------------------------
+// Node counter — shared mutable counter for async walker
+// ---------------------------------------------------------------------------
+
+let _nodeId = 0
+function nextNodeId(): string {
+  return `n${++_nodeId}`
+}
+
+// ---------------------------------------------------------------------------
+// Core recursive walker
+// ---------------------------------------------------------------------------
+
+async function walkNode(
+  el: HTMLElement,
+  parentRect: { left: number; top: number },
+  depth: number,
+  opts: WalkOptions,
+  counter: { count: number },
+): Promise<FigmaExportNode | null> {
+  // Depth guard
+  if (depth > FIGMA_EXPORT_LIMITS.depthMax) return null
+
+  // Node count guard
+  if (counter.count >= FIGMA_EXPORT_LIMITS.nodesMax) return null
+
+  counter.count++
+
+  // Yield every 100 nodes to avoid blocking the main thread
+  if (counter.count % 100 === 0) {
+    await new Promise<void>(r => requestAnimationFrame(() => r()))
+  }
+
+  // Read computed style once
+  const styles = window.getComputedStyle(el)
+  const rect = el.getBoundingClientRect()
+
+  // Rect is PARENT-relative so Figma can set child.x/y directly without
+  // double-applying the parent's offset. Figma frames are parent-relative.
+  const nodeRect = {
+    x: Math.round(rect.left - parentRect.left),
+    y: Math.round(rect.top - parentRect.top),
+    w: Math.round(rect.width),
+    h: Math.round(rect.height),
+  }
+
+  const tokens = extractTokens(el)
+  const resolved = resolveComponent(el)
+  const vueComponent = resolved
+    ? { name: resolved.name, props: resolved.props }
+    : undefined
+  const mapping = resolved?.mapping
+
+  // Skip computed extraction for always-instance mapped nodes (full + full):
+  // the plugin renders those as Figma component instances and never reads
+  // computed styles. Other nodes — unmapped, partial coverage, default-
+  // instance mode — still need computed for the HTML-clone fallback path.
+  const skipComputed =
+    mapping !== undefined &&
+    mapping.mode === 'full' &&
+    mapping.coverage === 'full'
+  const computed = skipComputed ? undefined : extractComputedStyles(el, styles)
+
+  const node: FigmaExportNode = {
+    id: nextNodeId(),
+    tag: el.tagName.toLowerCase(),
+    rect: nodeRect,
+    ...(computed && { computed }),
+    ...(tokens && { tokens }),
+    ...(vueComponent && { vueComponent }),
+    ...(mapping && { mapping }),
+    children: [],
+  }
+
+  // Text content (PII gate)
+  if (opts.includeTextContent) {
+    const text = extractDirectText(el)
+    if (text) node.text = text
+  }
+
+  // Inline SVG source (structural, not PII — but gated the same way)
+  if (opts.includeSvgSource && el.tagName.toLowerCase() === 'svg') {
+    const src = el.outerHTML
+    if (src.length <= FIGMA_EXPORT_LIMITS.svgMax) {
+      node.svgSource = src
+    }
+  }
+
+  // Image src — cheap to capture, lets the destination renderer show a
+  // labelled placeholder or attempt its own fetch. No PII gate since the URL
+  // itself isn't sensitive (the rendered pixels would be, but those need a
+  // separate fetch step we don't perform here).
+  if (el.tagName.toLowerCase() === 'img') {
+    const src = (el as HTMLImageElement).src
+    if (src && !src.startsWith('data:')) {
+      node.imageSrc = src
+      // For SVG URLs, fetch the XML so the destination can render via
+      // createNodeFromSvg (vectors stay editable, no raster fallback).
+      // Strategy:
+      //   1. Try a direct browser fetch — works when the CDN sets CORS.
+      //   2. Fall back to the same-origin Nuxt proxy at
+      //      /api/figma-svg-proxy?url=... which refetches server-side.
+      // Skips silently if both fail; the plugin then shows a labelled
+      // placeholder so designers know which assets need attention.
+      if (/\.svg($|\?)/i.test(src)) {
+        const xml = await fetchSvgWithFallback(src)
+        if (xml && xml.length <= FIGMA_EXPORT_LIMITS.svgMax) {
+          node.svgSource = xml
+        }
+      }
+    }
+  }
+
+  // Mapped components are SEALED — no recursion
+  if (mapping) {
+    return node
+  }
+
+  // Recurse into children — pass THIS node's absolute rect so each child's
+  // nodeRect comes out parent-relative.
+  const thisAbsRect = { left: rect.left, top: rect.top }
+  const children: FigmaExportNode[] = []
+  for (const child of Array.from(el.children) as HTMLElement[]) {
+    // Skip denylist subtrees
+    if (isDenylisted(child)) continue
+    // Skip non-element children handled by tag recursion
+    if (!(child instanceof HTMLElement)) continue
+
+    const childNode = await walkNode(child, thisAbsRect, depth + 1, opts, counter)
+    if (childNode) children.push(childNode)
+
+    // Stop if node cap reached
+    if (counter.count >= FIGMA_EXPORT_LIMITS.nodesMax) break
+  }
+
+  node.children = children
+  return node
+}
+
+// ---------------------------------------------------------------------------
+// Public: walk a single root element
+// ---------------------------------------------------------------------------
+
+export async function walkDom(root: HTMLElement, opts: WalkOptions = {}): Promise<WalkResult> {
+  const counter = opts._counter ?? { count: 0 }
+
+  // Skip denylist at root
+  if (isDenylisted(root)) {
+    return { ok: false, reason: 'Root element is inside agentation infrastructure', nodeCount: 0 }
+  }
+
+  const rootRect = root.getBoundingClientRect()
+
+  // Root's parent is conceptually the packet origin (0, 0) — feed its own
+  // rect so the root node ends up at (0, 0) in its own coordinate space.
+  const rootParent = { left: rootRect.left, top: rootRect.top }
+  const rootNode = await walkNode(root, rootParent, 1, opts, counter)
+  if (!rootNode) {
+    // Hit depth or node cap immediately
+    return {
+      ok: false,
+      reason: counter.count >= FIGMA_EXPORT_LIMITS.nodesMax
+        ? `Walk truncated: hit node limit (${FIGMA_EXPORT_LIMITS.nodesMax})`
+        : `Walk truncated: exceeded depth limit (${FIGMA_EXPORT_LIMITS.depthMax})`,
+      nodeCount: counter.count,
+    }
+  }
+
+  if (counter.count >= FIGMA_EXPORT_LIMITS.nodesMax) {
+    return {
+      ok: false,
+      reason: `Walk truncated at ${counter.count} nodes (limit ${FIGMA_EXPORT_LIMITS.nodesMax}). Export a smaller subtree.`,
+      nodeCount: counter.count,
+    }
+  }
+
+  return { ok: true, root: rootNode, nodeCount: counter.count }
+}
+
+// ---------------------------------------------------------------------------
+// Public: wrap multiple roots in a synthetic root node
+// ---------------------------------------------------------------------------
+
+export async function walkMultipleRoots(
+  roots: HTMLElement[],
+  opts: WalkOptions = {},
+): Promise<WalkResult> {
+  if (roots.length === 0) {
+    return { ok: false, reason: 'No roots provided', nodeCount: 0 }
+  }
+  if (roots.length === 1) {
+    return walkDom(roots[0], opts)
+  }
+
+  // Compute bounding box encompassing all roots
+  const allRects = roots.map(r => r.getBoundingClientRect())
+  const minLeft = Math.min(...allRects.map(r => r.left))
+  const minTop = Math.min(...allRects.map(r => r.top))
+  const maxRight = Math.max(...allRects.map(r => r.right))
+  const maxBottom = Math.max(...allRects.map(r => r.bottom))
+
+  const syntheticRootRect: DOMRect = {
+    left: minLeft,
+    top: minTop,
+    right: maxRight,
+    bottom: maxBottom,
+    width: maxRight - minLeft,
+    height: maxBottom - minTop,
+    x: minLeft,
+    y: minTop,
+    toJSON: () => ({}),
+  }
+
+  const counter = { count: 0 }
+  counter.count++ // count the synthetic root itself
+
+  const children: FigmaExportNode[] = []
+  const syntheticParent = { left: syntheticRootRect.left, top: syntheticRootRect.top }
+  for (const root of roots) {
+    if (isDenylisted(root)) continue
+    const child = await walkNode(root, syntheticParent, 2, { ...opts, _counter: counter }, counter)
+    if (child) children.push(child)
+    if (counter.count >= FIGMA_EXPORT_LIMITS.nodesMax) break
+  }
+
+  const syntheticRoot: FigmaExportNode = {
+    id: nextNodeId(),
+    tag: 'div',
+    rect: {
+      x: 0,
+      y: 0,
+      w: Math.round(syntheticRootRect.width),
+      h: Math.round(syntheticRootRect.height),
+    },
+    computed: makeSyntheticComputedStyles(),
+    children,
+  }
+
+  if (counter.count >= FIGMA_EXPORT_LIMITS.nodesMax) {
+    return {
+      ok: false,
+      reason: `Walk truncated at ${counter.count} nodes (limit ${FIGMA_EXPORT_LIMITS.nodesMax}). Export a smaller selection.`,
+      nodeCount: counter.count,
+    }
+  }
+
+  return { ok: true, root: syntheticRoot, nodeCount: counter.count }
+}
+
+// ---------------------------------------------------------------------------
+// Minimal computed styles for the synthetic container
+// ---------------------------------------------------------------------------
+
+function makeSyntheticComputedStyles(): ComputedStyles {
+  const zero4: BoxSides<number> = { top: 0, right: 0, bottom: 0, left: 0 }
+  return {
+    display: 'block',
+    position: 'relative',
+    padding: zero4,
+    margin: zero4,
+    border: { width: zero4, color: 'transparent', style: 'none' },
+    borderRadius: { tl: 0, tr: 0, br: 0, bl: 0 },
+    backgroundColor: 'transparent',
+    color: 'inherit',
+    fontFamily: 'inherit',
+    fontSize: 16,
+    fontWeight: 400,
+    lineHeight: 'normal',
+    letterSpacing: 0,
+    textAlign: 'start',
+    textTransform: 'none',
+    textDecoration: 'none',
+    opacity: 1,
+    boxShadow: 'none',
+    overflow: 'visible',
+  }
+}

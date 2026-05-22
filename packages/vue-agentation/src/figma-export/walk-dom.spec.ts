@@ -1,0 +1,171 @@
+// @vitest-environment jsdom
+// =============================================================================
+// DOM walker — fixtures cover: nested layout, text node, denylisted subtree,
+// depth/node caps, and the multi-root synthetic wrapper.
+//
+// Fixtures are built programmatically (createElement) — no innerHTML — so the
+// security linter is happy and the construction stays explicit.
+// =============================================================================
+
+import { describe, it, expect, beforeEach } from 'vitest'
+import { walkDom, walkMultipleRoots } from './walk-dom'
+import { FIGMA_EXPORT_LIMITS } from './limits'
+
+beforeEach(() => {
+  while (document.body.firstChild) document.body.removeChild(document.body.firstChild)
+})
+
+function el(tag: string, opts: { text?: string; attrs?: Record<string, string>; children?: HTMLElement[] } = {}): HTMLElement {
+  const node = document.createElement(tag)
+  if (opts.attrs) {
+    for (const [k, v] of Object.entries(opts.attrs)) node.setAttribute(k, v)
+  }
+  if (opts.text !== undefined) node.appendChild(document.createTextNode(opts.text))
+  if (opts.children) {
+    for (const child of opts.children) node.appendChild(child)
+  }
+  document.body.appendChild(node)
+  return node
+}
+
+function attach(node: HTMLElement): HTMLElement {
+  document.body.appendChild(node)
+  return node
+}
+
+describe('walkDom — basic traversal', () => {
+  it('produces a single FigmaExportNode for a leaf element', async () => {
+    const target = el('div')
+    const result = await walkDom(target)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.tag).toBe('div')
+    expect(result.root.children).toEqual([])
+    expect(result.nodeCount).toBe(1)
+  })
+
+  it('recurses into nested children and records tags', async () => {
+    const h1 = document.createElement('h1')
+    h1.appendChild(document.createTextNode('Title'))
+    const p = document.createElement('p')
+    p.appendChild(document.createTextNode('Body'))
+    const section = el('section', { children: [h1, p] })
+
+    const result = await walkDom(section)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.tag).toBe('section')
+    expect(result.root.children.map(c => c.tag)).toEqual(['h1', 'p'])
+    expect(result.nodeCount).toBe(3)
+  })
+
+  it('only captures direct text content when includeTextContent is on', async () => {
+    const button = el('button', { text: 'Save' })
+
+    const off = await walkDom(button)
+    expect(off.ok).toBe(true)
+    if (off.ok) expect(off.root.text).toBeUndefined()
+
+    const on = await walkDom(button, { includeTextContent: true })
+    expect(on.ok).toBe(true)
+    if (on.ok) expect(on.root.text).toBe('Save')
+  })
+})
+
+describe('walkDom — denylist', () => {
+  it('refuses to walk a root inside agentation infrastructure', async () => {
+    const inner = document.createElement('span')
+    const mid = document.createElement('div')
+    mid.appendChild(inner)
+    el('div', { attrs: { 'data-agentation-root': '' }, children: [mid] })
+
+    const result = await walkDom(inner)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.reason).toContain('agentation infrastructure')
+  })
+
+  it('skips denylisted subtrees mid-walk but keeps siblings', async () => {
+    const kept1 = document.createElement('p')
+    kept1.appendChild(document.createTextNode('kept'))
+    const toolbar = document.createElement('div')
+    toolbar.setAttribute('data-feedback-toolbar', '')
+    toolbar.appendChild(document.createElement('button'))
+    const kept2 = document.createElement('p')
+    kept2.appendChild(document.createTextNode('also kept'))
+
+    const section = el('section', { children: [kept1, toolbar, kept2] })
+
+    const result = await walkDom(section)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.children.map(c => c.tag)).toEqual(['p', 'p'])
+    expect(result.nodeCount).toBe(3)
+  })
+})
+
+describe('walkDom — limits', () => {
+  it('stops recursing once nodesMax is exhausted', async () => {
+    const wrapper = document.createElement('div')
+    for (let i = 0; i < FIGMA_EXPORT_LIMITS.nodesMax + 50; i++) {
+      wrapper.appendChild(document.createElement('span'))
+    }
+    attach(wrapper)
+
+    const result = await walkDom(wrapper)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.reason).toMatch(/node limit|nodes/i)
+    expect(result.nodeCount).toBeGreaterThanOrEqual(FIGMA_EXPORT_LIMITS.nodesMax)
+  }, 10_000)
+
+  it('truncates long direct text to textMax with an ellipsis marker', async () => {
+    const long = 'a'.repeat(FIGMA_EXPORT_LIMITS.textMax + 50)
+    const p = el('p', { text: long })
+
+    const result = await walkDom(p, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.text).toBeDefined()
+    expect(result.root.text!.length).toBe(FIGMA_EXPORT_LIMITS.textMax)
+    expect(result.root.text!.endsWith('…')).toBe(true)
+  })
+})
+
+describe('walkMultipleRoots — synthetic wrapper', () => {
+  it('returns walkDom directly when only one root is supplied', async () => {
+    const child = document.createElement('span')
+    const wrapper = el('div', { children: [child] })
+
+    const result = await walkMultipleRoots([wrapper])
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.tag).toBe('div')
+    expect(result.root.children).toHaveLength(1)
+  })
+
+  it('wraps multiple roots in a synthetic div container', async () => {
+    const a = el('div', { attrs: { id: 'a' }, children: [(() => { const p = document.createElement('p'); p.appendChild(document.createTextNode('one')); return p })()] })
+    const b = el('div', { attrs: { id: 'b' }, children: [(() => { const p = document.createElement('p'); p.appendChild(document.createTextNode('two')); return p })()] })
+
+    const result = await walkMultipleRoots([a, b])
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.tag).toBe('div') // synthetic wrapper
+    expect(result.root.children).toHaveLength(2)
+    expect(result.root.children.map(c => c.tag)).toEqual(['div', 'div'])
+  })
+
+  it('skips denylisted roots in a multi-root call', async () => {
+    const realChild = document.createElement('p')
+    realChild.appendChild(document.createTextNode('real'))
+    const real = el('div', { attrs: { id: 'real' }, children: [realChild] })
+    const chrome = el('div', { attrs: { id: 'chrome', 'data-agentation-root': '' } })
+
+    const result = await walkMultipleRoots([real, chrome])
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.children).toHaveLength(1)
+    expect(result.root.children[0].tag).toBe('div')
+  })
+})

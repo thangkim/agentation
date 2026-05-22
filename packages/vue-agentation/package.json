@@ -14,7 +14,9 @@
   },
   "scripts": {
     "build": "vite build",
-    "typecheck": "vue-tsc --noEmit"
+    "typecheck": "vue-tsc --noEmit",
+    "test": "vitest run",
+    "validate-figma-map": "vitest run src/figma-export/hds-component-map-validator.spec.ts"
   },
   "peerDependencies": {
     "@holistics/configs": "^1.2.0",
@@ -28,7 +30,9 @@
   "devDependencies": {
     "@holistics/configs": "^1.2.0",
     "@types/upng-js": "^2.1.5",
+    "jsdom": "^29.1.1",
     "modern-screenshot": "^4.6.8",
+    "vitest": "^4.1.7",
     "vue-tsc": "^2.2.0"
   },
   "dependencies": {

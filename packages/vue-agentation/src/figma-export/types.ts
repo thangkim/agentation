@@ -1,0 +1,197 @@
+// =============================================================================
+// Figma export — Shared contracts
+//
+// Pure types travelling from the Agentation source pipeline through the
+// clipboard into the Figma plugin. No DOM, no Vue. The packet shape is the
+// public export contract — keep it stable across phases 3-8.
+//
+// Privacy: text/image/pagePreview/svgSource fields may carry rendered customer
+// data when the prototype renders real data. The source pipeline gates these
+// behind the existing handoff `includeTextContent` preference (default off);
+// see phase-02-export-packet-schema.md → Security Considerations.
+// =============================================================================
+
+export type FigmaExportPacket = {
+  kind: 'agentation-figma-export-packet'
+  id: string
+  generatedAt: number
+  page: {
+    pathname: string
+    viewport: { width: number; height: number }
+  }
+  /** Semantic labels registered via `useAgentationContext` at export time. */
+  semanticContext?: Record<string, string>
+  /** The right-clicked subtree. */
+  root: FigmaExportNode
+  /**
+   * Opt-in PNG thumbnail of the entire export root for the plugin's commit
+   * preview. Gated by the same opt-in as text/image capture.
+   */
+  pagePreview?: { mimeType: string; data: string }
+}
+
+export type FigmaExportNode = {
+  /** Local, stable within this packet. */
+  id: string
+  /** Lowercase HTML tag. */
+  tag: string
+  /** Relative to the packet root. */
+  rect: { x: number; y: number; w: number; h: number }
+  /**
+   * Direct text node content, capped at FIGMA_EXPORT_LIMITS.textMax
+   * (truncation produces `value.slice(0, textMax - 1) + '…'`). Opt-in.
+   */
+  text?: string
+  /**
+   * Computed CSS used by the plugin's HTML-clone fallback path. Omitted on
+   * mapped nodes that always render as a Figma instance (`mode: 'full'` +
+   * `coverage: 'full'`) because the plugin never reads `computed` for those
+   * — keeps the packet small. Always present otherwise.
+   */
+  computed?: ComputedStyles
+  /** Design-token bindings detected by the source pipeline. */
+  tokens?: TokenRef[]
+  vueComponent?: { name: string; props: Record<string, unknown> }
+  /**
+   * Present iff a registry entry matched (decision made by the source
+   * pipeline using the phase-4 registry). Mapped components are SEALED:
+   * `children` is always empty when `mapping` is set. Children-as-instance
+   * are supported via `mapping.slotOverrides` of type 'instance-swap'
+   * (mode='full' only).
+   */
+  mapping?: MappingHint
+  /** Base64 bytes for <img> tags; opt-in. */
+  image?: { mimeType: string; data: string }
+  /**
+   * The raw `src` URL of an <img> tag. Always captured (no PII gate) so the
+   * destination renderer can either inline the asset itself or show a
+   * labelled placeholder with the source URL visible. Separate from
+   * `image.data` so callers can choose between cheap (URL only) and
+   * expensive (fetch + inline bytes) capture.
+   */
+  imageSrc?: string
+  /** Raw <svg> markup when tag === 'svg'. */
+  svgSource?: string
+  children: FigmaExportNode[]
+}
+
+export type ComputedStyles = {
+  display: string
+  position: string
+  flexDirection?: string
+  justifyContent?: string
+  alignItems?: string
+  alignContent?: string
+  gap?: number
+  rowGap?: number
+  columnGap?: number
+  flexWrap?: string
+  padding: BoxSides<number>
+  margin: BoxSides<number>
+  border: { width: BoxSides<number>; color: string; style: string }
+  borderRadius: { tl: number; tr: number; br: number; bl: number }
+  backgroundColor: string
+  /** Raw CSS value; the plugin parses gradients. */
+  backgroundImage?: string
+  color: string
+  fontFamily: string
+  fontSize: number
+  fontWeight: number
+  lineHeight: number | 'normal'
+  letterSpacing: number
+  textAlign: string
+  textTransform: string
+  textDecoration: string
+  opacity: number
+  /** Raw CSS value; the plugin parses the shadow list. */
+  boxShadow: string
+  filter?: string
+  backdropFilter?: string
+  overflow: string
+  transform?: string
+  zIndex?: number
+}
+
+export type BoxSides<T> = { top: T; right: T; bottom: T; left: T }
+
+export type TokenRef = { cssProperty: string; tokenName: string }
+
+export type MappingHint = {
+  /** ComponentSetNode or ComponentNode key resolved from the phase-4 registry. */
+  figmaKey: string
+  /**
+   * Registry intent for this component:
+   * - `full` — registry covers the Vue prop set; produce instance + overrides.
+   * - `default-instance` — instance creatable but the registry doesn't map
+   *   specific props; the plugin prompts the user at paste time for
+   *   "default instance" vs "HTML/CSS clone".
+   *
+   * Registry `fallback-only` entries are omitted from `MappingHint` entirely
+   * so the walker recurses and produces a fallback subtree.
+   */
+  mode: 'full' | 'default-instance'
+  /**
+   * True iff every Vue prop on the source node has a PropMapping in the
+   * registry. Drives the plugin prompt:
+   * - mode='full' + coverage='full'    → instance + overrides, no prompt
+   * - mode='full' + coverage='partial' → prompt (instance partial OR clone)
+   * - mode='default-instance'          → always partial; always prompt
+   */
+  coverage: 'full' | 'partial'
+  /** e.g. `{ Type: 'primary-highlight' }`. Only when `mode === 'full'`. */
+  variantOverrides?: Record<string, string>
+  /**
+   * Keyed by Figma slot NAME (not `'<name>#NN:NN'`); the plugin resolves
+   * the suffix at runtime against `instance.componentProperties`.
+   * Only when `mode === 'full'`.
+   */
+  slotOverrides?: Record<string, SlotOverride>
+  /** Vue prop names the registry didn't cover — drives the prompt text. */
+  unmappedProps?: string[]
+  /**
+   * Explicit instance render size, derived from a Vue prop that the registry
+   * understands but Figma doesn't expose as a Size variant. Used by HIcon
+   * where `size="md"` → 16×16, `size="lg"` → 20×20 etc. The plugin calls
+   * `inst.resize(w, h)` after the instance is created. Optional; absent
+   * components inherit their component-definition size.
+   */
+  instanceSize?: InstanceSize
+  /**
+   * Overrides applied to nested INSTANCE descendants of the main instance.
+   * Used for composite components whose Vue prop surface drives the inner
+   * pieces (e.g. HSplitButton `size` propagates to both nested Buttons;
+   * HAvatarGroup `size` propagates to every nested Avatar). Only when
+   * `mode === 'full'`. Plugin's resolver walks the main instance's
+   * descendants, matches by `layerName` (every match receives the override),
+   * and applies via `setProperties`.
+   */
+  nestedOverrides?: NestedOverride[]
+}
+
+/**
+ * Optional explicit render size for a mapped instance. Set when the
+ * component has no Figma `Size` variant but the source-side Vue prop
+ * controls visual dimensions (HIcon `size="md"` → 16×16, `size="lg"` → 20×20).
+ * The plugin calls `inst.resize(w, h)` after the instance is created.
+ */
+export type InstanceSize = { w: number; h: number }
+
+export type NestedOverride = {
+  /**
+   * Layer name of the target nested INSTANCE node. The plugin matches every
+   * descendant INSTANCE whose name equals this value — necessary for cases
+   * like HAvatarGroup which renders multiple Avatars with identical names.
+   * Empty string is not allowed.
+   */
+  layerName: string
+  /** Variant overrides applied to the matched nested instance(s). */
+  variantOverrides?: Record<string, string>
+  /** Slot overrides applied to the matched nested instance(s). */
+  slotOverrides?: Record<string, SlotOverride>
+}
+
+export type SlotOverride =
+  | { type: 'text'; value: string }
+  | { type: 'boolean'; value: boolean }
+  /** Nested icon/instance swap by Figma component key. */
+  | { type: 'instance-swap'; figmaKey: string }

@@ -41,6 +41,22 @@ const ROOT_SETS: Record<GroupKey, Set<string>> = {
 // `text-{role}-{size}` ⇒ encodes font-size + line-height + weight together.
 const TYPOGRAPHY_ROLES = new Set(['heading', 'title', 'body', 'description', 'link', 'data', 'code'])
 
+// HDS shadow utilities — Tailwind classes that map 1:1 to published Figma
+// Effect Styles. The plugin's style-binder resolves the class name → style
+// key from `effect-style-keys.ts` and binds via setEffectStyleIdAsync.
+const SHADOW_UTILITIES = new Set([
+  'shadow',
+  'shadow-sm',
+  'shadow-md',
+  'shadow-lg',
+  'shadow-xl',
+  'shadow-2xl',
+  'shadow-inner',
+  'shadow-left',
+  'shadow-top',
+  'shadow-none',
+])
+
 function matchTypography(cls: string, base: string): HandoffMatchedToken | null {
   if (!base.startsWith('text-')) return null
   const rest = base.slice('text-'.length)
@@ -49,6 +65,11 @@ function matchTypography(cls: string, base: string): HandoffMatchedToken | null 
   const role = rest.slice(0, dash)
   if (!TYPOGRAPHY_ROLES.has(role)) return null
   return { class: cls, tokenName: cls, cssProperty: 'font' }
+}
+
+function matchShadow(cls: string, base: string): HandoffMatchedToken | null {
+  if (!SHADOW_UTILITIES.has(base)) return null
+  return { class: cls, tokenName: cls, cssProperty: 'box-shadow' }
 }
 
 function matchColorGroup(cls: string, base: string, group: GroupKey): HandoffMatchedToken | null {
@@ -79,7 +100,10 @@ export function recognizeSemanticTokens(classList: string[]): HandoffMatchedToke
     if (color) { matched.push(color); continue }
 
     const typo = matchTypography(cls, base)
-    if (typo) matched.push(typo)
+    if (typo) { matched.push(typo); continue }
+
+    const shadow = matchShadow(cls, base)
+    if (shadow) matched.push(shadow)
   }
   return matched
 }

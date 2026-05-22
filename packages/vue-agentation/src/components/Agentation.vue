@@ -49,6 +49,8 @@ import { useRearrangeDomTransforms } from '../composables/use-rearrange-dom-tran
 import { useOverlayInteraction } from '../composables/use-overlay-interaction'
 import type { HoverInfo } from '../composables/use-overlay-interaction'
 import { useContextMenu, type ContextMenuAction, type ContextMenuTarget } from '../composables/use-context-menu'
+import { useFigmaExport } from '../composables/use-figma-export'
+import { useAgentationContext } from '../composables/use-annotation-context'
 import { formatSourceLocation } from '../utils/source-location'
 
 // Inspect mode (Figma DevMode-style element inspection)
@@ -1294,6 +1296,21 @@ provide(AGENTATION_KEY, {
 
 // ─── Dev context menu ────────────────────────────────────────────────────────
 
+// Figma export composable — copies the right-clicked subtree as a validated
+// FigmaExportPacket to the clipboard. Pasted into the Holistics Design Figma
+// plugin to recreate the DOM as native frames + HDS instances.
+const figmaExportCtx = useAgentationContext()
+const figmaExport = useFigmaExport({
+  getPreferences: () => ({
+    includeTextContent: handoffDraft.preferences.includeTextContent,
+    // Screenshots are gated separately; not yet surfaced in the UI prefs panel,
+    // so leave off by default. Owners can flip via composable wiring later.
+    includeScreenshots: false,
+  }),
+  getSemanticContext: () => figmaExportCtx.snapshot(),
+  onToast: (message: string) => showToast(message, 3000),
+})
+
 // Feedback mode disables the dev-only context menu (Open in editor, copy
 // source, etc.) — those have no meaning on a deployed preview.
 const contextMenu = useContextMenu({
@@ -1684,6 +1701,7 @@ defineExpose({
         @re-target="(ancestor) => lockInspectEl(ancestor.el, ancestor.name)"
         @export-bands="handleInspectExportBands"
         @export-screenshot="handleInspectExportScreenshot"
+        @copy-to-figma="(el) => figmaExport.exportFromTarget(el)"
       />
 
       <!-- Handoff overlay — markers, connectors, composer.
