@@ -204,3 +204,16 @@ export type SlotOverride =
   | { type: 'boolean'; value: boolean }
   /** Nested icon/instance swap by Figma component key. */
   | { type: 'instance-swap'; figmaKey: string }
+  /**
+   * Fill a Figma SLOT node with captured DOM body children. Currently HModal
+   * is the only component with a real SLOT (verified via Phase 0 audit,
+   * slotContentId `Slot#33638:5`). HDrawer / HPopover / HCollapsibleSection
+   * are pending an HDS refactor to use real SLOT nodes — until then they
+   * fall back to clone for body content.
+   *
+   * Plugin recipe: find SlotNode by `componentPropertyReferences
+   * .slotContentId === slotIdentifier`, remove the default placeholder
+   * (`placeholder.remove()` is verified safe on the SLOT sublayer), append
+   * each captured child via the clone path.
+   */
+  | { type: 'slot-content'; slotIdentifier: string; nodes: FigmaExportNode[] }

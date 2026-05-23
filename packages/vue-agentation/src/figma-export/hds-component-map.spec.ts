@@ -258,14 +258,10 @@ describe('findRegisteredMapping — HSelect subcomponent (Trigger entry)', () =>
 })
 
 describe('findRegisteredMapping — default-instance and fallback-only', () => {
-  it('HTable returns default-instance with all props unmapped', () => {
-    const hint = findRegisteredMapping('HTable', { rowData: [], columnDefs: [] })
-    expect(hint).toEqual({
-      figmaKey: '6c783ad321edf8ed7f749757f728abfa2e8b6337',
-      mode: 'default-instance',
-      coverage: 'partial',
-      unmappedProps: ['rowData', 'columnDefs'],
-    })
+  it('HTable returns null (fallback-only per Phase 0 audit)', () => {
+    // HTable now falls back to clone — walker recurses into rows/cells and
+    // each cell's HDS components map through their own registry entries.
+    expect(findRegisteredMapping('HTable', { rowData: [], columnDefs: [] })).toBeNull()
   })
 
   it('HShortcut returns default-instance (slot content not capturable)', () => {

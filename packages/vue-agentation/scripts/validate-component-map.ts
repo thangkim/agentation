@@ -81,6 +81,11 @@ export function collectComponentMapErrors(): string[] {
           report(`${label}: ${m.kind} mapping on '${m.vueProp}' requires non-empty nestedLayerName`)
         }
       }
+      if (m.kind === 'slot-content') {
+        if (typeof m.slotIdentifier !== 'string' || m.slotIdentifier.length === 0) {
+          report(`${label}: slot-content mapping on '${m.vueProp}' requires non-empty slotIdentifier`)
+        }
+      }
     }
   }
 
@@ -117,6 +122,8 @@ function isValidMapping(m: PropMapping): boolean {
       return typeof m.figmaSlot === 'string' && m.figmaSlot.length > 0
     case 'nested-icon-swap':
       return typeof m.figmaSlot === 'string' && m.figmaSlot.length > 0 && typeof m.iconLibraryKeyByName === 'object'
+    case 'slot-content':
+      return typeof m.slotIdentifier === 'string' && m.slotIdentifier.length > 0
     default:
       return false
   }

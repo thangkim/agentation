@@ -79,6 +79,7 @@ export type PropMapping =
   | NestedVariantMapping
   | NestedTextMapping
   | NestedIconSwapMapping
+  | SlotContentMapping
 
 /** Map a Vue prop value to a Figma VARIANT-typed property. */
 type VariantMapping = {
@@ -174,6 +175,19 @@ type NestedIconSwapMapping = {
   iconLibraryKeyByName: Record<string, string>
 }
 
+/**
+ * Fill a Figma SLOT node by appending the captured Vue default-slot children.
+ * `vueProp` is conventionally `_defaultSlot` (synthesised by the walker from
+ * the component's DOM children after sealing is removed in Phase 1).
+ * `slotIdentifier` is the value of `componentPropertyReferences.slotContentId`
+ * on the target Figma SLOT node — verified via the Phase 0 audit.
+ */
+type SlotContentMapping = {
+  kind: 'slot-content'
+  vueProp: string
+  slotIdentifier: string
+}
+
 // =============================================================================
 // Shared variant translators
 // =============================================================================
@@ -255,6 +269,20 @@ const POPOVER_PADDING_VALUES: Record<string, string> = {
 
 /** HCollapsibleSection size → Padding size variant. */
 const COLLAPSIBLE_PADDING_VALUES: Record<string, string> = { sm: 'S', md: 'M' }
+
+/** TreeNode nest level (Vue exposes via tmNode.level) — capped at 3 in Figma. */
+const TREE_NEST_LEVEL_VALUES: Record<string, string> = {
+  '0': '0', '1': '1', '2': '2', '3': '3',
+}
+
+/** TreeNode state — derived from DOM data-state attribute by the walker. */
+const TREE_STATE_VALUES: Record<string, string> = {
+  default: 'Default',
+  hovered: 'Hovered',
+  active: 'Active',
+  renaming: 'Renaming',
+  'hovered-on-node-line': 'Hovered on Node line',
+}
 
 /** HHeroBanner color. */
 const HERO_COLOR_VALUES: Record<string, string> = {
@@ -553,6 +581,14 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'variant', vueProp: 'size', figmaProperty: 'Size', values: MODAL_SIZE_VALUES },
       // Vue's noFooter flips Figma's Footer boolean inversely.
       { kind: 'variant', vueProp: 'noFooter', figmaProperty: 'Footer', values: { true: 'False', false: 'True' } },
+      // Pattern 3: HModal is the ONLY component with a true Figma SLOT
+      // (verified Phase 0 audit). The default-slot DOM children captured by
+      // the walker are appended into this slot in smart mode.
+      // NOTE: Title/Description text refs ('↳ Label#23449:15' and
+      // '↳ Description#23449:17') sit on the nested Modal Inner/Header
+      // instance, NOT on the outer Modal cpd — Phase 5 handles those via
+      // nested-instance recursion, not via outer setProperties.
+      { kind: 'slot-content', vueProp: '_defaultSlot', slotIdentifier: 'Slot#33638:5' },
     ],
   },
 
@@ -720,17 +756,43 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     notes: 'Per-crumb rendering happens at the DOM emit level; Figma container is left in default state.',
   },
 
-  // HTagList: nested "#1 Tag" + "Remaining Counter" (both Tag components)
-  // share the `theme` variant. Propagate Vue tag-level theme upstream.
+  // HTagList moved to FALLBACK_ONLY_ENTRIES (Phase 0 audit): wrapper around
+  // child HTag instances. Walker recurses into the DOM children, each child
+  // HTag maps through its own registry entry. No Figma TagList template
+  // captures arbitrary tag-list data faithfully.
+
+  // TreeNode — Figma's "Tree" COMPONENT_SET is actually a single-row template
+  // (240×32, 40 variants for State × isExpanded × nestLevel), NOT the full
+  // tree. Vue HTree's internal TreeNode.vue (no H prefix, vueComponent.name
+  // === 'TreeNode' via __name) maps 1:1 to one Figma "Tree" instance per row.
+  //
+  // Synthetic props required from the walker (Phase 1 source-pipeline must
+  // unpack TreeNode's `node` prop object into top-level synthetic props):
+  //   _label       ← props.node.label
+  //   _icon        ← props.node.icon (HDS IconName)
+  //   _hasChild    ← !props.node.isLeaf && Boolean(props.node.children?.length)
+  //   _description ← props.node.description (if HDS adds it)
+  //   _nestLevel   ← props.node.tmNode.level (cast to '0'|'1'|'2'|'3')
+  //   _state       ← from DOM data-state ('default'|'hovered'|'active'|'renaming')
+  // Without this enrichment hook, the registry resolves but emits no overrides.
   {
-    vueName: 'HTagList',
-    figmaKey: '0718b90cbb8f703b4813e2b177c284ebb3c7a5c8',
+    vueName: 'TreeNode',
+    figmaKey: '33685bc3df4d2b76e7cb0cba3098963a88b75251',
     mappingMode: 'full',
+    defaultVariant: { State: 'Default', 'is Expanded': 'True', 'nest Level': '0' },
     propMap: [
-      // No HTagList-level Vue prop currently maps; component is a thin
-      // wrapper. Kept as full+empty so consumers know it's intentional.
+      { kind: 'variant', vueProp: '_state', figmaProperty: 'State', values: TREE_STATE_VALUES },
+      { kind: 'variant', vueProp: 'isExpanded', figmaProperty: 'is Expanded', values: BOOL_VARIANT_VALUES },
+      { kind: 'variant', vueProp: '_nestLevel', figmaProperty: 'nest Level', values: TREE_NEST_LEVEL_VALUES },
+      { kind: 'boolean-presence', vueProp: '_icon', figmaSlot: 'show Icon' },
+      { kind: 'boolean-presence', vueProp: '_hasChild', figmaSlot: 'has Child' },
+      // Label + Description live on a nested "Checkbox" instance (verified
+      // Phase 0 audit). Mapped via nested-text so the plugin's existing
+      // nested-instance setProperties path applies.
+      { kind: 'nested-text', vueProp: '_label', nestedLayerName: 'Checkbox', figmaSlot: 'Label' },
+      { kind: 'nested-text', vueProp: '_description', nestedLayerName: 'Checkbox', figmaSlot: 'Description' },
     ],
-    notes: 'HTagList is a layout wrapper; per-tag theme/state lives on the child HTag emits via DOM-as-truth.',
+    notes: 'Per-row template. Synthetic props (_label, _icon, _hasChild, _nestLevel, _state) injected by walker from TreeNode.props.node. HTree wrapper is fallback-only — walker recurses into its children, each TreeNode lands here.',
   },
 ]
 
@@ -757,9 +819,8 @@ const DEFAULT_INSTANCE_ENTRIES: ComponentMapEntry[] = [
   // INSTANCE_SWAP input-type slot strategy still open.
   { vueName: 'HFormField', figmaKey: 'e8046dd36fd1644da161ae3bc8751403a8b9a9b5', mappingMode: 'default-instance', propMap: [], notes: 'Input Type INSTANCE_SWAP wiring deferred.' },
 
-  // HTable + HTree: prompt defaults to HTML clone per spike.
-  { vueName: 'HTable', figmaKey: '6c783ad321edf8ed7f749757f728abfa2e8b6337', mappingMode: 'default-instance', propMap: [], notes: 'Zero declared properties on Figma Table; prompt defaults to HTML clone.' },
-  { vueName: 'HTree', figmaKey: '33685bc3df4d2b76e7cb0cba3098963a88b75251', mappingMode: 'default-instance', propMap: [], notes: 'nest Level variant caps at 3 and slot system is unmappable; prompt defaults to HTML clone.' },
+  // HTable, HTree, HTagList moved to FALLBACK_ONLY_ENTRIES (Phase 0 audit).
+  // HTree's per-row template maps via the new TreeNode entry above.
 ]
 
 // =============================================================================
@@ -779,6 +840,13 @@ const FALLBACK_ONLY_ENTRIES: ComponentMapEntry[] = [
   // trigger position is visual noise. Treat as passthrough so the walker
   // recurses into the trigger child instead of sealing on the wrapper.
   { vueName: 'HTooltip', figmaKey: '', mappingMode: 'fallback-only', propMap: [], notes: 'Passthrough: render the trigger child, not the tooltip overlay.' },
+
+  // Phase 0 audit (260523-1700): wrappers around dynamic per-row data.
+  // Walker recurses into children; the child rows / cells / tags map through
+  // their own registry entries (TreeNode, HTag, HDS components in cells).
+  { vueName: 'HTree', figmaKey: '', mappingMode: 'fallback-only', propMap: [], notes: 'Wrapper around TreeNode children — TreeNode (no H prefix) maps per-row to the Figma "Tree" component.' },
+  { vueName: 'HTable', figmaKey: '', mappingMode: 'fallback-only', propMap: [], notes: 'Fixed-shape Figma template cannot capture arbitrary data; clone the DOM and let each cell\'s HDS components map individually.' },
+  { vueName: 'HTagList', figmaKey: '', mappingMode: 'fallback-only', propMap: [], notes: 'Wrapper around child HTag instances — each HTag maps through its own entry.' },
 ]
 
 // =============================================================================
@@ -944,6 +1012,17 @@ export function findRegisteredMapping(
         nested.slotOverrides![mapping.figmaSlot] = { type: 'instance-swap', figmaKey: iconKey }
         break
       }
+      case 'slot-content': {
+        // Phase 4: the walker fills `nodes` AFTER recursing into the
+        // component's DOM children (now possible because Phase 1 stops
+        // sealing mapped nodes). The registry only declares intent here.
+        slotOverrides[mapping.slotIdentifier] = {
+          type: 'slot-content',
+          slotIdentifier: mapping.slotIdentifier,
+          nodes: [],
+        }
+        break
+      }
     }
   }
 
@@ -964,6 +1043,29 @@ export function findRegisteredMapping(
   }
   if (nestedOverrides.length > 0) hint.nestedOverrides = nestedOverrides
   return hint
+}
+
+/**
+ * Returns the list of `slot-content` mappings declared on a registered
+ * component, or an empty array if none. The walker uses this after children
+ * are walked to attach captured DOM body content into the corresponding
+ * `slotOverrides[slotIdentifier].nodes`.
+ *
+ * VUE_NAME_ALIASES is applied so callers can pass the raw `component.__name`.
+ */
+export function findSlotContentMappings(
+  componentName: string,
+): Array<{ slotIdentifier: string; vueProp: string }> {
+  const resolvedName = VUE_NAME_ALIASES[componentName] ?? componentName
+  const entry = ENTRIES_BY_VUE_NAME.get(resolvedName)
+  if (!entry || entry.mappingMode !== 'full') return []
+  const out: Array<{ slotIdentifier: string; vueProp: string }> = []
+  for (const p of entry.propMap) {
+    if (p.kind === 'slot-content') {
+      out.push({ slotIdentifier: p.slotIdentifier, vueProp: p.vueProp })
+    }
+  }
+  return out
 }
 
 function isPresent(value: unknown): boolean {
