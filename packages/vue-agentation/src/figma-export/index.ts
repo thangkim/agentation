@@ -11,6 +11,10 @@ export type {
   MappingHint,
   NestedOverride,
   SlotOverride,
+  RichTextContent,
+  TextSegment,
+  TextLine,
+  TextLineItem,
 } from './types'
 
 export { FIGMA_EXPORT_LIMITS } from './limits'
