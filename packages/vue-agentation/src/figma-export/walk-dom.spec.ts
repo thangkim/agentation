@@ -974,6 +974,43 @@ describe('buildSegments — <br> and <a href>', () => {
     expect(segments[0]!.text).toBe('bold link')
     expect(segments[0]!.href).toBe('https://h.io')
   })
+
+  it('collapses Vue template indentation whitespace per CSS white-space normal', () => {
+    // Mimics a real DOM `<p>\n  Welcome back,\n  <span>Hung</span>\n  ! ...\n</p>` —
+    // each text node has leading/trailing newlines + indentation from the
+    // template, which the browser collapses at layout time but DOM preserves
+    // verbatim. Walker must normalize before emitting segments.
+    const p = document.createElement('p')
+    p.appendChild(document.createTextNode('\n        Welcome back,\n        '))
+    const span = document.createElement('span')
+    span.appendChild(document.createTextNode('Hung'))
+    p.appendChild(span)
+    p.appendChild(document.createTextNode('\n        ! Read on.\n      '))
+    document.body.appendChild(p)
+
+    const segments = buildSegments(p)
+    // First segment leading whitespace trimmed at paragraph edge.
+    // Cross-boundary dedup removes the duplicate space.
+    expect(segments.map(s => s.text)).toEqual([
+      'Welcome back, ',
+      'Hung',
+      ' ! Read on.',
+    ])
+  })
+
+  it('drops segments that become empty after whitespace normalization', () => {
+    const p = document.createElement('p')
+    p.appendChild(document.createTextNode('\n      '))  // pure whitespace at start
+    const span = document.createElement('span')
+    span.appendChild(document.createTextNode('Hi'))
+    p.appendChild(span)
+    p.appendChild(document.createTextNode('\n    '))    // pure whitespace at end
+    document.body.appendChild(p)
+
+    const segments = buildSegments(p)
+    expect(segments).toHaveLength(1)
+    expect(segments[0]!.text).toBe('Hi')
+  })
 })
 
 import { measureLines } from './walk-dom'

@@ -579,16 +579,58 @@ export function allInlineChildrenAreTextRangeEligible(el: Element): boolean {
  * CSS inheritance (bold inside italic, color from ancestor) is already
  * applied by the browser, so segments don't merge styles manually.
  *
- * Whitespace: `Text.nodeValue` is taken verbatim. The browser collapsed
- * adjacent whitespace per CSS `white-space: normal` when parsing, so
- * `nodeValue` is the rendered character sequence — trimming or rejoining
- * here would lose the inter-segment spaces ("Welcome, " has a trailing
- * space before `<span>`).
+ * Whitespace handling: `Text.nodeValue` preserves source whitespace
+ * verbatim (newlines + indentation from the template). CSS only collapses
+ * at LAYOUT time, not in the DOM. We mimic the browser's collapsing
+ * rules in `normalizeSegmentWhitespace` after recursion: collapse
+ * whitespace runs to single space, dedupe cross-boundary whitespace,
+ * and trim leading/trailing space at the paragraph edges.
  *
  * `<br>` becomes a literal `\n` segment.
  * `<a href>` ancestors propagate their href to descendant segments.
  */
 export function buildSegments(
+  el: Element,
+  ancestorHref?: string,
+  inheritedTextTokens?: TokenRef[],
+): TextSegment[] {
+  const raw = buildSegmentsRaw(el, ancestorHref, inheritedTextTokens)
+  return normalizeSegmentWhitespace(raw)
+}
+
+/**
+ * Mimic CSS `white-space: normal` collapsing across the flat segment list:
+ *   1. Inside each text segment, collapse runs of whitespace to one space
+ *      (preserve `\n` segments from `<br>` verbatim).
+ *   2. If segment[i] ends with a space AND segment[i+1] starts with a space,
+ *      drop the leading space on segment[i+1] (browsers dedupe at inline
+ *      box boundaries).
+ *   3. Trim the leading space of the first segment and the trailing space
+ *      of the last (paragraph-edge trim).
+ *   4. Drop any segments whose text became empty.
+ */
+function normalizeSegmentWhitespace(segments: TextSegment[]): TextSegment[] {
+  const norm: TextSegment[] = segments.map(s =>
+    s.text === '\n' ? s : { ...s, text: s.text.replace(/[\s ]+/g, ' ') },
+  )
+  for (let i = 1; i < norm.length; i++) {
+    const prev = norm[i - 1]!
+    const cur = norm[i]!
+    if (prev.text === '\n' || cur.text === '\n') continue
+    if (prev.text.endsWith(' ') && cur.text.startsWith(' ')) {
+      norm[i] = { ...cur, text: cur.text.slice(1) }
+    }
+  }
+  if (norm.length > 0) {
+    const first = norm[0]!
+    if (first.text !== '\n') norm[0] = { ...first, text: first.text.replace(/^ /, '') }
+    const last = norm[norm.length - 1]!
+    if (last.text !== '\n') norm[norm.length - 1] = { ...last, text: last.text.replace(/ $/, '') }
+  }
+  return norm.filter(s => s.text.length > 0)
+}
+
+function buildSegmentsRaw(
   el: Element,
   ancestorHref?: string,
   inheritedTextTokens?: TokenRef[],
@@ -631,7 +673,9 @@ export function buildSegments(
       const nextHref = tag === 'a'
         ? (childEl as HTMLAnchorElement).getAttribute('href') ?? ancestorHref
         : ancestorHref
-      const nested = buildSegments(childEl, nextHref ?? undefined, segmentTokens)
+      // Recursive call goes through the RAW builder — normalization runs
+      // once at the top level, not on each nested fragment.
+      const nested = buildSegmentsRaw(childEl, nextHref ?? undefined, segmentTokens)
       for (const seg of nested) out.push(seg)
     }
   }
@@ -1058,7 +1102,11 @@ function textSegmentFromTextNode(
   )
   const segmentTokens = [...ownTextTokens, ...inheritFromAbove]
   return {
-    text,
+    // Collapse whitespace runs to one space (CSS white-space: normal at
+    // the inline formatting level). For path B per-line slices the rect
+    // grouping already split content, so trailing trim is left to the
+    // renderer's auto-layout to handle visually.
+    text: text.replace(/[\s ]+/g, ' '),
     computed: extractComputedStyles(parentEl as Walkable, ownStyles),
     ...(segmentTokens.length > 0 && { tokens: segmentTokens }),
   }
