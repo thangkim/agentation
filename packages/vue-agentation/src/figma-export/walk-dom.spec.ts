@@ -1098,3 +1098,65 @@ describe('measureLines — multi-line bucketing', () => {
 // lines mid-content) is exercised in the real-browser smoke test in Task 19.
 // jsdom returns 0x0 from every layout call, and per-character Range rect
 // stubbing is too verbose to be useful at this level.
+
+describe('walkDom — richText emission', () => {
+  it('emits richText.segments for a pure-text paragraph', async () => {
+    const p = document.createElement('p')
+    p.appendChild(document.createTextNode('Hello '))
+    const strong = document.createElement('strong')
+    strong.appendChild(document.createTextNode('world'))
+    p.appendChild(strong)
+    document.body.appendChild(p)
+
+    const result = await walkDom(p, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.richText?.kind).toBe('segments')
+    if (result.root.richText?.kind !== 'segments') return
+    expect(result.root.richText.segments.map(s => s.text)).toEqual(['Hello ', 'world'])
+    expect(result.root.children).toEqual([])
+  })
+
+  it('emits richText.lines for a paragraph with a pill', async () => {
+    const p = document.createElement('p')
+    p.appendChild(document.createTextNode('See '))
+    const pill = document.createElement('span')
+    ;(pill.style as unknown as Record<string, string>).backgroundColor = 'rgb(0,200,0)'
+    pill.appendChild(document.createTextNode('badge'))
+    p.appendChild(pill)
+    document.body.appendChild(p)
+
+    stubRect(p, { x: 0, y: 0, w: 100, h: 20 })
+    stubRect(pill, { x: 30, y: 0, w: 40, h: 20 })
+    stubTextRect(p.childNodes[0]!, { x: 0, y: 0, w: 30, h: 20 })
+
+    const result = await walkDom(p, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.richText?.kind).toBe('lines')
+    expect(result.root.children).toEqual([])
+  })
+
+  it('falls through to existing behavior when a block child is present', async () => {
+    const wrap = document.createElement('p')
+    wrap.appendChild(document.createTextNode('text'))
+    const block = document.createElement('div')
+    wrap.appendChild(block)
+    document.body.appendChild(wrap)
+
+    const result = await walkDom(wrap, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.richText).toBeUndefined()
+    expect(result.root.children.length).toBeGreaterThan(0)
+  })
+
+  it('does not emit richText on a leaf element with only direct text', async () => {
+    const span = el('span', { text: 'just text' })
+    const result = await walkDom(span, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.richText).toBeUndefined()
+    expect(result.root.text).toBe('just text')
+  })
+})

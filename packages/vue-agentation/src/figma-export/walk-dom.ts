@@ -522,13 +522,16 @@ const INLINE_DISPLAYS = new Set(['inline', 'inline-block', 'inline-flex'])
 
 /**
  * Classify an element as an inline-flow container — its children are some
- * mix of text nodes and inline-display elements (no block-level children).
- * Whitespace-only text nodes are ignored: `<p><span>x</span></p>` and
- * `<p>\n  <span>x</span>\n</p>` both classify the same way.
+ * mix of text nodes and inline-display elements (no block-level children),
+ * AND there is rendered text content somewhere (so the parent really is a
+ * paragraph, not a chrome wrapper).
  *
- * Returns false if any element child is non-inline-display. Empty elements
- * (no element or non-whitespace-text children) also return false — they
- * aren't paragraphs and have nothing to flow.
+ * Returns false when:
+ *   - any element child is non-inline-display (block child kills inline flow);
+ *   - the element has no element children (it's just a text leaf — keep using
+ *     the `text:` fast path);
+ *   - none of the direct text + inline descendants carry non-whitespace text
+ *     (a wrapper full of decorative empty spans isn't a paragraph).
  */
 export function isInlineFlowContainer(el: Element): boolean {
   let sawText = false
@@ -546,7 +549,11 @@ export function isInlineFlowContainer(el: Element): boolean {
     }
     // comments / processing instructions: ignored
   }
-  return sawText || sawInline
+  // Must contain inline elements AND have actual text content somewhere —
+  // either at this level or inside a descendant.
+  if (!sawInline) return false
+  if (sawText) return true
+  return (el.textContent ?? '').trim().length > 0
 }
 
 /**
@@ -848,6 +855,29 @@ async function walkNode(
   const thisAbsRect = { left: rect.left, top: rect.top }
   const children: FigmaExportNode[] = []
   const isSvg = el.tagName.toLowerCase() === 'svg'
+
+  // Phase 2b — inline-flow short-circuit. When the element's children are a
+  // mix of text + inline-display elements, emit richText (path A or B) and
+  // skip the element-children recursion. Mapped nodes stay on the normal
+  // path (they own their own structure via the registry).
+  if (!isSvg && !mapping && isInlineFlowContainer(el)) {
+    if (allInlineChildrenAreTextRangeEligible(el)) {
+      const segments = buildSegments(el, undefined, textTokensForChildren)
+      node.richText = { kind: 'segments', segments }
+    } else {
+      const lines = await measureLines(
+        el,
+        thisAbsRect,
+        depth,
+        opts,
+        counter,
+        textTokensForChildren,
+      )
+      node.richText = { kind: 'lines', lines }
+    }
+    node.children = []
+    return node
+  }
 
   if (!isSvg) {
     const before = walkPseudoElement(el, '::before', rect)
