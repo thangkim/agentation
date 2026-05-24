@@ -975,3 +975,82 @@ describe('buildSegments — <br> and <a href>', () => {
     expect(segments[0]!.href).toBe('https://h.io')
   })
 })
+
+import { measureLines } from './walk-dom'
+
+function stubRect(target: Element, rect: { x: number; y: number; w: number; h: number }) {
+  const dom = {
+    left: rect.x, top: rect.y, right: rect.x + rect.w, bottom: rect.y + rect.h,
+    width: rect.w, height: rect.h, x: rect.x, y: rect.y, toJSON: () => ({}),
+  } as DOMRect
+  ;(target as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect = () => dom
+}
+
+// Per-text-node range stubs. measureLines:
+//   1. Probes range.selectNodeContents(textNode).getBoundingClientRect() to
+//      decide whether layout info is available (jsdom returns 0×0).
+//   2. If yes, iterates per-character via Range.setStart+setEnd and groups by
+//      Math.round(top).
+// This helper stubs the whole-node Range to a single given rect AND makes
+// every per-character Range return that same rect, so the text node lands
+// on one line at that position. Intra-node line wrapping is exercised in
+// real-browser smoke (Task 19).
+const stubbedRanges = new WeakMap<Node, { x: number; y: number; w: number; h: number }>()
+let rangeStubsInstalled = false
+
+function installRangeStubs() {
+  if (rangeStubsInstalled) return
+  rangeStubsInstalled = true
+  const origBCR = Range.prototype.getBoundingClientRect
+  const origCR = Range.prototype.getClientRects
+  Range.prototype.getBoundingClientRect = function () {
+    const stub = stubbedRanges.get(this.startContainer)
+    if (stub && this.endContainer === this.startContainer) {
+      return {
+        left: stub.x, top: stub.y, right: stub.x + stub.w, bottom: stub.y + stub.h,
+        width: stub.w, height: stub.h, x: stub.x, y: stub.y, toJSON: () => ({}),
+      } as DOMRect
+    }
+    return origBCR.call(this)
+  } as typeof Range.prototype.getBoundingClientRect
+  Range.prototype.getClientRects = function () {
+    const stub = stubbedRanges.get(this.startContainer)
+    if (stub && this.endContainer === this.startContainer) {
+      return [{
+        left: stub.x, top: stub.y, right: stub.x + stub.w, bottom: stub.y + stub.h,
+        width: stub.w, height: stub.h, x: stub.x, y: stub.y, toJSON: () => ({}),
+      }] as unknown as DOMRectList
+    }
+    return origCR.call(this)
+  } as typeof Range.prototype.getClientRects
+}
+
+function stubTextRect(node: Node, rect: { x: number; y: number; w: number; h: number }) {
+  installRangeStubs()
+  stubbedRanges.set(node, rect)
+}
+
+describe('measureLines — single line', () => {
+  it('groups one text node + one inline-block element on a single line', async () => {
+    const p = document.createElement('p')
+    const t1 = document.createTextNode('You earned ')
+    const pill = document.createElement('span')
+    ;(pill.style as unknown as Record<string, string>).backgroundColor = 'rgb(0, 200, 0)'
+    pill.appendChild(document.createTextNode('5 points'))
+    const t2 = document.createTextNode(' today')
+    p.appendChild(t1); p.appendChild(pill); p.appendChild(t2)
+    document.body.appendChild(p)
+
+    stubRect(p, { x: 0, y: 0, w: 300, h: 20 })
+    stubRect(pill, { x: 80, y: 0, w: 60, h: 20 })
+    stubTextRect(t1, { x: 0, y: 0, w: 80, h: 20 })
+    stubTextRect(t2, { x: 140, y: 0, w: 60, h: 20 })
+
+    const lines = await measureLines(p)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]!.items).toHaveLength(3)
+    expect(lines[0]!.items[0]!.kind).toBe('text')
+    expect(lines[0]!.items[1]!.kind).toBe('inline')
+    expect(lines[0]!.items[2]!.kind).toBe('text')
+  })
+})

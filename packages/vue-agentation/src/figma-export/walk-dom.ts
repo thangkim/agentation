@@ -898,6 +898,204 @@ async function walkNode(
 }
 
 // ---------------------------------------------------------------------------
+// Phase 2b — measureLines (path B walker)
+// ---------------------------------------------------------------------------
+
+type LineBucket = {
+  topKey: number
+  items: TextLineItem[]
+  rect: { left: number; top: number; right: number; bottom: number }
+}
+
+const LINE_GROUP_TOLERANCE_PX = 1
+
+/**
+ * Measure browser line boxes for an inline-flow container by reading
+ * Range rects per text node and getBoundingClientRect per inline element.
+ * Items are bucketed by rounded `top` (±1px to absorb sub-pixel jitter)
+ * and returned as TextLines ordered top-to-bottom.
+ *
+ * Inline elements with their own subtree are walked through `walkNode` so
+ * their FigmaExportNode lands in `item.node` and the renderer can dispatch
+ * via the existing fallback / instance paths.
+ */
+export async function measureLines(
+  el: Element,
+  parentRect?: { left: number; top: number },
+  depth: number = 0,
+  opts: WalkOptions = {},
+  counter: { count: number } = { count: 0 },
+  inheritedTextTokens?: TokenRef[],
+): Promise<TextLine[]> {
+  const baseRect = el.getBoundingClientRect()
+  const originLeft = parentRect?.left ?? baseRect.left
+  const originTop = parentRect?.top ?? baseRect.top
+  const buckets: LineBucket[] = []
+
+  const addToBucket = (
+    rect: { left: number; top: number; right: number; bottom: number },
+    item: TextLineItem,
+  ) => {
+    const topKey = Math.round(rect.top)
+    const bucket = buckets.find(b => Math.abs(b.topKey - topKey) <= LINE_GROUP_TOLERANCE_PX)
+    if (bucket) {
+      bucket.items.push(item)
+      bucket.rect.left = Math.min(bucket.rect.left, rect.left)
+      bucket.rect.top = Math.min(bucket.rect.top, rect.top)
+      bucket.rect.right = Math.max(bucket.rect.right, rect.right)
+      bucket.rect.bottom = Math.max(bucket.rect.bottom, rect.bottom)
+    } else {
+      buckets.push({ topKey, items: [item], rect: { ...rect } })
+    }
+  }
+
+  for (const node of Array.from(el.childNodes)) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = node.nodeValue ?? ''
+      if (text.length === 0) continue
+      const sliced = sliceTextByLine(node)
+      if (sliced.length === 0) {
+        // No layout info (jsdom) — emit the whole text on a single virtual line.
+        addToBucket(
+          { left: 0, top: 0, right: text.length, bottom: 0 },
+          { kind: 'text', segments: [textSegmentFromTextNode(node, text, el, inheritedTextTokens)] },
+        )
+        continue
+      }
+      for (const piece of sliced) {
+        addToBucket(piece.rect, {
+          kind: 'text',
+          segments: [textSegmentFromTextNode(node, piece.text, el, inheritedTextTokens)],
+        })
+      }
+    } else if (node.nodeType === Node.ELEMENT_NODE) {
+      const childEl = node as Element
+      const childStyles = window.getComputedStyle(childEl)
+      const eligible = isTextRangeEligible(childEl, childStyles)
+      if (eligible) {
+        // Pure-text-styled element on path B (because some sibling forced
+        // path B). Treat its rect as a text item with the element's own
+        // computed styling carried via buildSegments.
+        const rect = childEl.getBoundingClientRect()
+        addToBucket(rect, {
+          kind: 'text',
+          segments: buildSegments(childEl, undefined, inheritedTextTokens),
+        })
+      } else {
+        // Opaque inline node — run the existing walker for the subtree.
+        const walked = await walkNode(
+          childEl as Walkable,
+          { left: originLeft, top: originTop },
+          depth + 1,
+          opts,
+          counter,
+          inheritedTextTokens,
+        )
+        if (walked) {
+          const rect = childEl.getBoundingClientRect()
+          addToBucket(rect, { kind: 'inline', node: walked })
+        }
+      }
+    }
+  }
+
+  buckets.sort((a, b) => a.rect.top - b.rect.top)
+  return buckets.map(b => ({
+    rect: {
+      x: Math.round(b.rect.left - originLeft),
+      y: Math.round(b.rect.top - originTop),
+      w: Math.round(b.rect.right - b.rect.left),
+      h: Math.round(b.rect.bottom - b.rect.top),
+    },
+    items: b.items,
+  }))
+}
+
+function textSegmentFromTextNode(
+  _textNode: Node,
+  text: string,
+  parentEl: Element,
+  inheritedTextTokens?: TokenRef[],
+): TextSegment {
+  const ownStyles = window.getComputedStyle(parentEl)
+  const ownTokens = extractTokens(parentEl as Walkable, ownStyles) ?? []
+  const ownTextTokens = ownTokens.filter(t =>
+    TEXT_INHERITABLE_CSS_PROPERTIES.has(t.cssProperty),
+  )
+  const ownProps = new Set(ownTextTokens.map(t => t.cssProperty))
+  const inheritFromAbove = (inheritedTextTokens ?? []).filter(
+    t => !ownProps.has(t.cssProperty),
+  )
+  const segmentTokens = [...ownTextTokens, ...inheritFromAbove]
+  return {
+    text,
+    computed: extractComputedStyles(parentEl as Walkable, ownStyles),
+    ...(segmentTokens.length > 0 && { tokens: segmentTokens }),
+  }
+}
+
+type SlicedTextPiece = {
+  text: string
+  rect: { left: number; top: number; right: number; bottom: number }
+}
+
+/**
+ * Slice a text node into per-line pieces by walking characters and grouping
+ * by the integer `top` of each character's rect. Per-character Range
+ * setStart/setEnd + getBoundingClientRect is O(n) but accurate across
+ * proportional fonts and bidi runs — binary search on width is too
+ * imprecise. Returns [] when no layout info is available (jsdom returns
+ * 0×0 for every call) so callers fall back to whole-text emission.
+ */
+function sliceTextByLine(textNode: Node): SlicedTextPiece[] {
+  const text = textNode.nodeValue ?? ''
+  if (text.length === 0) return []
+  // Quick probe — if the whole-content rect is 0×0, there's no layout.
+  const probe = document.createRange()
+  probe.selectNodeContents(textNode)
+  const probeRect = probe.getBoundingClientRect()
+  if (probeRect.width === 0 && probeRect.height === 0) return []
+
+  type Bucket = {
+    topKey: number
+    start: number
+    end: number
+    left: number
+    top: number
+    right: number
+    bottom: number
+  }
+  const buckets: Bucket[] = []
+  for (let i = 0; i < text.length; i++) {
+    const r = document.createRange()
+    r.setStart(textNode, i)
+    r.setEnd(textNode, i + 1)
+    const rect = r.getBoundingClientRect()
+    if (rect.width === 0 && rect.height === 0) continue   // skip non-renderable chars
+    const topKey = Math.round(rect.top)
+    let b = buckets.find(x => Math.abs(x.topKey - topKey) <= LINE_GROUP_TOLERANCE_PX)
+    if (!b) {
+      b = {
+        topKey, start: i, end: i + 1,
+        left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
+      }
+      buckets.push(b)
+    } else {
+      b.end = i + 1
+      b.left = Math.min(b.left, rect.left)
+      b.top = Math.min(b.top, rect.top)
+      b.right = Math.max(b.right, rect.right)
+      b.bottom = Math.max(b.bottom, rect.bottom)
+    }
+  }
+  buckets.sort((a, b) => a.top - b.top)
+  return buckets.map(b => ({
+    text: text.slice(b.start, b.end),
+    rect: { left: b.left, top: b.top, right: b.right, bottom: b.bottom },
+  }))
+}
+
+// ---------------------------------------------------------------------------
 // Filter classification — drop-shadow + blur are structural (DROP_SHADOW
 // effect + LAYER_BLUR effect via the plugin's applyEffects). Anything else
 // (grayscale, brightness, contrast, saturate, hue-rotate, invert, sepia)
