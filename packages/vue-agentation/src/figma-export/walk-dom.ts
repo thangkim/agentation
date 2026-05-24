@@ -1054,9 +1054,13 @@ async function walkNode(
 
 type LineBucket = {
   /** items + their document-coord rect (converted to line-relative on emit) */
-  items: Array<{ item: Omit<TextLineItem, 'rect'>; rect: { left: number; top: number; right: number; bottom: number } }>
+  items: Array<{ item: TextLineItemWithoutRect; rect: { left: number; top: number; right: number; bottom: number } }>
   rect: { left: number; top: number; right: number; bottom: number }
 }
+
+type TextLineItemWithoutRect =
+  | Omit<Extract<TextLineItem, { kind: 'text' }>, 'rect'>
+  | Omit<Extract<TextLineItem, { kind: 'inline' }>, 'rect'>
 
 const LINE_GROUP_TOLERANCE_PX = 1
 
@@ -1106,7 +1110,7 @@ export async function measureLines(
 
   const addToBucket = (
     rect: { left: number; top: number; right: number; bottom: number } | DOMRect,
-    item: Omit<TextLineItem, 'rect'>,
+    item: TextLineItemWithoutRect,
   ) => {
     // DOMRect's left/top/right/bottom are prototype getters (NOT own
     // properties) — `{ ...domRect }` would drop them, leave `undefined`,
