@@ -294,5 +294,18 @@ export type TextLine = {
 }
 
 export type TextLineItem =
-  | { kind: 'text'; segments: TextSegment[] }
-  | { kind: 'inline'; node: FigmaExportNode }
+  | {
+      kind: 'text'
+      segments: TextSegment[]
+      /** Item bbox relative to the parent line's origin. Captures the
+       *  browser's inline-flow horizontal position so the renderer can
+       *  preserve gaps between text runs and inline elements without
+       *  relying on auto-layout itemSpacing or whitespace inside the
+       *  TextNode characters. */
+      rect: { x: number; y: number; w: number; h: number }
+    }
+  | {
+      kind: 'inline'
+      node: FigmaExportNode
+      rect: { x: number; y: number; w: number; h: number }
+    }

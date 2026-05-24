@@ -976,12 +976,29 @@ async function walkNode(
 // ---------------------------------------------------------------------------
 
 type LineBucket = {
-  topKey: number
-  items: TextLineItem[]
+  /** items + their document-coord rect (converted to line-relative on emit) */
+  items: Array<{ item: Omit<TextLineItem, 'rect'>; rect: { left: number; top: number; right: number; bottom: number } }>
   rect: { left: number; top: number; right: number; bottom: number }
 }
 
 const LINE_GROUP_TOLERANCE_PX = 1
+
+/**
+ * Two rects are on the same visual line when their vertical ranges OVERLAP
+ * — comparing `top` alone fails for inline-block content that protrudes
+ * above the text baseline (e.g. a pill with padding has top=−2, bottom=22
+ * while the surrounding text run has top=3, bottom=20). Both occupy the
+ * same baseline but their bbox tops differ. Overlap captures their
+ * coexistence on a single line of inline flow. Strictly-touching ranges
+ * (a.bottom == b.top) are NOT considered overlapping — that's the boundary
+ * between two adjacent lines.
+ */
+function verticallyOverlaps(
+  a: { top: number; bottom: number },
+  b: { top: number; bottom: number },
+): boolean {
+  return a.top < b.bottom && a.bottom > b.top
+}
 
 /**
  * Measure browser line boxes for an inline-flow container by reading
@@ -1007,19 +1024,36 @@ export async function measureLines(
   const buckets: LineBucket[] = []
 
   const addToBucket = (
-    rect: { left: number; top: number; right: number; bottom: number },
-    item: TextLineItem,
+    rect: { left: number; top: number; right: number; bottom: number } | DOMRect,
+    item: Omit<TextLineItem, 'rect'>,
   ) => {
-    const topKey = Math.round(rect.top)
-    const bucket = buckets.find(b => Math.abs(b.topKey - topKey) <= LINE_GROUP_TOLERANCE_PX)
+    // DOMRect's left/top/right/bottom are prototype getters (NOT own
+    // properties) — `{ ...domRect }` would drop them, leave `undefined`,
+    // propagate NaN through subtraction, then JSON.stringify converts NaN
+    // to null. Read the four fields explicitly so plain-object literals
+    // and DOMRect instances both work.
+    const left = rect.left
+    const top = rect.top
+    const right = rect.right
+    const bottom = rect.bottom
+    const itemRect = { left, top, right, bottom }
+    // Find an existing bucket whose vertical range overlaps with this item's
+    // — this groups inline-block pills (top=0, bottom=24) with surrounding
+    // text runs (top=3, bottom=20) onto the same line. Fall back to ±1px
+    // top equality when the item has 0 height (e.g. virtual fallback rect).
+    const probe = { top, bottom }
+    const bucket =
+      bottom > top
+        ? buckets.find(b => verticallyOverlaps(probe, b.rect))
+        : buckets.find(b => Math.abs(b.rect.top - top) <= LINE_GROUP_TOLERANCE_PX)
     if (bucket) {
-      bucket.items.push(item)
-      bucket.rect.left = Math.min(bucket.rect.left, rect.left)
-      bucket.rect.top = Math.min(bucket.rect.top, rect.top)
-      bucket.rect.right = Math.max(bucket.rect.right, rect.right)
-      bucket.rect.bottom = Math.max(bucket.rect.bottom, rect.bottom)
+      bucket.items.push({ item, rect: itemRect })
+      bucket.rect.left = Math.min(bucket.rect.left, left)
+      bucket.rect.top = Math.min(bucket.rect.top, top)
+      bucket.rect.right = Math.max(bucket.rect.right, right)
+      bucket.rect.bottom = Math.max(bucket.rect.bottom, bottom)
     } else {
-      buckets.push({ topKey, items: [item], rect: { ...rect } })
+      buckets.push({ items: [{ item, rect: itemRect }], rect: { left, top, right, bottom } })
     }
   }
 
@@ -1074,15 +1108,31 @@ export async function measureLines(
   }
 
   buckets.sort((a, b) => a.rect.top - b.rect.top)
-  return buckets.map(b => ({
-    rect: {
-      x: Math.round(b.rect.left - originLeft),
-      y: Math.round(b.rect.top - originTop),
-      w: Math.round(b.rect.right - b.rect.left),
-      h: Math.round(b.rect.bottom - b.rect.top),
-    },
-    items: b.items,
-  }))
+  return buckets.map(b => {
+    // Sort items left-to-right within the bucket so the rendered order
+    // matches document inline-flow order.
+    const sortedItems = [...b.items].sort((a, c) => a.rect.left - c.rect.left)
+    return {
+      rect: {
+        x: Math.round(b.rect.left - originLeft),
+        y: Math.round(b.rect.top - originTop),
+        w: Math.round(b.rect.right - b.rect.left),
+        h: Math.round(b.rect.bottom - b.rect.top),
+      },
+      items: sortedItems.map(({ item, rect }): TextLineItem => ({
+        ...item,
+        // Item rect is line-relative — the renderer positions items
+        // absolutely inside the row using these coordinates, preserving
+        // browser-captured gaps without relying on auto-layout spacing.
+        rect: {
+          x: Math.round(rect.left - b.rect.left),
+          y: Math.round(rect.top - b.rect.top),
+          w: Math.round(rect.right - rect.left),
+          h: Math.round(rect.bottom - rect.top),
+        },
+      } as TextLineItem)),
+    }
+  })
 }
 
 function textSegmentFromTextNode(
@@ -1102,11 +1152,12 @@ function textSegmentFromTextNode(
   )
   const segmentTokens = [...ownTextTokens, ...inheritFromAbove]
   return {
-    // Collapse whitespace runs to one space (CSS white-space: normal at
-    // the inline formatting level). For path B per-line slices the rect
-    // grouping already split content, so trailing trim is left to the
-    // renderer's auto-layout to handle visually.
-    text: text.replace(/[\s ]+/g, ' '),
+    // Collapse whitespace runs to one space, then fully trim leading +
+    // trailing whitespace. The item's rect is already the GLYPH bbox
+    // (see sliceTextByLine), so the rendered TextNode glyphs in Figma
+    // should match that bbox exactly — segment text must not contain
+    // edge whitespace that would shift glyphs out of the bbox.
+    text: text.replace(/[\s ]+/g, ' ').trim(),
     computed: extractComputedStyles(parentEl as Walkable, ownStyles),
     ...(segmentTokens.length > 0 && { tokens: segmentTokens }),
   }
@@ -1121,14 +1172,21 @@ type SlicedTextPiece = {
  * Slice a text node into per-line pieces by walking characters and grouping
  * by the integer `top` of each character's rect. Per-character Range
  * setStart/setEnd + getBoundingClientRect is O(n) but accurate across
- * proportional fonts and bidi runs — binary search on width is too
- * imprecise. Returns [] when no layout info is available (jsdom returns
- * 0×0 for every call) so callers fall back to whole-text emission.
+ * proportional fonts and bidi runs.
+ *
+ * Returns the GLYPH bbox per line — the bbox of the first non-whitespace
+ * char to the last non-whitespace char. Edge whitespace is intentionally
+ * excluded so the rendered TextNode glyphs in Figma occupy exactly the
+ * captured rect: inter-item gaps then come from the difference between
+ * one item's `right` and the next item's `left`, with no dependence on
+ * Figma's TextNode trailing-whitespace handling (which is unreliable).
+ *
+ * Returns [] when no layout info is available (jsdom returns 0×0 for
+ * every call) so callers fall back to whole-text emission.
  */
 function sliceTextByLine(textNode: Node): SlicedTextPiece[] {
   const text = textNode.nodeValue ?? ''
   if (text.length === 0) return []
-  // Quick probe — if the whole-content rect is 0×0, there's no layout.
   const probe = document.createRange()
   probe.selectNodeContents(textNode)
   const probeRect = probe.getBoundingClientRect()
@@ -1136,41 +1194,69 @@ function sliceTextByLine(textNode: Node): SlicedTextPiece[] {
 
   type Bucket = {
     topKey: number
+    /** First char index in the bucket — including any leading whitespace
+     *  the bucket contains. Used for text.slice() so internal whitespace
+     *  (e.g. the space in "back, ") is preserved in the segment text. */
     start: number
     end: number
-    left: number
-    top: number
-    right: number
-    bottom: number
+    /** Glyph bbox: tightest bbox covering only the non-whitespace chars
+     *  in this bucket. The renderer positions text items at this bbox so
+     *  rendered glyphs in Figma align exactly with the browser-captured
+     *  glyph positions. */
+    glyphLeft: number
+    glyphTop: number
+    glyphRight: number
+    glyphBottom: number
+    hasGlyph: boolean
   }
   const buckets: Bucket[] = []
+  const isWhitespace = (i: number): boolean => /\s/.test(text.charAt(i))
+
   for (let i = 0; i < text.length; i++) {
     const r = document.createRange()
     r.setStart(textNode, i)
     r.setEnd(textNode, i + 1)
     const rect = r.getBoundingClientRect()
-    if (rect.width === 0 && rect.height === 0) continue   // skip non-renderable chars
+    if (rect.width === 0 && rect.height === 0) continue   // skip collapsed chars
     const topKey = Math.round(rect.top)
     let b = buckets.find(x => Math.abs(x.topKey - topKey) <= LINE_GROUP_TOLERANCE_PX)
     if (!b) {
       b = {
         topKey, start: i, end: i + 1,
-        left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
+        glyphLeft: 0, glyphTop: 0, glyphRight: 0, glyphBottom: 0,
+        hasGlyph: false,
       }
       buckets.push(b)
     } else {
       b.end = i + 1
-      b.left = Math.min(b.left, rect.left)
-      b.top = Math.min(b.top, rect.top)
-      b.right = Math.max(b.right, rect.right)
-      b.bottom = Math.max(b.bottom, rect.bottom)
+    }
+    if (!isWhitespace(i)) {
+      if (!b.hasGlyph) {
+        b.hasGlyph = true
+        b.glyphLeft = rect.left
+        b.glyphTop = rect.top
+        b.glyphRight = rect.right
+        b.glyphBottom = rect.bottom
+      } else {
+        b.glyphLeft = Math.min(b.glyphLeft, rect.left)
+        b.glyphTop = Math.min(b.glyphTop, rect.top)
+        b.glyphRight = Math.max(b.glyphRight, rect.right)
+        b.glyphBottom = Math.max(b.glyphBottom, rect.bottom)
+      }
     }
   }
-  buckets.sort((a, b) => a.top - b.top)
-  return buckets.map(b => ({
-    text: text.slice(b.start, b.end),
-    rect: { left: b.left, top: b.top, right: b.right, bottom: b.bottom },
-  }))
+  return buckets
+    .filter(b => b.hasGlyph)   // drop whitespace-only buckets
+    .sort((a, b) => a.glyphTop - b.glyphTop)
+    .map(b => ({
+      text: text.slice(b.start, b.end),
+      rect: {
+        left: b.glyphLeft,
+        top: b.glyphTop,
+        right: b.glyphRight,
+        bottom: b.glyphBottom,
+      },
+    }))
 }
 
 // ---------------------------------------------------------------------------

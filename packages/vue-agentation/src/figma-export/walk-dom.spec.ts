@@ -1092,6 +1092,46 @@ describe('measureLines — single line', () => {
   })
 })
 
+describe('measureLines — DOMRect regression', () => {
+  // Real browsers return DOMRect instances where left/top/right/bottom are
+  // prototype getters, not own properties. The original implementation used
+  // `{ ...rect }` which dropped those getters, leaked undefined → NaN →
+  // null (via JSON.stringify) → validator failure. Stub that real shape
+  // here so jsdom catches future regressions.
+  it('produces numeric line.rect even when getBoundingClientRect returns a DOMRect-like with prototype getters', async () => {
+    const p = document.createElement('p')
+    const t1 = document.createTextNode('Status: ')
+    const pill = document.createElement('span')
+    ;(pill.style as unknown as Record<string, string>).backgroundColor = 'rgb(0,200,0)'
+    pill.appendChild(document.createTextNode('OK'))
+    p.appendChild(t1); p.appendChild(pill)
+    document.body.appendChild(p)
+
+    stubRect(p, { x: 0, y: 0, w: 200, h: 20 })
+    // DOMRect-style: getters only, no own left/top/right/bottom.
+    const pillRectProto = Object.create(null, {
+      left: { get: () => 60 }, top: { get: () => 0 },
+      right: { get: () => 90 }, bottom: { get: () => 20 },
+      x: { get: () => 60, enumerable: true },
+      y: { get: () => 0, enumerable: true },
+      width: { get: () => 30, enumerable: true },
+      height: { get: () => 20, enumerable: true },
+    })
+    ;(pill as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect = () => pillRectProto as DOMRect
+    stubTextRect(t1, { x: 0, y: 0, w: 50, h: 20 })
+
+    const lines = await measureLines(p)
+    expect(lines).toHaveLength(1)
+    // All four rect fields must be real finite numbers — the regression was
+    // them coming back as NaN (which JSON-serializes to null and breaks the
+    // validator).
+    expect(Number.isFinite(lines[0]!.rect.x)).toBe(true)
+    expect(Number.isFinite(lines[0]!.rect.y)).toBe(true)
+    expect(Number.isFinite(lines[0]!.rect.w)).toBe(true)
+    expect(Number.isFinite(lines[0]!.rect.h)).toBe(true)
+  })
+})
+
 describe('measureLines — multi-line bucketing', () => {
   it('places an inline pill on the line where its bounding rect lands', async () => {
     const p = document.createElement('p')
