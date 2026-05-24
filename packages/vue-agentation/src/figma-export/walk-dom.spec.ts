@@ -1276,6 +1276,54 @@ describe('buildSegments — color token inheritance', () => {
     expect(segments[0]!.tokens).toContainEqual({ cssProperty: 'color', tokenName: 'text/default' })
     expect(segments[1]!.tokens).toContainEqual({ cssProperty: 'color', tokenName: 'text/default' })
   })
+
+  it('walkNode (inline-block pill) drops inherited color token when computed color differs', async () => {
+    // Repro: <p class="text-default">
+    //   text + <span class="ai-pill ai-pill-green" style="color: rgb(21,128,61)">+12.4%</span>
+    // </p>
+    // The pill is an inline-block (box-styled), so it goes through path B's
+    // walkNode for inline items — not the segments path. The pill must NOT
+    // inherit the parent's text/default color token.
+    const p = document.createElement('p')
+    ;(p.style as unknown as Record<string, string>).color = 'rgb(33, 35, 39)'
+    p.appendChild(document.createTextNode('Total revenue '))
+    const pill = document.createElement('span')
+    ;(pill.style as unknown as Record<string, string>).display = 'inline-block'
+    ;(pill.style as unknown as Record<string, string>).backgroundColor = 'rgb(220, 252, 231)'
+    ;(pill.style as unknown as Record<string, string>).color = 'rgb(21, 128, 61)'
+    ;(pill.style as unknown as Record<string, string>).padding = '1px 6px'
+    ;(pill.style as unknown as Record<string, string>).borderRadius = '4px'
+    pill.appendChild(document.createTextNode('+12.4%'))
+    p.appendChild(pill)
+    document.body.appendChild(p)
+
+    stubRect(p, { x: 0, y: 0, w: 400, h: 20 })
+    stubRect(pill, { x: 100, y: 0, w: 60, h: 20 })
+    stubTextRect(p.childNodes[0]!, { x: 0, y: 0, w: 100, h: 20 })
+
+    const result = await walkDom(p, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    // The pill is a kind: 'inline' item inside the paragraph's richText.lines.
+    expect(result.root.richText?.kind).toBe('lines')
+    if (result.root.richText?.kind !== 'lines') return
+
+    // Find the pill node
+    let pillNode: FigmaExportNode | undefined
+    for (const line of result.root.richText.lines) {
+      for (const item of line.items) {
+        if (item.kind === 'inline' && item.node.tag === 'span') {
+          pillNode = item.node
+        }
+      }
+    }
+    expect(pillNode).toBeDefined()
+    // The pill must not carry an inherited color token because its computed
+    // color (green) differs from the ancestor's (text-default dark gray).
+    const pillColorToken = pillNode?.tokens?.find(t => t.cssProperty === 'color')
+    expect(pillColorToken).toBeUndefined()
+  })
 })
 
 // List marker tests require real browser CSS cascade — jsdom doesn't compute

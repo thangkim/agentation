@@ -785,6 +785,7 @@ async function walkNode(
   opts: WalkOptions,
   counter: { count: number },
   inheritedTextTokens?: TokenRef[],
+  ancestorComputedColor?: string,
 ): Promise<FigmaExportNode | null> {
   // Depth guard
   if (depth > FIGMA_EXPORT_LIMITS.depthMax) return null
@@ -840,7 +841,21 @@ async function walkNode(
   // the cascade reaches the actual text-bearing descendant.
   const ownTextTokens = (tokens ?? []).filter(t => TEXT_INHERITABLE_CSS_PROPERTIES.has(t.cssProperty))
   const ownTextProps = new Set(ownTextTokens.map(t => t.cssProperty))
-  const inheritFromAbove = (inheritedTextTokens ?? []).filter(t => !ownTextProps.has(t.cssProperty))
+  // Only inherit color tokens when the computed color matches the ancestor's.
+  // If the child has its own different computed color (more specific CSS rule
+  // OR custom class that doesn't match any HDS token), use the raw computed
+  // color instead — the inherited token would resolve to a Figma variable and
+  // override the correct color in the renderer. Example: a green badge with
+  // `style="color: rgb(21, 128, 61)"` inside a `text-default` paragraph must
+  // not inherit `text/default` or it renders as the parent's dark gray.
+  const ownComputedColor = styles.color
+  const colorMatchesAncestor = !ancestorComputedColor ||
+    normalizeColorForComparison(ownComputedColor) === normalizeColorForComparison(ancestorComputedColor)
+  const inheritFromAbove = (inheritedTextTokens ?? []).filter(t => {
+    if (ownTextProps.has(t.cssProperty)) return false
+    if (t.cssProperty === 'color' && !colorMatchesAncestor) return false
+    return true
+  })
   // The set we propagate to children: own takes priority per cssProperty,
   // gaps fall through to whatever came from above.
   const textTokensForChildren: TokenRef[] = [...ownTextTokens, ...inheritFromAbove]
@@ -997,7 +1012,7 @@ async function walkNode(
       // out blank wherever the source had vector content.
       if (!(child instanceof HTMLElement) && !(child instanceof SVGElement)) continue
 
-      const childNode = await walkNode(child, thisAbsRect, depth + 1, opts, counter, textTokensForChildren)
+      const childNode = await walkNode(child, thisAbsRect, depth + 1, opts, counter, textTokensForChildren, ownComputedColor)
       if (childNode) children.push(childNode)
 
       if (counter.count >= FIGMA_EXPORT_LIMITS.nodesMax) break
@@ -1157,6 +1172,9 @@ export async function measureLines(
         })
       } else {
         // Opaque inline node — run the existing walker for the subtree.
+        // Pass elComputedColor so walkNode can compare and skip inheriting
+        // color tokens when the child has a different computed color
+        // (e.g. a green/red badge inside a text-default paragraph).
         const walked = await walkNode(
           childEl as Walkable,
           { left: originLeft, top: originTop },
@@ -1164,6 +1182,7 @@ export async function measureLines(
           opts,
           counter,
           inheritedTextTokens,
+          elComputedColor,
         )
         if (walked) {
           const rect = childEl.getBoundingClientRect()
