@@ -93,13 +93,6 @@ export type FigmaExportNode = {
    * SVG and `<img src="*.svg">`.
    */
   backgroundSvgSource?: string
-  /**
-   * Last-resort raster fallback for <svg> and <img> nodes (Phase 1.6).
-   * Captured via html-to-image so the plugin always has SOMETHING to
-   * render even when scrubbed SVG fails `createNodeFromSvg` or the
-   * image source can't be fetched. PNG only, base64-encoded payload.
-   */
-  rasterSnapshot?: { mimeType: 'image/png'; data: string }
   children: FigmaExportNode[]
 }
 

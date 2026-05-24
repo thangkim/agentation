@@ -220,8 +220,14 @@ describe('walkDom — visibility filter', () => {
   })
 })
 
-describe('walkDom — raster snapshot for SVG and IMG (Phase 1.6)', () => {
-  it('attaches a PNG rasterSnapshot when html-to-image succeeds', async () => {
+describe('walkDom — structural asset capture for <svg> / <img>', () => {
+  // The renderer's primary paths render assets structurally:
+  //   - <svg> → figma.createNodeFromSvg(svgSource) → editable vector paths
+  //   - <img> → figma.createImageAsync(imageSrc)   → real image, no pixelation
+  // The walker must populate the right field so the renderer takes those
+  // paths. (Raster fallbacks were removed — vector + image are now the
+  // only asset paths.)
+  it('captures inline <svg> markup as svgSource', async () => {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
     svg.setAttribute('width', '24')
     svg.setAttribute('height', '24')
@@ -236,13 +242,21 @@ describe('walkDom — raster snapshot for SVG and IMG (Phase 1.6)', () => {
     const result = await walkDom(svg as unknown as HTMLElement, { includeTextContent: true, includeSvgSource: true })
     expect(result.ok).toBe(true)
     if (!result.ok) return
+    expect(result.root.svgSource).toBeDefined()
+    expect(result.root.svgSource).toContain('<svg')
+  })
 
-    // jsdom may not support canvas — accept either outcome but if a raster
-    // came back it must be a PNG.
-    if (result.root.rasterSnapshot) {
-      expect(result.root.rasterSnapshot.mimeType).toBe('image/png')
-      expect(typeof result.root.rasterSnapshot.data).toBe('string')
-    }
+  it('captures <img> src as imageSrc', async () => {
+    const img = document.createElement('img')
+    img.setAttribute('src', 'https://example.com/hero.png')
+    img.setAttribute('width', '100')
+    img.setAttribute('height', '100')
+    document.body.appendChild(img)
+
+    const result = await walkDom(img, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.imageSrc).toBe('https://example.com/hero.png')
   })
 })
 
@@ -407,134 +421,156 @@ describe('walkDom — SVG element children', () => {
 })
 
 // =============================================================================
-// Raster snapshot capture — the walker now attaches a PNG snapshot for any
-// element whose visual can't be reproduced by structural Figma primitives:
-// pseudo-elements with content, background-image, or "visual leaves" (no
-// walked children + no text + no svg/img). The renderer overlays the
-// raster as an image fill so the captured pixels appear in Figma even
-// when the captured DOM structure can't carry the visual.
+// Pseudo-element structural walking — ::before / ::after become synthetic
+// FigmaExportNode children using computed pseudo styles + a `content`
+// classifier. The renderer treats them like any other node, so designers
+// get an editable Figma frame/text/image instead of a raster overlay.
 //
-// captureRasterSnapshot uses html-to-image which depends on canvas + image
-// rendering that jsdom doesn't ship — we mock it so the tests assert the
-// walker's decision logic (when to capture) without depending on the
-// underlying canvas implementation.
+// jsdom doesn't implement `getComputedStyle(el, '::before')` — the walker's
+// walkPseudoElement catches and returns null in that environment, so these
+// integration tests verify the no-pseudo path (returns no synthetic
+// children). The classifier + position math have unit-test coverage in
+// pseudo-element.spec.ts.
 // =============================================================================
 
-import { vi } from 'vitest'
-
-vi.mock('./raster-capture', () => ({
-  captureRasterSnapshot: vi.fn(async () => ({ mimeType: 'image/png', data: 'STUB_PNG_BASE64' })),
-}))
-
-describe('walkDom — raster snapshot capture', () => {
-  it('captures raster for a visual leaf (no children, no text, no svg)', async () => {
-    // <div class="hui-tree-node-line" style="width: 20px;">  — the tree-line
-    // pattern from HTree. No element children, no text. The browser shows
-    // the line via class-based CSS (border / background), but the walker
-    // doesn't reproduce class-based decorations beyond what computed styles
-    // carry. Raster is the safety net.
-    const line = el('div', { attrs: { class: 'hui-tree-node-line', style: 'width: 20px; height: 1px;' } })
-    const result = await walkDom(line, { includeTextContent: true })
+describe('walkDom — pseudo-element handling under jsdom', () => {
+  it('emits no synthetic pseudo children when jsdom rejects pseudo-element computed styles', async () => {
+    // jsdom throws `Not implemented` on getComputedStyle(el, '::before'); the
+    // walker's try/catch swallows it and emits no synthetic node. Real
+    // browsers exercise the structural-emit path (verified manually + via
+    // the unit tests for classifyPseudoContent below).
+    const wrap = el('div', { attrs: { class: 'with-tree-line', style: 'width: 200px; height: 24px;' } })
+    const result = await walkDom(wrap)
     expect(result.ok).toBe(true)
     if (!result.ok) return
-    expect(result.root.rasterSnapshot).toBeDefined()
-    expect(result.root.rasterSnapshot?.mimeType).toBe('image/png')
+    // No DOM children + jsdom no-op on pseudos → empty children array.
+    expect(result.root.children).toEqual([])
+  })
+})
+
+// =============================================================================
+// classifyPseudoContent — pure CSS `content` value classifier.
+// =============================================================================
+
+import { classifyPseudoContent } from './walk-dom'
+
+describe('classifyPseudoContent — every CSS content form', () => {
+  it('absent: missing, none, normal', () => {
+    expect(classifyPseudoContent(undefined).kind).toBe('absent')
+    expect(classifyPseudoContent('').kind).toBe('absent')
+    expect(classifyPseudoContent('none').kind).toBe('absent')
+    expect(classifyPseudoContent('normal').kind).toBe('absent')
   })
 
-  it('skips raster when the element has walkable children', async () => {
-    // A container with element children doesn't need raster — children carry
-    // the visual content structurally.
-    const inner = document.createElement('span')
-    inner.appendChild(document.createTextNode('hello'))
-    const container = el('div', { children: [inner] })
-    const result = await walkDom(container, { includeTextContent: true })
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    // The container itself has no pseudo-elements / no background-image /
-    // has children — no raster on it.
-    expect(result.root.rasterSnapshot).toBeUndefined()
+  it('box: empty string literal `""` or `\'\'`', () => {
+    expect(classifyPseudoContent('""').kind).toBe('box')
+    expect(classifyPseudoContent("''").kind).toBe('box')
   })
 
-  it('skips raster when the element has direct text (renders structurally)', async () => {
-    const p = el('p', { text: 'A paragraph.' })
-    const result = await walkDom(p, { includeTextContent: true })
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.root.rasterSnapshot).toBeUndefined()
+  it('text: single quoted string (browser resolves attr/counter/quote already)', () => {
+    expect(classifyPseudoContent('"→"')).toEqual({ kind: 'text', text: '→' })
+    expect(classifyPseudoContent('"My Label"')).toEqual({ kind: 'text', text: 'My Label' })
+    // counter() resolves to a number string before getComputedStyle returns it.
+    expect(classifyPseudoContent('"3"')).toEqual({ kind: 'text', text: '3' })
+    // open-quote resolves to the actual quote char.
+    expect(classifyPseudoContent('"\\""')).toEqual({ kind: 'text', text: '"' })
   })
 
-  it('does NOT raster for linear-gradient backgrounds (applyFills handles them natively)', async () => {
-    // Figma supports GRADIENT_LINEAR/RADIAL paints natively and the renderer's
-    // parseGradient already produces them. Rastering here would double-paint
-    // the gradient on top of the parsed paint.
-    const card = el('div', { attrs: { style: 'background-image: linear-gradient(red, blue); width: 100px; height: 100px;' } })
-    const inner = document.createElement('span')
-    inner.appendChild(document.createTextNode('on top'))
-    card.appendChild(inner)
-
-    const result = await walkDom(card, { includeTextContent: true })
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.root.rasterSnapshot).toBeUndefined()
+  it('text: unicode hex escape decodes to the actual codepoint', () => {
+    // Per CSS spec, `\HEX` consumes one optional whitespace terminator —
+    // `"\\2022 "` decodes to `"•"`, not `"• "`. (The space is part of the
+    // escape sequence, not the string content.)
+    expect(classifyPseudoContent('"\\2022 "')).toEqual({ kind: 'text', text: '•' })
+    // Hex escape without trailing whitespace also works.
+    expect(classifyPseudoContent('"\\2192"')).toEqual({ kind: 'text', text: '→' })
   })
 
-  it('does NOT raster for url() image backgrounds (renderer uses createImageAsync)', async () => {
-    // Non-SVG url() backgrounds (png/jpg/gif/webp) render natively via the
-    // renderer's figma.createImageAsync → IMAGE paint path; raster would be
-    // a wasteful double-paint.
-    const card = el('div', { attrs: { style: 'background-image: url("https://example.com/hero.png"); width: 100px; height: 100px;' } })
-    const inner = document.createElement('span')
-    inner.appendChild(document.createTextNode('on top'))
-    card.appendChild(inner)
-
-    const result = await walkDom(card, { includeTextContent: true })
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.root.rasterSnapshot).toBeUndefined()
+  it('text: concatenated quoted strings join into one string', () => {
+    expect(classifyPseudoContent('"prefix " "suffix"'))
+      .toEqual({ kind: 'text', text: 'prefix suffix' })
   })
 
-  it('captures raster for non-text decorative leaves even when includeTextContent is off', async () => {
-    // Decorative leaves (tree-line dividers, custom spacers, dots) have no
-    // text content — the captured raster pixels can't contain PII, so the
-    // text-include flag isn't a sensible gate. The old broad gate was
-    // suppressing raster here and was wrong; flipped to verify the new
-    // gate-free behavior.
-    const leaf = el('div', { attrs: { class: 'hui-tree-node-line', style: 'width: 20px; height: 1px;' } })
-    const result = await walkDom(leaf, { includeTextContent: false })
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.root.rasterSnapshot).toBeDefined()
+  it('image: single url() call', () => {
+    expect(classifyPseudoContent('url("https://example.com/check.svg")'))
+      .toEqual({ kind: 'image', src: 'https://example.com/check.svg' })
+    expect(classifyPseudoContent("url('check.svg')"))
+      .toEqual({ kind: 'image', src: 'check.svg' })
+    expect(classifyPseudoContent('url(check.svg)'))
+      .toEqual({ kind: 'image', src: 'check.svg' })
   })
 
-  it('captures raster for non-blur filter (drop-shadow, grayscale, etc.)', async () => {
-    // applyEffects only extracts blur(); other filter functions would be
-    // silently dropped, so we raster as the safety net.
-    const node = el('div', {
-      attrs: {
-        style: 'filter: drop-shadow(2px 2px 4px black) grayscale(0.5); width: 100px; height: 100px;',
-      },
-    })
-    // Give it a child so the visual-leaf branch doesn't fire — we want to
-    // verify the filter branch specifically.
-    const inner = document.createElement('span')
-    inner.appendChild(document.createTextNode('content'))
-    node.appendChild(inner)
+  it('mixed: text + url combined — caller should skip + warn', () => {
+    expect(classifyPseudoContent('"prefix " url("badge.svg")').kind).toBe('mixed')
+  })
+})
 
-    const result = await walkDom(node, { includeTextContent: true })
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.root.rasterSnapshot).toBeDefined()
+// =============================================================================
+// hasUnsupportedFilter — only drop-shadow + blur are renderer-supported.
+// =============================================================================
+
+import { hasUnsupportedFilter } from './walk-dom'
+
+describe('hasUnsupportedFilter', () => {
+  it('returns false for none / empty / blur / drop-shadow / both combined', () => {
+    expect(hasUnsupportedFilter('none')).toBe(false)
+    expect(hasUnsupportedFilter('')).toBe(false)
+    expect(hasUnsupportedFilter('blur(4px)')).toBe(false)
+    expect(hasUnsupportedFilter('drop-shadow(2px 2px 4px black)')).toBe(false)
+    expect(hasUnsupportedFilter('blur(2px) drop-shadow(1px 1px 2px black)')).toBe(false)
   })
 
-  it('does NOT raster for blur-only filter (applyEffects handles blur)', async () => {
-    const node = el('div', { attrs: { style: 'filter: blur(4px); width: 100px; height: 100px;' } })
-    const inner = document.createElement('span')
-    inner.appendChild(document.createTextNode('content'))
-    node.appendChild(inner)
+  it('returns true when any unsupported function is present', () => {
+    expect(hasUnsupportedFilter('grayscale(0.5)')).toBe(true)
+    expect(hasUnsupportedFilter('brightness(1.2)')).toBe(true)
+    expect(hasUnsupportedFilter('contrast(0.8)')).toBe(true)
+    expect(hasUnsupportedFilter('saturate(2)')).toBe(true)
+    expect(hasUnsupportedFilter('hue-rotate(90deg)')).toBe(true)
+    expect(hasUnsupportedFilter('invert(1)')).toBe(true)
+    expect(hasUnsupportedFilter('sepia(0.5)')).toBe(true)
+    // Mixed: even one unsupported makes the whole filter unsupported.
+    expect(hasUnsupportedFilter('blur(2px) grayscale(0.5)')).toBe(true)
+  })
 
-    const result = await walkDom(node, { includeTextContent: true })
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.root.rasterSnapshot).toBeUndefined()
+  it('handles paren-nested colors inside drop-shadow without confusion', () => {
+    expect(hasUnsupportedFilter('drop-shadow(2px 2px 4px rgba(0, 0, 0, 0.4))')).toBe(false)
+  })
+})
+
+// =============================================================================
+// recognizePrimitiveColorTokens — raw Tailwind palette fallback.
+// =============================================================================
+
+import { recognizeSemanticTokens } from '../handoff/design-system-context'
+
+describe('recognizeSemanticTokens — primitive color fallback', () => {
+  it('maps `text-gray-700` to `Light/Gray/700`', () => {
+    expect(recognizeSemanticTokens(['text-gray-700']))
+      .toEqual([{ class: 'text-gray-700', tokenName: 'Light/Gray/700', cssProperty: 'color' }])
+  })
+
+  it('maps `bg-blue-500` to `Light/Blue/500`', () => {
+    expect(recognizeSemanticTokens(['bg-blue-500']))
+      .toEqual([{ class: 'bg-blue-500', tokenName: 'Light/Blue/500', cssProperty: 'background-color' }])
+  })
+
+  it('maps `border-red-300` to `Light/Red/300`', () => {
+    expect(recognizeSemanticTokens(['border-red-300']))
+      .toEqual([{ class: 'border-red-300', tokenName: 'Light/Red/300', cssProperty: 'border-color' }])
+  })
+
+  it('semantic match wins over primitive when both could apply', () => {
+    // `text-default` is in HDS textColors, so it should NOT fall through to
+    // primitive even though it superficially matches the pattern.
+    const tokens = recognizeSemanticTokens(['text-default'])
+    expect(tokens.length).toBe(1)
+    expect(tokens[0]?.tokenName).toBe('text-default')
+  })
+
+  it('ignores unknown palettes (e.g. `text-mauve-400`)', () => {
+    expect(recognizeSemanticTokens(['text-mauve-400'])).toEqual([])
+  })
+
+  it('ignores out-of-range shades (e.g. `text-gray-1000`)', () => {
+    expect(recognizeSemanticTokens(['text-gray-1000'])).toEqual([])
   })
 })

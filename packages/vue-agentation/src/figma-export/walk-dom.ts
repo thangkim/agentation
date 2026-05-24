@@ -19,7 +19,6 @@ import { detectComponentChain, type ComponentChainEntry } from '../handoff/compo
 import { recognizeSemanticTokens, recognizeDivideTokens } from '../handoff/design-system-context'
 import { TAILWIND_TO_FIGMA_TOKEN_NAME } from './tailwind-to-figma-token-name'
 import { scrubSvgForFigma } from './svg-scrubber'
-import { captureRasterSnapshot } from './raster-capture'
 import { flattenSvgForCapture } from './flatten-svg'
 
 // ---------------------------------------------------------------------------
@@ -101,7 +100,18 @@ function sides4(
  */
 type Walkable = HTMLElement | SVGElement
 
-function extractComputedStyles(el: Walkable, styles: CSSStyleDeclaration): ComputedStyles {
+function extractComputedStyles(_el: Walkable, styles: CSSStyleDeclaration): ComputedStyles {
+  return extractComputedStylesFromDeclaration(styles)
+}
+
+/**
+ * Element-agnostic variant — works off a CSSStyleDeclaration directly so it
+ * can be reused for pseudo-element styles obtained via
+ * `getComputedStyle(parent, '::before')`. The element-only call above is
+ * preserved for call-site readability (the walker passes `el` around for
+ * unrelated reasons) and forwards here.
+ */
+function extractComputedStylesFromDeclaration(styles: CSSStyleDeclaration): ComputedStyles {
   const display = styles.display
   const lineHeightRaw = styles.lineHeight
   const lineHeight: ComputedStyles['lineHeight'] =
@@ -611,11 +621,21 @@ async function walkNode(
   // recursed because their inline XML (svgSource) already encodes the full
   // vector content; per-element walking would produce empty frames per
   // <path>/<g>/etc. with no useful structure.
+  //
+  // Pseudo-elements (::before, ::after) are NOT in the DOM, so a child loop
+  // misses them. We emit synthetic FigmaExportNode children for each visible
+  // pseudo using its computed styles + computed `content`. Order matches
+  // CSS painter rules: ::before comes first, ::after last — so the
+  // renderer's auto-layout flows them at the same positions a browser would.
   const thisAbsRect = { left: rect.left, top: rect.top }
   const children: FigmaExportNode[] = []
-  if (el.tagName.toLowerCase() !== 'svg') {
+  const isSvg = el.tagName.toLowerCase() === 'svg'
+
+  if (!isSvg) {
+    const before = walkPseudoElement(el, '::before', rect)
+    if (before) children.push(before)
+
     for (const child of Array.from(el.children)) {
-      // Skip denylist subtrees
       if (isDenylisted(child)) continue
       // Recurse both HTML and SVG element children. The previous
       // `instanceof HTMLElement` check silently dropped any inline SVG
@@ -626,29 +646,28 @@ async function walkNode(
       const childNode = await walkNode(child, thisAbsRect, depth + 1, opts, counter)
       if (childNode) children.push(childNode)
 
-      // Stop if node cap reached
       if (counter.count >= FIGMA_EXPORT_LIMITS.nodesMax) break
     }
+
+    const after = walkPseudoElement(el, '::after', rect)
+    if (after) children.push(after)
   }
+
   node.children = children
 
-  // Phase 1.6 + visual-leaf safety net: PNG snapshot so the renderer has
-  // pixels for anything Figma's structural primitives can't reproduce —
-  // pseudo-elements (::before/::after with content), background-images
-  // (gradients/patterns), masks, filters, AND any leaf element that ends
-  // up structurally empty (no children, no text, no svg/img source). The
-  // renderer prefers structural rendering and falls back to the raster
-  // only when needed.
-  //
-  // Note: the original Phase 1.6 raster was gated behind `includeTextContent`
-  // ("raster pixels can carry text"), but that's too coarse — a decorative
-  // tree-line `<div class="hui-tree-node-line">` has no text content at all,
-  // yet the gate would silently drop its raster whenever the caller asked
-  // for layout-only export. The `includeTextContent` flag continues to gate
-  // text capture (node.text) — raster capture stands on its own.
-  if (shouldCaptureRaster(el, styles, node)) {
-    const raster = await captureRasterSnapshot(el as HTMLElement)
-    if (raster) node.rasterSnapshot = raster
+  // Non-blur, non-drop-shadow filter functions (grayscale, brightness,
+  // contrast, saturate, hue-rotate, invert, sepia) lose fidelity on the
+  // destination — Figma has no native equivalent. Warn once so prototype
+  // owners notice; the raster fallback we used to emit produced uneditable
+  // baked-in pixels at the wrong scale, which was worse than rendering the
+  // un-filtered colors.
+  const filterRaw = node.computed.filter
+  if (filterRaw && hasUnsupportedFilter(filterRaw)) {
+    console.warn(
+      `[figma-export] unsupported filter '${filterRaw}' on <${node.tag}> — ` +
+      `Figma can only render blur() / drop-shadow(); other filter functions ` +
+      `will paint without the effect applied.`,
+    )
   }
 
   // Mapped components are NO LONGER sealed (Phase 1.2). The walker emits both
@@ -660,122 +679,353 @@ async function walkNode(
   return node
 }
 
-/**
- * Decide whether this element needs a raster snapshot — the LAST-RESORT path
- * for visuals the figma-holistics renderer can't reproduce structurally.
- *
- * Audit of what the renderer DOES handle today (so we don't raster over
- * working structural fills):
- *   - `background-color`               → SOLID paint via applyFills
- *   - `linear/radial/conic-gradient()` → GRADIENT_* paint via applyFills + parseGradient
- *   - `border`                         → strokes (per-side widths, dashed)
- *   - `border-radius` + `overflow:hidden` → corner radii + clipsContent
- *   - `box-shadow`                     → DROP_SHADOW/INNER_SHADOW effects
- *   - `filter: blur(...)`              → LAYER_BLUR effect
- *   - `backdrop-filter: blur(...)`     → BACKGROUND_BLUR effect
- *   - `transform: rotate(...)`         → node.rotation
- *   - All text properties              → applyTextStyling
- *
- * Triggers raster ONLY where the renderer has a real gap:
- *
- *   1. `<svg>` / `<img>` — the primary asset path (createNodeFromSvg /
- *      createImageAsync) can fail on complex SVG features or broken URLs.
- *   2. Pseudo-element content (::before / ::after with non-'none' content) —
- *      browser-generated, not in the DOM at all.
- *   3. "Visual leaf" — no walked children, no text, no svg/img source. The
- *      element's appearance comes from class-based CSS we can't fully
- *      enumerate (tree-line divs, decorative spacers, dividers, custom
- *      separators).
- *   4. `filter` with non-blur functions (drop-shadow, grayscale, brightness,
- *      contrast, saturate, hue-rotate, invert, sepia) — applyEffects only
- *      extracts `blur(...)`; everything else would be silently dropped.
- *
- * Explicit non-triggers (renderer handles them — raster would double-paint):
- *   - linear/radial/conic gradients      → GRADIENT_* via parseGradient
- *   - `background-image: url(...)`       → IMAGE paint via createImageAsync
- *   - background-position/size/repeat    → per-paint scaleMode + imageTransform
- *   - solid backgrounds, borders, shadows, blur filters, rotations
- *
- * Known gaps NOT covered here (would need walker capture + raster):
- *   - `mask` / `clip-path` — not in ComputedStyles today
- *   - `mix-blend-mode`, `background-blend-mode`
- */
-function shouldCaptureRaster(
-  el: Walkable,
-  styles: CSSStyleDeclaration,
-  node: FigmaExportNode,
-): boolean {
-  const tag = el.tagName.toLowerCase()
+// ---------------------------------------------------------------------------
+// Filter classification — drop-shadow + blur are structural (DROP_SHADOW
+// effect + LAYER_BLUR effect via the plugin's applyEffects). Anything else
+// (grayscale, brightness, contrast, saturate, hue-rotate, invert, sepia)
+// can't be reproduced in Figma; we drop them and warn rather than rasterize
+// the parent element (the old behaviour produced uneditable PNGs at the
+// wrong size).
+// ---------------------------------------------------------------------------
 
-  // (1) Asset primary path may fail — snapshot as safety net.
-  if (tag === 'svg' || tag === 'img') return true
+const SUPPORTED_FILTER_FUNCTIONS = new Set(['blur', 'drop-shadow'])
 
-  // (2) Pseudo-element generated content.
-  if (hasVisiblePseudoElement(el)) return true
-
-  // (3) Visual leaf.
-  const isVisualLeaf =
-    node.children.length === 0
-    && !node.text
-    && !node.svgSource
-    && !node.imageSrc
-    && !node.image
-  if (isVisualLeaf) return true
-
-  // (4) Non-blur filter functions — applyEffects only extracts blur(); other
-  //     filter functions (drop-shadow, grayscale, brightness, contrast,
-  //     saturate, hue-rotate, invert, sepia) need raster to render correctly.
-  const filter = styles.filter
-  if (filter && filter !== 'none' && !isOnlyBlur(filter)) return true
-
-  // url() backgrounds intentionally NOT a raster trigger: applyFills handles
-  // them natively via figma.createImageAsync → IMAGE paint (alongside the
-  // existing gradient parsing for linear/radial/conic). Mapping covers
-  // background-size (cover→FILL, contain→FIT) and background-position via
-  // the per-paint imageTransform.
-
+// Exported for unit tests; not part of the public API surface.
+export function hasUnsupportedFilter(filter: string): boolean {
+  const trimmed = filter.trim()
+  if (!trimmed || trimmed === 'none') return false
+  for (const fn of extractFilterFunctions(trimmed)) {
+    if (!SUPPORTED_FILTER_FUNCTIONS.has(fn)) return true
+  }
   return false
 }
 
-/**
- * `true` when the `filter` value contains only `blur(...)` calls (one or
- * more). Anything else (drop-shadow, grayscale, brightness, etc.) needs
- * raster because applyEffects only knows how to extract blur.
- */
-function isOnlyBlur(filter: string): boolean {
-  return /^(\s*blur\(\s*[\d.]+\s*(?:px|rem|em)?\s*\)\s*)+$/i.test(filter)
-}
-
-function hasVisiblePseudoElement(el: Walkable): boolean {
-  for (const pseudo of ['::before', '::after'] as const) {
-    try {
-      const ps = window.getComputedStyle(el, pseudo)
-      if (!ps) continue
-      const content = ps.content
-      // `'none'` / `'normal'` / missing → no generated content at all.
-      if (!content || content === 'none' || content === 'normal') continue
-
-      // CSS computed `content` quotes string literals: `content: "→"` reads
-      // back as `'"→"'`. Treat any non-empty-string content as visible (the
-      // glyphs / counter number / attr() value / url() image will paint even
-      // without explicit width/height — `width: auto` reads as `'auto'` so a
-      // pure dimension check misses them).
-      const isEmptyString = content === '""' || content === "''"
-      if (!isEmptyString) return true
-
-      // `content: ""` is the "draw a line/dot/decoration" pattern — the
-      // pseudo is only visible when it has a sized box or coloured fill.
-      const w = parseFloat(ps.width) || 0
-      const h = parseFloat(ps.height) || 0
-      const bg = ps.backgroundColor
-      const hasBg = bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)'
-      const border = parseFloat(ps.borderTopWidth) + parseFloat(ps.borderRightWidth)
-        + parseFloat(ps.borderBottomWidth) + parseFloat(ps.borderLeftWidth)
-      if (w > 0 || h > 0 || hasBg || border > 0) return true
-    } catch {
-      // jsdom may not implement pseudo-element computed styles — skip.
+function extractFilterFunctions(filter: string): string[] {
+  // Each filter function is a name followed by `(`. Walk paren-aware so
+  // nested rgb()/hsl() inside drop-shadow color doesn't fool us.
+  const out: string[] = []
+  let i = 0
+  while (i < filter.length) {
+    while (i < filter.length && /\s/.test(filter[i]!)) i++
+    let nameStart = i
+    while (i < filter.length && /[\w-]/.test(filter[i]!)) i++
+    const name = filter.slice(nameStart, i).toLowerCase()
+    if (!name) break
+    out.push(name)
+    if (filter[i] !== '(') break
+    let depth = 1
+    i++
+    while (i < filter.length && depth > 0) {
+      if (filter[i] === '(') depth++
+      else if (filter[i] === ')') depth--
+      i++
     }
   }
+  return out
+}
+
+// ---------------------------------------------------------------------------
+// Pseudo-element structural walker
+// ---------------------------------------------------------------------------
+//
+// CSS `::before` and `::after` live entirely in the rendering tree — they
+// don't appear in the DOM, so a child loop misses them. We emit one synthetic
+// FigmaExportNode child per visible pseudo using the parent's computed
+// pseudo styles + a parser for the resolved `content` value. The renderer
+// treats the synthetic node like any other (FRAME / TEXT / image fill) so
+// the output is editable Figma geometry, not a raster overlay.
+
+// Exported for unit tests; not part of the public API surface.
+export type PseudoContentKind =
+  | { kind: 'absent' }
+  | { kind: 'box' }                       // content: "" — render only border/bg
+  | { kind: 'text'; text: string }        // content: "x" / attr() / counter() / open-quote
+  | { kind: 'image'; src: string }        // content: url(...)
+  | { kind: 'mixed' }                     // text + url concatenated — TODO
+
+/**
+ * Walk a pseudo-element (`::before` / `::after`) into a synthetic
+ * FigmaExportNode child. Returns null when the pseudo is absent, hidden, or
+ * has zero rendered area.
+ *
+ * Positioning:
+ *   - `absolute` / `fixed` / `sticky` — pseudo bbox derived from computed
+ *     `left`/`top` (or `right`/`bottom` for the opposite anchor).
+ *   - `static` / `relative` — pseudo flows inline at the start (::before) or
+ *     end (::after) of the parent's content area; child x=0/y=0 and the
+ *     renderer's auto-layout reflows it into place. `relative` keeps the
+ *     flow but applies the offset.
+ *
+ * Sizing (when computed width/height resolve to 'auto'):
+ *   - text content → canvas measureText with the pseudo's own font
+ *   - image content → load the image and read naturalWidth/Height
+ *   - box content (content: "") → 0×0; element-level visibility gate drops it
+ */
+function walkPseudoElement(
+  parentEl: Walkable,
+  pseudo: '::before' | '::after',
+  parentRect: DOMRect,
+): FigmaExportNode | null {
+  let ps: CSSStyleDeclaration
+  try {
+    ps = window.getComputedStyle(parentEl, pseudo)
+  } catch {
+    // jsdom may not implement pseudo-element computed styles.
+    return null
+  }
+  if (!ps) return null
+
+  // Visibility gate
+  if (ps.display === 'none') return null
+  if (ps.visibility === 'hidden' || ps.visibility === 'collapse') return null
+  if (parseFloat(ps.opacity) === 0) return null
+
+  const contentClass = classifyPseudoContent(ps.content)
+  if (contentClass.kind === 'absent') return null
+  if (contentClass.kind === 'mixed') {
+    // Spec case: `content: "label" url("...")` concatenates text + image into
+    // a single pseudo. Browsers paint both inline; Figma has no native way
+    // to combine them in one node. Practical occurrence is essentially nil
+    // in real prototypes, so we skip and warn — when this fires for the
+    // first time, split into two synthetic siblings here.
+    console.warn(
+      `[figma-export] mixed pseudo content (text + url) on ${pseudo} ` +
+      `not yet supported — pseudo skipped. Add separator support if this fires.`,
+    )
+    return null
+  }
+
+  const rect = resolvePseudoRect(parentEl, ps, contentClass, parentRect)
+  if (!rect) return null
+
+  // Boxes with empty content need positive paint signal to be worth emitting.
+  if (contentClass.kind === 'box' && !hasPositivePaintSignal(ps, rect)) return null
+
+  const computed = extractComputedStylesFromDeclaration(ps)
+
+  const node: FigmaExportNode = {
+    id: nextNodeId(),
+    tag: pseudo === '::before' ? '_pseudo-before' : '_pseudo-after',
+    rect,
+    computed,
+    children: [],
+  }
+
+  if (contentClass.kind === 'text') {
+    node.text = contentClass.text
+  } else if (contentClass.kind === 'image') {
+    node.imageSrc = contentClass.src
+  }
+
+  return node
+}
+
+/**
+ * Resolve CSS computed `content` into one of the structural categories the
+ * renderer can act on. `getComputedStyle` returns the *used* value — `attr()`,
+ * `counter()`, and `open-quote` are already resolved to their literal strings
+ * — so we only need a small CSS string-literal + url() parser.
+ */
+// Exported for unit tests; not part of the public API surface.
+export function classifyPseudoContent(content: string | undefined): PseudoContentKind {
+  if (!content) return { kind: 'absent' }
+  const trimmed = content.trim()
+  if (!trimmed || trimmed === 'none' || trimmed === 'normal') return { kind: 'absent' }
+  if (trimmed === '""' || trimmed === "''") return { kind: 'box' }
+
+  // Token-walk: collect quoted strings and url() calls.
+  const texts: string[] = []
+  const urls: string[] = []
+  let i = 0
+  while (i < trimmed.length) {
+    const ch = trimmed[i]!
+    if (ch === '"' || ch === "'") {
+      const end = findStringEnd(trimmed, i, ch)
+      if (end === -1) break
+      texts.push(unescapeCssString(trimmed.slice(i + 1, end)))
+      i = end + 1
+    } else if (trimmed.startsWith('url(', i)) {
+      const open = i + 'url('.length
+      let depth = 1
+      let j = open
+      while (j < trimmed.length && depth > 0) {
+        if (trimmed[j] === '(') depth++
+        else if (trimmed[j] === ')') depth--
+        if (depth > 0) j++
+      }
+      const inner = trimmed.slice(open, j).trim()
+      // url("foo") | url('foo') | url(foo) — strip surrounding quotes.
+      const cleaned = inner.replace(/^(['"])(.*)\1$/, '$2')
+      urls.push(cleaned)
+      i = j + 1
+    } else {
+      i++
+    }
+  }
+
+  if (texts.length === 0 && urls.length === 0) return { kind: 'absent' }
+  if (urls.length === 0) {
+    const text = texts.join('')
+    if (!text) return { kind: 'box' }
+    return { kind: 'text', text }
+  }
+  if (texts.length === 0 && urls.length === 1) {
+    return { kind: 'image', src: urls[0]! }
+  }
+  return { kind: 'mixed' }
+}
+
+function findStringEnd(s: string, start: number, quote: string): number {
+  for (let i = start + 1; i < s.length; i++) {
+    if (s[i] === '\\') { i++; continue }
+    if (s[i] === quote) return i
+  }
+  return -1
+}
+
+/**
+ * Unescape CSS string literal escapes — `\\NN` hex codepoints and backslash
+ * escapes. Browsers already resolved these in the COMPUTED value, but some
+ * older engines emit raw escapes; this normalises consistently.
+ */
+function unescapeCssString(s: string): string {
+  return s.replace(/\\([0-9a-fA-F]{1,6})\s?|\\(.)/g, (_, hex, lit) => {
+    if (hex) return String.fromCodePoint(parseInt(hex, 16))
+    return lit
+  })
+}
+
+/**
+ * Compute the pseudo's bbox relative to the parent rect. Returns null when
+ * the pseudo has zero rendered area (width=0 AND height=0 with nothing to
+ * paint).
+ */
+function resolvePseudoRect(
+  parentEl: Walkable,
+  ps: CSSStyleDeclaration,
+  content: PseudoContentKind,
+  parentRect: DOMRect,
+): { x: number; y: number; w: number; h: number } | null {
+  const pos = ps.position
+  const isAbsolute = pos === 'absolute' || pos === 'fixed' || pos === 'sticky'
+
+  let w = pxVal(ps.width)
+  let h = pxVal(ps.height)
+  // `width: auto` reads back literally for pseudos with no explicit width;
+  // we fall back to text/image measurement.
+  if (w <= 0 || ps.width === 'auto') {
+    w = measurePseudoWidth(ps, content)
+  }
+  if (h <= 0 || ps.height === 'auto') {
+    h = measurePseudoHeight(ps, content, w)
+  }
+
+  // Account for borders the renderer will paint (CSS box model adds border
+  // outside the content rect; Figma's strokesIncludedInLayout matches that).
+  const borderH =
+    pxVal(ps.borderLeftWidth) + pxVal(ps.borderRightWidth)
+  const borderV =
+    pxVal(ps.borderTopWidth) + pxVal(ps.borderBottomWidth)
+  if (content.kind === 'box') {
+    w = Math.max(w, 0) + borderH
+    h = Math.max(h, 0) + borderV
+  }
+
+  let x: number, y: number
+  if (isAbsolute) {
+    // CSS absolute uses the nearest positioned ancestor. The walker emits the
+    // pseudo as a child of `parentEl`, so coords are parent-relative.
+    if (ps.left !== 'auto') {
+      x = pxVal(ps.left)
+    } else if (ps.right !== 'auto') {
+      x = Math.round(parentRect.width) - pxVal(ps.right) - w
+    } else {
+      x = 0
+    }
+    if (ps.top !== 'auto') {
+      y = pxVal(ps.top)
+    } else if (ps.bottom !== 'auto') {
+      y = Math.round(parentRect.height) - pxVal(ps.bottom) - h
+    } else {
+      y = 0
+    }
+  } else {
+    // Static/relative: the pseudo is rendered inline by the browser. We can't
+    // measure its exact inline position without injecting a measurement
+    // element, so we anchor at (0,0) and let the renderer flow it via
+    // auto-layout. Pseudos appear at the start of the parent for ::before
+    // and end for ::after — that ordering happens in walkNode where we
+    // push synthetic children AFTER the real ones (so ::before would land
+    // last in flow, opposite of CSS). Fix up by emitting ::before BEFORE
+    // real children if needed — see walkNode site for the order.
+    x = 0
+    y = 0
+    if (pos === 'relative') {
+      if (ps.left !== 'auto') x += pxVal(ps.left)
+      if (ps.top !== 'auto') y += pxVal(ps.top)
+    }
+  }
+
+  if (w <= 0 && h <= 0) return null
+  return { x: Math.round(x), y: Math.round(y), w: Math.round(Math.max(w, 0)), h: Math.round(Math.max(h, 0)) }
+}
+
+let _measureCanvas: HTMLCanvasElement | null = null
+function measurePseudoWidth(ps: CSSStyleDeclaration, content: PseudoContentKind): number {
+  if (content.kind === 'text') {
+    try {
+      if (!_measureCanvas) _measureCanvas = document.createElement('canvas')
+      const ctx = _measureCanvas.getContext('2d')
+      if (!ctx) return 0
+      // Canvas font shorthand: `<weight> <size>px <family>`.
+      const weight = ps.fontWeight || '400'
+      const sizePx = pxVal(ps.fontSize) || 16
+      const family = ps.fontFamily || 'sans-serif'
+      ctx.font = `${weight} ${sizePx}px ${family}`
+      return ctx.measureText(content.text).width
+    } catch {
+      return 0
+    }
+  }
+  return 0
+}
+
+function measurePseudoHeight(
+  ps: CSSStyleDeclaration,
+  content: PseudoContentKind,
+  _w: number,
+): number {
+  if (content.kind === 'text') {
+    const lh = ps.lineHeight
+    if (lh === 'normal' || !lh) return pxVal(ps.fontSize) * 1.2 || 0
+    const lhPx = pxVal(lh)
+    if (lhPx > 0) return lhPx
+    const ratio = parseFloat(lh)
+    if (!isNaN(ratio)) return ratio * (pxVal(ps.fontSize) || 16)
+    return pxVal(ps.fontSize) * 1.2 || 0
+  }
+  return 0
+}
+
+function hasPositivePaintSignal(
+  ps: CSSStyleDeclaration,
+  rect: { w: number; h: number },
+): boolean {
+  if (rect.w <= 0 || rect.h <= 0) {
+    // No size means no visible box. (Bordered zero-size boxes wouldn't paint
+    // anything either.)
+    return false
+  }
+  const bg = ps.backgroundColor
+  if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') return true
+  if (ps.backgroundImage && ps.backgroundImage !== 'none') return true
+  if (
+    pxVal(ps.borderTopWidth) > 0 ||
+    pxVal(ps.borderRightWidth) > 0 ||
+    pxVal(ps.borderBottomWidth) > 0 ||
+    pxVal(ps.borderLeftWidth) > 0
+  ) return true
+  if (ps.boxShadow && ps.boxShadow !== 'none') return true
   return false
 }
 

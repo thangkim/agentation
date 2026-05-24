@@ -103,9 +103,81 @@ export function recognizeSemanticTokens(classList: string[]): HandoffMatchedToke
     if (typo) { matched.push(typo); continue }
 
     const shadow = matchShadow(cls, base)
-    if (shadow) matched.push(shadow)
+    if (shadow) { matched.push(shadow); continue }
+
+    // Primitive color fallback — `text-gray-700`, `bg-blue-500`, etc.
+    // Semantic recognizer above only catches HDS-named tokens; raw
+    // Tailwind palette classes flow through here so the renderer still
+    // produces a Figma variable binding (`Light/Gray/700`) instead of a
+    // raw RGB fill.
+    const primitive = matchPrimitiveColor(cls, base)
+    if (primitive) matched.push(primitive)
   }
   return matched
+}
+
+// =============================================================================
+// Primitive color fallback — raw Tailwind palette → Figma primitive variable
+// =============================================================================
+//
+// Figma library publishes one variable per Tailwind palette stop under the
+// `Light/<Color>/<Shade>` path. So `text-gray-700` should bind to the
+// `Light/Gray/700` variable, exactly the way `text-default` binds to
+// `text/default`. The semantic recognizer doesn't catch raw palette classes
+// (gray/blue/red/...) because HDS doesn't include them in its tokens map.
+// This recognizer fills that gap.
+//
+// Output tokenName is the Figma variable PATH (e.g. `Light/Gray/700`), already
+// in canonical form. The walker's TAILWIND_TO_FIGMA_TOKEN_NAME lookup leaves
+// it unchanged (no entry → returns the input), so it reaches the plugin's
+// variable resolver as-is.
+
+const PRIMITIVE_COLOR_GROUPS = {
+  bg:     'background-color',
+  text:   'color',
+  border: 'border-color',
+} as const
+
+// Tailwind palette names we know exist as `Light/<Capitalized>/<shade>` keys
+// in `figma-holistics/src/styles/variable-keys.ts`. If the library publishes
+// additional palettes later, add them here.
+const PRIMITIVE_PALETTE_NAMES = new Set([
+  'gray', 'blue', 'green', 'red', 'orange', 'purple',
+  // 'yellow', 'pink' etc. — extend only if confirmed in variable-keys.ts.
+])
+
+// Canonical Tailwind shade stops. `50` is the lightest; `950` is sometimes
+// published but treated as optional — only matched if the library has it.
+const PRIMITIVE_SHADES = new Set([
+  '50', '100', '200', '300', '400', '500', '600', '700', '800', '900',
+])
+
+function capitalize(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1)
+}
+
+function matchPrimitiveColor(cls: string, base: string): HandoffMatchedToken | null {
+  // base form: `{group}-{palette}-{shade}` e.g. `text-gray-700`, `bg-blue-500`.
+  // The last `-` segment is the shade; the segment before is the palette.
+  const lastDash = base.lastIndexOf('-')
+  if (lastDash <= 0) return null
+  const shade = base.slice(lastDash + 1)
+  if (!PRIMITIVE_SHADES.has(shade)) return null
+
+  const head = base.slice(0, lastDash)
+  const firstDash = head.indexOf('-')
+  if (firstDash <= 0) return null
+  const group = head.slice(0, firstDash) as keyof typeof PRIMITIVE_COLOR_GROUPS
+  const palette = head.slice(firstDash + 1)
+
+  if (!(group in PRIMITIVE_COLOR_GROUPS)) return null
+  if (!PRIMITIVE_PALETTE_NAMES.has(palette)) return null
+
+  return {
+    class: cls,
+    tokenName: `Light/${capitalize(palette)}/${shade}`,
+    cssProperty: PRIMITIVE_COLOR_GROUPS[group],
+  }
 }
 
 /**
