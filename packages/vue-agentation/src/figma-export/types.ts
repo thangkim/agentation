@@ -107,6 +107,10 @@ export type ComputedStyles = {
   rowGap?: number
   columnGap?: number
   flexWrap?: string
+  /** flex-grow value on this element (child of a flex container). */
+  flexGrow?: number
+  /** flex-shrink value on this element (child of a flex container). */
+  flexShrink?: number
   padding: BoxSides<number>
   margin: BoxSides<number>
   border: { width: BoxSides<number>; color: string; style: string }

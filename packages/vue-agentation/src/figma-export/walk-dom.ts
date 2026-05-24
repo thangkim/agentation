@@ -173,6 +173,11 @@ function extractComputedStylesFromDeclaration(styles: CSSStyleDeclaration): Comp
       rowGap: pxVal(styles.rowGap) || undefined,
       columnGap: pxVal(styles.columnGap) || undefined,
     }),
+    // flex-grow/shrink are child properties — capture on any element so the
+    // layout engine can detect spacer divs (flex-grow > 0) that break geometry
+    // reconciliation and should trigger CSS-driven flex fallback.
+    ...(parseFloat(styles.flexGrow) > 0 && { flexGrow: parseFloat(styles.flexGrow) }),
+    ...(parseFloat(styles.flexShrink) !== 1 && { flexShrink: parseFloat(styles.flexShrink) }),
     padding: sides4(styles, 'padding-top', 'padding-right', 'padding-bottom', 'padding-left'),
     margin: sides4(styles, 'margin-top', 'margin-right', 'margin-bottom', 'margin-left'),
     border: {
