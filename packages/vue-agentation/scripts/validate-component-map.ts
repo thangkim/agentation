@@ -76,9 +76,14 @@ export function collectComponentMapErrors(): string[] {
           report(`${label}: ${m.kind} mapping on '${m.vueProp}' has empty iconLibraryKeyByName`)
         }
       }
-      if (m.kind === 'nested-variant' || m.kind === 'nested-text' || m.kind === 'nested-icon-swap') {
+      if (m.kind === 'nested-variant' || m.kind === 'nested-text' || m.kind === 'nested-icon-swap' || m.kind === 'nested-boolean-presence' || m.kind === 'nested-presence') {
         if (typeof m.nestedLayerName !== 'string' || m.nestedLayerName.length === 0) {
           report(`${label}: ${m.kind} mapping on '${m.vueProp}' requires non-empty nestedLayerName`)
+        }
+      }
+      if (m.kind === 'nested-presence') {
+        if (!m.trueValue || !m.falseValue) {
+          report(`${label}: nested-presence mapping on '${m.vueProp}' requires non-empty trueValue and falseValue`)
         }
       }
       if (m.kind === 'slot-content') {
@@ -120,6 +125,10 @@ function isValidMapping(m: PropMapping): boolean {
       return typeof m.figmaProperty === 'string' && m.figmaProperty.length > 0
     case 'nested-text':
       return typeof m.figmaSlot === 'string' && m.figmaSlot.length > 0
+    case 'nested-boolean-presence':
+      return typeof m.figmaSlot === 'string' && m.figmaSlot.length > 0
+    case 'nested-presence':
+      return typeof m.figmaProperty === 'string' && m.figmaProperty.length > 0
     case 'nested-icon-swap':
       return typeof m.figmaSlot === 'string' && m.figmaSlot.length > 0 && typeof m.iconLibraryKeyByName === 'object'
     case 'slot-content':

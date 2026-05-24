@@ -78,6 +78,8 @@ export type PropMapping =
   | IconSwapMapping
   | NestedVariantMapping
   | NestedTextMapping
+  | NestedBooleanPresenceMapping
+  | NestedPresenceMapping
   | NestedIconSwapMapping
   | SlotContentMapping
 
@@ -164,6 +166,36 @@ type NestedTextMapping = {
   vueProp: string
   nestedLayerName: string
   figmaSlot: string
+}
+
+/**
+ * Vue prop's presence flips a BOOLEAN slot on a NESTED INSTANCE — same semantics
+ * as `boolean-presence` but the target is a property on a named descendant
+ * instance, not the outer one. Use when a composite component has visibility
+ * gates on its inner instance (e.g. HCollapsibleSection's data-model TitleText
+ * sub-component gates icon visibility via its own `hasIconLeft?` boolean).
+ */
+type NestedBooleanPresenceMapping = {
+  kind: 'nested-boolean-presence'
+  vueProp: string
+  nestedLayerName: string
+  figmaSlot: string
+}
+
+/**
+ * Vue prop's presence flips a VARIANT on a NESTED INSTANCE — mirror of outer
+ * `presence` but targeting a property on a named descendant. Use when the
+ * nested instance's cpd has a VARIANT (with True/False or similar binary
+ * options) that should reflect presence of a Vue string/value prop.
+ * Example: HModal.leftText → nested Footer's `Left text?` VARIANT.
+ */
+type NestedPresenceMapping = {
+  kind: 'nested-presence'
+  vueProp: string
+  nestedLayerName: string
+  figmaProperty: string
+  trueValue: string
+  falseValue: string
 }
 
 /** Swap a nested INSTANCE_SWAP slot using the icon library. */
@@ -270,6 +302,16 @@ const POPOVER_PADDING_VALUES: Record<string, string> = {
 /** HCollapsibleSection size → Padding size variant. */
 const COLLAPSIBLE_PADDING_VALUES: Record<string, string> = { sm: 'S', md: 'M' }
 
+/** HSelectOption — runtime State (walker-synthetic _state) → Figma variant. */
+const SELECT_OPTION_STATE_VALUES: Record<string, string> = {
+  default: 'Default', hovered: 'Hovered', active: 'Active', selected: 'Selected',
+}
+
+/** HDropdownOption — runtime State (walker-synthetic _state) → Figma variant. */
+const DROPDOWN_OPTION_STATE_VALUES: Record<string, string> = {
+  default: 'Default', hovered: 'Hovered', active: 'Active',
+}
+
 /** TreeNode nest level (Vue exposes via tmNode.level) — capped at 3 in Figma. */
 const TREE_NEST_LEVEL_VALUES: Record<string, string> = {
   '0': '0', '1': '1', '2': '2', '3': '3',
@@ -346,8 +388,12 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'nested-variant', vueProp: 'type', nestedLayerName: 'Arrow Button', figmaProperty: 'Type', values: BUTTON_TYPE_VALUES },
       { kind: 'nested-variant', vueProp: 'size', nestedLayerName: 'Left Button', figmaProperty: 'Size' },
       { kind: 'nested-variant', vueProp: 'size', nestedLayerName: 'Arrow Button', figmaProperty: 'Size' },
+      // Button labels — Vue's leftButton/rightButton are string OR ButtonProps.
+      // Walker normalises to _<prop>Label synthetic (extracts .label if object).
+      { kind: 'nested-text', vueProp: '_leftButtonLabel', nestedLayerName: 'Left Button', figmaSlot: 'Label' },
+      { kind: 'nested-text', vueProp: '_rightButtonLabel', nestedLayerName: 'Arrow Button', figmaSlot: 'Label' },
     ],
-    notes: 'Figma Split Button exposes only Type at the top level; size + type propagate to the two nested Button instances.',
+    notes: 'Figma Split Button exposes only Type at the top level; size + type propagate to the two nested Button instances. Walker normalises leftButton/rightButton (string|ButtonProps) → _leftButtonLabel/_rightButtonLabel synthetic strings.',
   },
 
   // ---- Icon (special-case sentinel) --------------------------------------
@@ -366,6 +412,7 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     mappingMode: 'full',
     propMap: [
       { kind: 'variant', vueProp: 'type', figmaProperty: 'Semantic', values: ALERT_TYPE_VALUES },
+      { kind: 'text', vueProp: 'title', figmaSlot: 'Title' },
       { kind: 'boolean-presence', vueProp: 'description', figmaSlot: 'hasDescription?' },
       // Figma slot retains the misspelling "Decription" — preserve verbatim.
       { kind: 'text', vueProp: 'description', figmaSlot: '↳ Decription' },
@@ -373,7 +420,6 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'boolean-presence', vueProp: 'dismissable', figmaSlot: 'isDismissable?' },
       { kind: 'boolean-presence', vueProp: 'button', figmaSlot: 'hasButton?' },
     ],
-    notes: 'Title is sealed in the layout — no separate Figma TEXT slot exposed.',
   },
 
   {
@@ -383,6 +429,7 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     defaultVariant: { Type: 'Info', 'is Full width?': 'False' },
     propMap: [
       { kind: 'variant', vueProp: 'type', figmaProperty: 'Type', values: ALERT_TYPE_VALUES },
+      { kind: 'text', vueProp: 'title', figmaSlot: 'Title' },
       { kind: 'boolean-presence', vueProp: 'description', figmaSlot: 'hasDescription?' },
       { kind: 'text', vueProp: 'description', figmaSlot: '↳ Description' },
       { kind: 'boolean-presence', vueProp: 'dismissible', figmaSlot: 'isDismissable?' },
@@ -589,6 +636,12 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       // instance, NOT on the outer Modal cpd — Phase 5 handles those via
       // nested-instance recursion, not via outer setProperties.
       { kind: 'slot-content', vueProp: '_defaultSlot', slotIdentifier: 'Slot#33638:5' },
+      // Footer subcomponent props (added 2026-05-24): the nested Footer
+      // instance has its own cpd including `↳ Left text` TEXT gated by
+      // `Left text?` VARIANT. HModal's outer cpd does NOT expose these —
+      // walker writes to the matched 'Footer' nested INSTANCE.
+      { kind: 'nested-text', vueProp: 'leftText', nestedLayerName: 'Footer', figmaSlot: '↳ Left text' },
+      { kind: 'nested-presence', vueProp: 'leftText', nestedLayerName: 'Footer', figmaProperty: 'Left text?', trueValue: 'True', falseValue: 'False' },
     ],
   },
 
@@ -605,6 +658,14 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'boolean', vueProp: 'dismissible', figmaSlot: 'showCloseButton?' },
       { kind: 'boolean', vueProp: 'resizable', figmaSlot: 'Resizable?' },
       { kind: 'boolean-presence', vueProp: 'info', figmaSlot: 'hasInfo?' },
+      // info STRING content is intentionally not addressable in Figma — the
+      // `hasInfo?` boolean only renders an info-icon tooltip-trigger; the
+      // string content is shown via runtime hover tooltip, not in static
+      // design. Confirmed with design 2026-05-24.
+      // Real SLOT (added 2026-05-24, HDS refactor from INSTANCE_SWAP).
+      { kind: 'slot-content', vueProp: '_defaultSlot', slotIdentifier: 'Content Slot#34529:7' },
+      // Unmapped Figma cpd (intentional, no Vue counterpart):
+      //   show Resize tooltip?#28859:7 — design polish, default true; no Vue prop.
     ],
   },
 
@@ -616,6 +677,10 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     propMap: [
       { kind: 'variant', vueProp: 'floatingPadding', figmaProperty: 'Padding', values: POPOVER_PADDING_VALUES },
       { kind: 'variant', vueProp: 'arrow', figmaProperty: 'has Caret?', values: BOOL_VARIANT_VALUES },
+      // Real SLOT (added 2026-05-24). Vue's `default` slot is the trigger;
+      // body content lives in Vue's `content` slot, so walker synthesises
+      // `_contentSlot` from `<template #content>` children.
+      { kind: 'slot-content', vueProp: '_contentSlot', slotIdentifier: 'Popover Slot#34529:21' },
     ],
   },
 
@@ -629,6 +694,19 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'boolean-presence', vueProp: 'leftButton', figmaSlot: 'leftButton?' },
       { kind: 'boolean-presence', vueProp: 'rightButton', figmaSlot: 'rightButton?' },
       { kind: 'boolean-presence', vueProp: 'stepText', figmaSlot: 'hasSteps?' },
+      { kind: 'text', vueProp: 'stepText', figmaSlot: '↳ Step' },
+      // Button labels via nested HButton instances. Vue's leftButton/rightButton
+      // can be string OR ButtonProps; walker normalises to _<prop>Label synthetic
+      // (extracts .label if object). Layer names "Left Button" / "Right Button"
+      // disambiguate the two nested HButton instances (verified via audit).
+      { kind: 'nested-text', vueProp: '_leftButtonLabel', nestedLayerName: 'Left Button', figmaSlot: 'Label' },
+      { kind: 'nested-text', vueProp: '_rightButtonLabel', nestedLayerName: 'Right Button', figmaSlot: 'Label' },
+      // Real SLOT (added 2026-05-24, HDS refactor). Vue's `content` slot
+      // overrides the built-in layout — walker synthesises `_contentSlot`.
+      { kind: 'slot-content', vueProp: '_contentSlot', slotIdentifier: 'Popover Slot#34529:20' },
+      // Unmapped Figma cpd (intentional, no Vue counterpart):
+      //   hasActions?#26793:9, hasText?#20510:30 — design polish booleans
+      //   gating the buttons row + main-text block; default true; no Vue prop.
     ],
   },
 
@@ -654,12 +732,32 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'variant', vueProp: 'defaultExpanded', figmaProperty: 'isExpanded?', values: BOOL_VARIANT_VALUES },
       { kind: 'boolean-presence', vueProp: 'description', figmaSlot: 'hasDescription?' },
       { kind: 'text', vueProp: 'description', figmaSlot: '↳ Description' },
-      // hasBadge? fires when either pillIcon or pillLabel is set.
+      // Outer hasBadge? gate fires when either pillIcon or pillLabel is set.
       { kind: 'boolean-presence', vueProp: 'pillLabel', figmaSlot: 'hasBadge?' },
       { kind: 'boolean-presence', vueProp: 'pillIcon', figmaSlot: 'hasBadge?' },
+      // Pill content lives on a nested HBadge instance (layerName='Badge').
+      { kind: 'nested-text', vueProp: 'pillLabel', nestedLayerName: 'Badge', figmaSlot: 'Badge Value' },
+      { kind: 'nested-boolean-presence', vueProp: 'pillIcon', nestedLayerName: 'Badge', figmaSlot: 'Icon Left' },
+      { kind: 'nested-icon-swap', vueProp: 'pillIcon', nestedLayerName: 'Badge', figmaSlot: '↳ Badge Icon', iconLibraryKeyByName: HDS_ICON_LIBRARY },
       // hasRightButton? is the only VARIANT in HAccordion's boolean-ish surface.
       { kind: 'presence', vueProp: 'button', figmaProperty: 'hasRightButton?', trueValue: 'True', falseValue: 'False' },
       { kind: 'variant', vueProp: 'hasSwitch', figmaProperty: 'hasSwitch?', values: BOOL_VARIANT_VALUES },
+      // Header label (added to outer cpd 2026-05-24).
+      { kind: 'text', vueProp: 'label', figmaSlot: 'Label' },
+      // Switch sub-instance — HAccordion's outer cpd does NOT expose Switch
+      // props; the nested HSwitch instance has its own cpd (verified 2026-05-24).
+      // Walker writes directly to the matched 'Switch' INSTANCE via setProperties.
+      { kind: 'nested-text', vueProp: 'switchLabel', nestedLayerName: 'Switch', figmaSlot: 'Label' },
+      { kind: 'nested-boolean-presence', vueProp: 'switchLabel', nestedLayerName: 'Switch', figmaSlot: 'hasLabel?' },
+      { kind: 'nested-variant', vueProp: 'switchChecked', nestedLayerName: 'Switch', figmaProperty: 'isChecked?', values: BOOL_VARIANT_VALUES },
+      { kind: 'nested-variant', vueProp: 'switchDisabled', nestedLayerName: 'Switch', figmaProperty: 'isDisabled?', values: BOOL_VARIANT_VALUES },
+      // Real SLOT for body content (added 2026-05-24, HDS refactor). Only
+      // present on isExpanded?=True variants — walker drives expansion via
+      // modelValue, so slot-fill works whenever the accordion is expanded.
+      { kind: 'slot-content', vueProp: '_defaultSlot', slotIdentifier: 'Content Slot#34529:60' },
+      // Unmapped: icon, iconRight — Accordion header has no cpd entry for
+      // these (rendered as hardcoded design-layer text in Figma). Design
+      // follow-up required to expose them.
     ],
   },
 
@@ -669,10 +767,26 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     mappingMode: 'full',
     defaultVariant: { State: 'Expanded', 'Padding size': 'M' },
     propMap: [
+      // State variant grew 2→4 (Hovered states added 2026-05-24) — Vue's
+      // modelValue boolean only reaches Expanded/Collapsed; the Hovered
+      // variants are design-handoff illustrations, not driven by Vue.
       { kind: 'variant', vueProp: 'modelValue', figmaProperty: 'State', values: { true: 'Expanded', false: 'Collapsed' } },
       { kind: 'variant', vueProp: 'defaultExpanded', figmaProperty: 'State', values: { true: 'Expanded', false: 'Collapsed' } },
       { kind: 'variant', vueProp: 'size', figmaProperty: 'Padding size', values: COLLAPSIBLE_PADDING_VALUES },
       { kind: 'boolean', vueProp: 'divider', figmaSlot: 'show Divider?' },
+      // Header label + icon live on a nested 'data-model' TitleText instance.
+      { kind: 'nested-text', vueProp: 'label', nestedLayerName: 'data-model', figmaSlot: 'Text Value' },
+      { kind: 'nested-boolean-presence', vueProp: 'icon', nestedLayerName: 'data-model', figmaSlot: 'hasIconLeft?' },
+      { kind: 'nested-icon-swap', vueProp: 'icon', nestedLayerName: 'data-model', figmaSlot: '↳ Icon Left', iconLibraryKeyByName: HDS_ICON_LIBRARY },
+      // labelHelper sits on the wrapping '_Collapsible section: header' sub-
+      // component (NEW 2026-05-24): ↳ Helper text TEXT gated by Title helper
+      // text? BOOLEAN. Walker writes to the header instance via setProperties.
+      { kind: 'nested-text', vueProp: 'labelHelper', nestedLayerName: '_Collapsible section: header', figmaSlot: '↳ Helper text' },
+      { kind: 'nested-boolean-presence', vueProp: 'labelHelper', nestedLayerName: '_Collapsible section: header', figmaSlot: 'Title helper text?' },
+      // Real SLOT for body content (added 2026-05-24, HDS refactor).
+      { kind: 'slot-content', vueProp: '_defaultSlot', slotIdentifier: 'Content Slot#34529:44' },
+      // Unmapped: buttons (Vue ButtonProps[] up to 3 — walker enrichment is
+      // future work; header cpd exposes Left button? + Right button? gates).
     ],
   },
 
@@ -683,11 +797,26 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     defaultVariant: { Direction: 'Horizontal', Color: 'White' },
     propMap: [
       { kind: 'text', vueProp: 'title', figmaSlot: 'Title' },
+      { kind: 'boolean-presence', vueProp: 'description', figmaSlot: 'hasDescription?' },
+      { kind: 'text', vueProp: 'description', figmaSlot: '↳ Description' },
       { kind: 'variant', vueProp: 'color', figmaProperty: 'Color', values: HERO_COLOR_VALUES },
       { kind: 'variant', vueProp: 'direction', figmaProperty: 'Direction', values: ORIENTATION_VALUES },
       { kind: 'boolean', vueProp: 'decoration', figmaSlot: 'Background decor?' },
+      { kind: 'boolean', vueProp: 'dismissible', figmaSlot: 'isDismissible?' },
       { kind: 'boolean-presence', vueProp: 'button', figmaSlot: 'hasActions?' },
       { kind: 'boolean-presence', vueProp: 'secondaryButton', figmaSlot: 'hasSecondaryAction?' },
+      // Button labels via nested HButton instances. HHeroBanner's buttons are
+      // disambiguated by layer name (verified 2026-05-24): "Primary Button"
+      // (always visible when hasActions?=True), "Secondary Button" (gated by
+      // hasSecondaryAction?). Vue `button`/`secondaryButton` are string OR
+      // ButtonProps — walker normalises to _<prop>Label synthetic.
+      { kind: 'nested-text', vueProp: '_buttonLabel', nestedLayerName: 'Primary Button', figmaSlot: 'Label' },
+      { kind: 'nested-text', vueProp: '_secondaryButtonLabel', nestedLayerName: 'Secondary Button', figmaSlot: 'Label' },
+      // Dismiss Button layer is purely visual (close icon, no Vue prop drives
+      // its label) — gated by isDismissible? above; no nested-text needed.
+      // Real SLOT for the image area (added 2026-05-24, HDS refactor).
+      // Maps to Vue's NAMED `image` slot — walker synthesises `_imageSlot`.
+      { kind: 'slot-content', vueProp: '_imageSlot', slotIdentifier: 'Image Slot#34529:53' },
     ],
   },
 
@@ -761,6 +890,126 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
   // HTag maps through its own registry entry. No Figma TagList template
   // captures arbitrary tag-list data faithfully.
 
+  // ---- Open-state menu wrappers (HSelect / HDropdown popover bodies) ------
+  // Both HSelectOptions and HDropdownOptions map to the SAME Figma "Menu
+  // Container" component — a SLOT-bearing wrapper that hosts N option
+  // instances inside its Content Slot. The walker captures these Vue
+  // components when their parent HSelect/HDropdown is open, and recurses
+  // into the option children (HSelectOption / HDropdownOptionDefault) which
+  // map per-row via their own entries below.
+  {
+    vueName: 'HSelectOptions',
+    figmaKey: '4afd955772a2b5c5bdc01026d3fa8dc61b8f92ce',
+    mappingMode: 'full',
+    propMap: [
+      { kind: 'slot-content', vueProp: '_defaultSlot', slotIdentifier: 'Content Slot#34529:73' },
+    ],
+    notes: 'Open-state wrapper around HSelectOption children — slot-fill via Figma Menu Container.',
+  },
+  {
+    vueName: 'HDropdownOptions',
+    figmaKey: '4afd955772a2b5c5bdc01026d3fa8dc61b8f92ce',
+    mappingMode: 'full',
+    propMap: [
+      { kind: 'slot-content', vueProp: '_defaultSlot', slotIdentifier: 'Content Slot#34529:73' },
+    ],
+    notes: 'Open-state wrapper around HDropdownOptionDefault children — slot-fill via Figma Menu Container.',
+  },
+
+  // HDropdown wrapper — Vue HDropdown takes `options: DropdownOption[]` as a
+  // prop (not as DOM children). The menu only renders when open; if closed
+  // at capture time, the design intent is still the menu+options.
+  // Mapping: HDropdown → Figma Menu Container. Walker (Phase 8 Task 8.6)
+  // synthesises one HDropdownOptionDefault per item in `options` and fills
+  // the Content Slot. NOTE: today the walker SEALS mapped components, so the
+  // user-supplied trigger (default slot child) is lost in current behaviour;
+  // Phase 8 portal-handling work captures the trigger as a sibling/primary
+  // frame and the menu as a secondary frame.
+  {
+    vueName: 'HDropdown',
+    figmaKey: '4afd955772a2b5c5bdc01026d3fa8dc61b8f92ce',
+    mappingMode: 'full',
+    propMap: [
+      { kind: 'slot-content', vueProp: '_defaultSlot', slotIdentifier: 'Content Slot#34529:73' },
+    ],
+    notes: 'Vue HDropdown options come from `options[]` prop, not DOM children. Walker (Phase 8 Task 8.6) synthesises HDropdownOptionDefault children from the options array. Until then, capturing a closed HDropdown produces an empty Menu Container; capturing an open one works via the separate HDropdownOptions Vue component already in the open popover DOM.',
+  },
+
+  // HSelectOption — per-option component rendered inside HSelectOptions when
+  // an HSelect popover is open. Vue exposes option fields via props
+  // (option.label/.description/.icon/.disabled/.shortcut/.children).
+  // Walker-synthetic props (added during walk in Phase 1) drive the runtime-
+  // state and parent-derived variants:
+  //   _state       ← from DOM data-state ('default'|'hovered'|'active'|'selected')
+  //   _isChecked   ← from DOM aria-selected/[data-state=checked]
+  //   _checkable   ← propagated from parent HSelect.checkable
+  //   _isAccordionParent ← option.children?.length > 0 && childrenAsSubmenu !== true
+  //   _hasSubmenu  ← option.children?.length > 0 && childrenAsSubmenu === true
+  // Static option props (label/description/icon/disabled/shortcut) map directly.
+  {
+    vueName: 'HSelectOption',
+    figmaKey: '39049b41c0aa20dc7491dbbf103df2e4503b9e90',
+    mappingMode: 'full',
+    defaultVariant: { State: 'Default', 'hasCheckbox?': 'False', 'hasDescription?': 'False' },
+    propMap: [
+      // Static option props
+      { kind: 'text', vueProp: 'label', figmaSlot: 'Option Value' },
+      { kind: 'text', vueProp: 'description', figmaSlot: '↳ Description' },
+      { kind: 'presence', vueProp: 'description', figmaProperty: 'hasDescription?', trueValue: 'True', falseValue: 'False' },
+      { kind: 'boolean-presence', vueProp: 'icon', figmaSlot: 'Icon Left?' },
+      { kind: 'icon-swap', vueProp: 'icon', figmaSlot: '↳ Icon Left', iconLibraryKeyByName: HDS_ICON_LIBRARY },
+      { kind: 'boolean-presence', vueProp: 'shortcut', figmaSlot: 'hasRightSlot?' },
+      // Shortcut text — the Right Slot wrapper contains a nested HShortcut
+      // INSTANCE (verified 2026-05-24, parentSetKey matches HShortcut). The
+      // resolver walks ALL descendants by layer name, so depth isn't a
+      // limitation — `nested-text` on layerName='Shortcut' targets the
+      // HShortcut INSTANCE and figmaSlot='Shortcut' writes to its TEXT cpd.
+      { kind: 'nested-text', vueProp: 'shortcut', nestedLayerName: 'Shortcut', figmaSlot: 'Shortcut' },
+      // disabled MUST come before _state so runtime states can override only
+      // when explicitly set; defaultVariant covers the all-absent case.
+      { kind: 'presence', vueProp: 'disabled', figmaProperty: 'State', trueValue: 'Disabled', falseValue: 'Default' },
+      // Walker-synthetic runtime/parent-derived props (no-op until walker enriches).
+      { kind: 'variant', vueProp: '_state', figmaProperty: 'State', values: SELECT_OPTION_STATE_VALUES },
+      { kind: 'boolean-presence', vueProp: '_isChecked', figmaSlot: 'hasCheck?' },
+      { kind: 'presence', vueProp: '_checkable', figmaProperty: 'hasCheckbox?', trueValue: 'True', falseValue: 'False' },
+      { kind: 'boolean-presence', vueProp: '_isAccordionParent', figmaSlot: 'isParent?' },
+      { kind: 'boolean-presence', vueProp: '_hasSubmenu', figmaSlot: 'hasSubmenu?' },
+    ],
+    notes: 'Per-option render inside HSelectOptions. Walker enriches _state, _isChecked, _checkable, _isAccordionParent, _hasSubmenu.',
+  },
+
+  // HDropdownOptionDefault — per-option HDropdown row rendered inside
+  // HDropdownOptions. Mirrors HSelectOption pattern.
+  // Walker-synthetic props:
+  //   _state        ← from DOM data-state ('default'|'hovered'|'active')
+  //   _hasChildren  ← option.children?.length > 0 (drives isNested?)
+  // Multi-icon (Vue option.icons IconName[]) maps the single/first icon to
+  // Icon Left; positions 2+ require walker synthetics (_icon2, _icon3).
+  {
+    vueName: 'HDropdownOptionDefault',
+    figmaKey: 'c932e01d9b3ed4a7d44145c975aa79dab9a3560c',
+    mappingMode: 'full',
+    defaultVariant: { State: 'Default', 'Description?': 'False' },
+    propMap: [
+      { kind: 'text', vueProp: 'label', figmaSlot: 'Label' },
+      { kind: 'text', vueProp: 'description', figmaSlot: '↳ Description' },
+      { kind: 'presence', vueProp: 'description', figmaProperty: 'Description?', trueValue: 'True', falseValue: 'False' },
+      { kind: 'boolean-presence', vueProp: 'shortcut', figmaSlot: 'hasShortcut?' },
+      { kind: 'presence', vueProp: 'disabled', figmaProperty: 'State', trueValue: 'Disabled', falseValue: 'Default' },
+      // Single-icon case — when `icons` is a string. Array form would need
+      // walker enrichment to split into _icon1/_icon2/_icon3 synthetics.
+      { kind: 'boolean-presence', vueProp: 'icons', figmaSlot: 'Icon Left?' },
+      { kind: 'icon-swap', vueProp: 'icons', figmaSlot: '↳ Icon Left', iconLibraryKeyByName: HDS_ICON_LIBRARY },
+      // Walker-synthetic: parent indicator (option has children).
+      { kind: 'boolean-presence', vueProp: '_hasChildren', figmaSlot: 'isNested?' },
+      // Walker-synthetic: runtime DOM state.
+      { kind: 'variant', vueProp: '_state', figmaProperty: 'State', values: DROPDOWN_OPTION_STATE_VALUES },
+      // Unmapped Figma cpd (no Vue counterpart on DropdownOption):
+      //   Icon Right? + ↳ Icon Right — Vue option type has no iconRight field.
+    ],
+    notes: 'Per-option render inside HDropdownOptions. Walker enriches _state, _hasChildren. Multi-icon expansion (icons[1], icons[2]) is walker future work.',
+  },
+
   // TreeNode — Figma's "Tree" COMPONENT_SET is actually a single-row template
   // (240×32, 40 variants for State × isExpanded × nestLevel), NOT the full
   // tree. Vue HTree's internal TreeNode.vue (no H prefix, vueComponent.name
@@ -812,9 +1061,9 @@ const DEFAULT_INSTANCE_ENTRIES: ComponentMapEntry[] = [
   { vueName: 'HTabs', figmaKey: 'f4feb4b9fc5a19b22fe5465c6af9192e28fe3cb3', figmaSubcomponent: 'Horizontal', mappingMode: 'default-instance', propMap: [], notes: 'No per-tab TEXT property on Figma; No. Tabs variant caps at 10.' },
   { vueName: 'HTabs', figmaKey: 'b3cfeb3cf061d06df5bdcf512814b16a0c2b4adf', figmaSubcomponent: 'Vertical', mappingMode: 'default-instance', propMap: [], notes: 'No. Tabs variant caps at 15.' },
 
-  // Wrapper components whose Figma counterpart is at option-level — handled per-option by DOM-as-truth.
-  { vueName: 'HDropdown', figmaKey: 'c932e01d9b3ed4a7d44145c975aa79dab9a3560c', mappingMode: 'default-instance', propMap: [], notes: 'Figma "Dropdown / Option" is option-level — wrapper has no direct counterpart.' },
-  { vueName: 'HSelect', figmaKey: '39049b41c0aa20dc7491dbbf103df2e4503b9e90', figmaSubcomponent: 'Option', mappingMode: 'default-instance', propMap: [], notes: 'DOM-as-truth: open popover renders one Select/Option per visible row.' },
+  // Group / divider option variants — Figma renders these as visual separators / non-interactive headers; no direct Figma cpd to populate for now.
+  { vueName: 'HDropdownOptionGroup', figmaKey: 'c932e01d9b3ed4a7d44145c975aa79dab9a3560c', mappingMode: 'default-instance', propMap: [], notes: 'Group header option. Figma side TBD — currently renders as default instance.' },
+  { vueName: 'HDropdownOptionDivider', figmaKey: 'c932e01d9b3ed4a7d44145c975aa79dab9a3560c', mappingMode: 'default-instance', propMap: [], notes: 'Divider option. Figma side TBD.' },
 
   // INSTANCE_SWAP input-type slot strategy still open.
   { vueName: 'HFormField', figmaKey: 'e8046dd36fd1644da161ae3bc8751403a8b9a9b5', mappingMode: 'default-instance', propMap: [], notes: 'Input Type INSTANCE_SWAP wiring deferred.' },
@@ -1002,6 +1251,20 @@ export function findRegisteredMapping(
         if (str.length === 0) break
         const nested = getOrCreateNested(mapping.nestedLayerName)
         nested.slotOverrides![mapping.figmaSlot] = { type: 'text', value: str }
+        break
+      }
+      case 'nested-boolean-presence': {
+        if (value === undefined) break
+        const nested = getOrCreateNested(mapping.nestedLayerName)
+        nested.slotOverrides![mapping.figmaSlot] = { type: 'boolean', value: isPresent(value) }
+        break
+      }
+      case 'nested-presence': {
+        if (value === undefined) break
+        const nested = getOrCreateNested(mapping.nestedLayerName)
+        nested.variantOverrides![mapping.figmaProperty] = isPresent(value)
+          ? mapping.trueValue
+          : mapping.falseValue
         break
       }
       case 'nested-icon-swap': {

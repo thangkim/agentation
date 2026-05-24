@@ -312,6 +312,276 @@ describe('findRegisteredMapping — nested overrides', () => {
   })
 })
 
+describe('findRegisteredMapping — slot-content (Phase 0 round-2 SLOT refactor)', () => {
+  it('HModal _defaultSlot emits a slot-content entry with the original slotIdentifier', () => {
+    const hint = findRegisteredMapping('HModal', { _defaultSlot: 'placeholder', size: 'md' })
+    expect(hint?.slotOverrides?.['Slot#33638:5']).toEqual({
+      type: 'slot-content', slotIdentifier: 'Slot#33638:5', nodes: [],
+    })
+  })
+
+  it('HDrawer maps _defaultSlot to the new Content Slot#34529:7 (post-refactor)', () => {
+    const hint = findRegisteredMapping('HDrawer', { _defaultSlot: 'placeholder', size: 'md', title: 'T' })
+    expect(hint?.slotOverrides?.['Content Slot#34529:7']).toMatchObject({
+      type: 'slot-content', slotIdentifier: 'Content Slot#34529:7',
+    })
+  })
+
+  it('HPopover uses _contentSlot (Vue content slot, not default which is the trigger)', () => {
+    const hint = findRegisteredMapping('HPopover', { _contentSlot: 'placeholder' })
+    expect(hint?.slotOverrides?.['Popover Slot#34529:21']).toMatchObject({
+      type: 'slot-content', slotIdentifier: 'Popover Slot#34529:21',
+    })
+  })
+
+  it('HPopoverOnboarding uses _contentSlot for the popover body override', () => {
+    const hint = findRegisteredMapping('HPopoverOnboarding', { _contentSlot: 'placeholder' })
+    expect(hint?.slotOverrides?.['Popover Slot#34529:20']).toMatchObject({
+      type: 'slot-content', slotIdentifier: 'Popover Slot#34529:20',
+    })
+  })
+
+  it('HHeroBanner uses _imageSlot (named Vue slot, not default)', () => {
+    const hint = findRegisteredMapping('HHeroBanner', { _imageSlot: 'placeholder', title: 'T' })
+    expect(hint?.slotOverrides?.['Image Slot#34529:53']).toMatchObject({
+      type: 'slot-content', slotIdentifier: 'Image Slot#34529:53',
+    })
+  })
+
+  it('HAccordion and HCollapsibleSection both map _defaultSlot to their Content Slot', () => {
+    const accordion = findRegisteredMapping('HAccordion', { _defaultSlot: 'placeholder' })
+    expect(accordion?.slotOverrides?.['Content Slot#34529:60']).toMatchObject({
+      type: 'slot-content', slotIdentifier: 'Content Slot#34529:60',
+    })
+    const collapsible = findRegisteredMapping('HCollapsibleSection', { _defaultSlot: 'placeholder' })
+    expect(collapsible?.slotOverrides?.['Content Slot#34529:44']).toMatchObject({
+      type: 'slot-content', slotIdentifier: 'Content Slot#34529:44',
+    })
+  })
+
+  it('HSelectOptions / HDropdownOptions / HDropdown all map to the SAME Menu Container key', () => {
+    const menuKey = '4afd955772a2b5c5bdc01026d3fa8dc61b8f92ce'
+    const selectOptions = findRegisteredMapping('HSelectOptions', { _defaultSlot: 'placeholder' })
+    const dropdownOptions = findRegisteredMapping('HDropdownOptions', { _defaultSlot: 'placeholder' })
+    const dropdown = findRegisteredMapping('HDropdown', { _defaultSlot: 'placeholder', options: [] })
+    expect(selectOptions?.figmaKey).toBe(menuKey)
+    expect(dropdownOptions?.figmaKey).toBe(menuKey)
+    expect(dropdown?.figmaKey).toBe(menuKey)
+    // All three target the same SLOT identifier on Menu Container.
+    for (const hint of [selectOptions, dropdownOptions, dropdown]) {
+      expect(hint?.slotOverrides?.['Content Slot#34529:73']).toMatchObject({
+        type: 'slot-content', slotIdentifier: 'Content Slot#34529:73',
+      })
+    }
+  })
+
+  it('Menu Container figmaKey is reachable via THREE distinct Vue names (deliberate fan-in)', () => {
+    // The Figma Menu Container has no direct Vue counterpart — by design.
+    // Three Vue components route to it: HSelectOptions / HDropdownOptions
+    // (real Vue components that appear in DOM when their parent is open) and
+    // HDropdown (the wrapper that synthesises the menu from its options prop).
+    const menuKey = '4afd955772a2b5c5bdc01026d3fa8dc61b8f92ce'
+    const entries = HDS_COMPONENT_MAP.filter(e => e.figmaKey === menuKey && e.mappingMode === 'full')
+    const vueNames = entries.map(e => e.vueName).sort()
+    expect(vueNames).toEqual(['HDropdown', 'HDropdownOptions', 'HSelectOptions'])
+  })
+})
+
+describe('findRegisteredMapping — outer TEXT additions (Phase 0 round-2)', () => {
+  it('HAlert title writes to the new Title TEXT slot', () => {
+    const hint = findRegisteredMapping('HAlert', { type: 'info', title: 'Heads up' })
+    expect(hint?.slotOverrides?.Title).toEqual({ type: 'text', value: 'Heads up' })
+  })
+
+  it('HBanner title writes to its new Title TEXT slot', () => {
+    const hint = findRegisteredMapping('HBanner', { type: 'success', title: 'Saved' })
+    expect(hint?.slotOverrides?.Title).toEqual({ type: 'text', value: 'Saved' })
+  })
+
+  it('HAccordion label writes to the new outer Label TEXT slot', () => {
+    const hint = findRegisteredMapping('HAccordion', { label: 'Advanced options' })
+    expect(hint?.slotOverrides?.Label).toEqual({ type: 'text', value: 'Advanced options' })
+  })
+
+  it('HPopoverOnboarding stepText sets both hasSteps? presence AND ↳ Step text', () => {
+    const hint = findRegisteredMapping('HPopoverOnboarding', { stepText: 'Step 1 of 3' })
+    expect(hint?.slotOverrides?.['hasSteps?']).toEqual({ type: 'boolean', value: true })
+    expect(hint?.slotOverrides?.['↳ Step']).toEqual({ type: 'text', value: 'Step 1 of 3' })
+  })
+
+  it('HHeroBanner description fires hasDescription? AND writes ↳ Description text', () => {
+    const hint = findRegisteredMapping('HHeroBanner', { title: 'Welcome', description: 'Build dashboards' })
+    expect(hint?.slotOverrides?.['hasDescription?']).toEqual({ type: 'boolean', value: true })
+    expect(hint?.slotOverrides?.['↳ Description']).toEqual({ type: 'text', value: 'Build dashboards' })
+  })
+
+  it('HHeroBanner dismissible=false writes the boolean to isDismissible? (Round-2 new prop)', () => {
+    const hint = findRegisteredMapping('HHeroBanner', { title: 'X', dismissible: false })
+    expect(hint?.slotOverrides?.['isDismissible?']).toEqual({ type: 'boolean', value: false })
+  })
+})
+
+describe('findRegisteredMapping — nested-boolean-presence kind (Phase 0 round-2)', () => {
+  it('HCollapsibleSection icon presence flips nested data-model hasIconLeft? AND swaps the icon', () => {
+    const hint = findRegisteredMapping('HCollapsibleSection', {
+      label: 'Settings', icon: 'configuration', size: 'md',
+    })
+    const dataModel = hint!.nestedOverrides!.find(n => n.layerName === 'data-model')
+    expect(dataModel?.slotOverrides?.['hasIconLeft?']).toEqual({ type: 'boolean', value: true })
+    expect(dataModel?.slotOverrides?.['↳ Icon Left']).toMatchObject({
+      type: 'instance-swap', figmaKey: HDS_ICON_LIBRARY.configuration,
+    })
+  })
+
+  it('HAccordion pillIcon flips nested Badge Icon Left? boolean AND swaps the badge icon', () => {
+    const hint = findRegisteredMapping('HAccordion', { pillIcon: 'add', pillLabel: 'New' })
+    const badge = hint!.nestedOverrides!.find(n => n.layerName === 'Badge')
+    expect(badge?.slotOverrides?.['Icon Left']).toEqual({ type: 'boolean', value: true })
+    expect(badge?.slotOverrides?.['↳ Badge Icon']).toMatchObject({
+      type: 'instance-swap', figmaKey: HDS_ICON_LIBRARY.add,
+    })
+    expect(badge?.slotOverrides?.['Badge Value']).toEqual({ type: 'text', value: 'New' })
+  })
+})
+
+describe('findRegisteredMapping — nested-presence kind (Phase 0 round-2)', () => {
+  it('HModal leftText fires nested Footer Left text? VARIANT AND writes ↳ Left text', () => {
+    const hint = findRegisteredMapping('HModal', { size: 'md', leftText: 'Powered by AI' })
+    const footer = hint!.nestedOverrides!.find(n => n.layerName === 'Footer')
+    expect(footer).toBeDefined()
+    expect(footer?.variantOverrides?.['Left text?']).toBe('True')
+    expect(footer?.slotOverrides?.['↳ Left text']).toEqual({ type: 'text', value: 'Powered by AI' })
+  })
+
+  it('HModal without leftText leaves Left text? at its default (no nested-presence fires)', () => {
+    const hint = findRegisteredMapping('HModal', { size: 'md' })
+    const footer = hint?.nestedOverrides?.find(n => n.layerName === 'Footer')
+    // Footer override only emitted when at least one nested mapping fires.
+    expect(footer).toBeUndefined()
+  })
+})
+
+describe('findRegisteredMapping — HAccordion Switch nested instance (Phase 0 round-2)', () => {
+  it('switchLabel writes to nested Switch Label + hasLabel? boolean', () => {
+    const hint = findRegisteredMapping('HAccordion', { hasSwitch: true, switchLabel: 'Enabled' })
+    const switchLayer = hint!.nestedOverrides!.find(n => n.layerName === 'Switch')
+    expect(switchLayer).toBeDefined()
+    expect(switchLayer?.slotOverrides?.Label).toEqual({ type: 'text', value: 'Enabled' })
+    expect(switchLayer?.slotOverrides?.['hasLabel?']).toEqual({ type: 'boolean', value: true })
+  })
+
+  it('switchChecked=true flips nested Switch isChecked? variant', () => {
+    const hint = findRegisteredMapping('HAccordion', { hasSwitch: true, switchChecked: true })
+    const switchLayer = hint!.nestedOverrides!.find(n => n.layerName === 'Switch')
+    expect(switchLayer?.variantOverrides?.['isChecked?']).toBe('True')
+  })
+
+  it('switchDisabled=true flips nested Switch isDisabled? variant', () => {
+    const hint = findRegisteredMapping('HAccordion', { hasSwitch: true, switchDisabled: true })
+    const switchLayer = hint!.nestedOverrides!.find(n => n.layerName === 'Switch')
+    expect(switchLayer?.variantOverrides?.['isDisabled?']).toBe('True')
+  })
+})
+
+describe('findRegisteredMapping — HCollapsibleSection labelHelper (Phase 0 round-2)', () => {
+  it('labelHelper writes nested header ↳ Helper text + Title helper text? boolean', () => {
+    const hint = findRegisteredMapping('HCollapsibleSection', {
+      label: 'Section', labelHelper: '(optional)',
+    })
+    const header = hint!.nestedOverrides!.find(n => n.layerName === '_Collapsible section: header')
+    expect(header).toBeDefined()
+    expect(header?.slotOverrides?.['↳ Helper text']).toEqual({ type: 'text', value: '(optional)' })
+    expect(header?.slotOverrides?.['Title helper text?']).toEqual({ type: 'boolean', value: true })
+  })
+})
+
+describe('findRegisteredMapping — HHeroBanner button labels (walker-synthetic)', () => {
+  it('_buttonLabel and _secondaryButtonLabel target nested Primary/Secondary Button layers', () => {
+    const hint = findRegisteredMapping('HHeroBanner', {
+      title: 'Hi', button: true, secondaryButton: true,
+      _buttonLabel: 'Get started', _secondaryButtonLabel: 'Learn more',
+    })
+    const primary = hint!.nestedOverrides!.find(n => n.layerName === 'Primary Button')
+    const secondary = hint!.nestedOverrides!.find(n => n.layerName === 'Secondary Button')
+    expect(primary?.slotOverrides?.Label).toEqual({ type: 'text', value: 'Get started' })
+    expect(secondary?.slotOverrides?.Label).toEqual({ type: 'text', value: 'Learn more' })
+  })
+})
+
+describe('findRegisteredMapping — HSelectOption (per-option full mapping)', () => {
+  it('static option props map directly: label, description, icon', () => {
+    const hint = findRegisteredMapping('HSelectOption', {
+      label: 'Apple', description: 'A fruit', icon: 'favorite',
+    })
+    expect(hint?.figmaKey).toBe('39049b41c0aa20dc7491dbbf103df2e4503b9e90')
+    expect(hint?.mode).toBe('full')
+    expect(hint?.slotOverrides?.['Option Value']).toEqual({ type: 'text', value: 'Apple' })
+    expect(hint?.slotOverrides?.['↳ Description']).toEqual({ type: 'text', value: 'A fruit' })
+    expect(hint?.variantOverrides?.['hasDescription?']).toBe('True')
+    expect(hint?.slotOverrides?.['Icon Left?']).toEqual({ type: 'boolean', value: true })
+    expect(hint?.slotOverrides?.['↳ Icon Left']).toMatchObject({
+      type: 'instance-swap', figmaKey: HDS_ICON_LIBRARY.favorite,
+    })
+  })
+
+  it('shortcut flips hasRightSlot? AND writes the nested HShortcut Shortcut text', () => {
+    const hint = findRegisteredMapping('HSelectOption', { label: 'Save', shortcut: '⌘S' })
+    expect(hint?.slotOverrides?.['hasRightSlot?']).toEqual({ type: 'boolean', value: true })
+    const shortcut = hint!.nestedOverrides!.find(n => n.layerName === 'Shortcut')
+    expect(shortcut?.slotOverrides?.Shortcut).toEqual({ type: 'text', value: '⌘S' })
+  })
+
+  it('disabled flips State to Disabled', () => {
+    const hint = findRegisteredMapping('HSelectOption', { label: 'X', disabled: true })
+    expect(hint?.variantOverrides?.State).toBe('Disabled')
+  })
+
+  it('walker-synthetic _state overrides the State variant', () => {
+    const hint = findRegisteredMapping('HSelectOption', { label: 'X', _state: 'hovered' })
+    expect(hint?.variantOverrides?.State).toBe('Hovered')
+  })
+
+  it('walker-synthetic _checkable flips hasCheckbox? variant; _isChecked sets hasCheck? boolean', () => {
+    const checkable = findRegisteredMapping('HSelectOption', { label: 'X', _checkable: true })
+    expect(checkable?.variantOverrides?.['hasCheckbox?']).toBe('True')
+    const checked = findRegisteredMapping('HSelectOption', { label: 'X', _isChecked: true })
+    expect(checked?.slotOverrides?.['hasCheck?']).toEqual({ type: 'boolean', value: true })
+  })
+
+  it('walker-synthetic _isAccordionParent and _hasSubmenu target the right cpd booleans', () => {
+    const parent = findRegisteredMapping('HSelectOption', { label: 'X', _isAccordionParent: true })
+    expect(parent?.slotOverrides?.['isParent?']).toEqual({ type: 'boolean', value: true })
+    const submenu = findRegisteredMapping('HSelectOption', { label: 'X', _hasSubmenu: true })
+    expect(submenu?.slotOverrides?.['hasSubmenu?']).toEqual({ type: 'boolean', value: true })
+  })
+})
+
+describe('findRegisteredMapping — HDropdownOptionDefault (per-option full mapping)', () => {
+  it('static props (label, description, icons) and disabled map correctly', () => {
+    const hint = findRegisteredMapping('HDropdownOptionDefault', {
+      label: 'Edit', description: 'Modify item', icons: 'pencil',
+    })
+    expect(hint?.figmaKey).toBe('c932e01d9b3ed4a7d44145c975aa79dab9a3560c')
+    expect(hint?.slotOverrides?.Label).toEqual({ type: 'text', value: 'Edit' })
+    expect(hint?.slotOverrides?.['↳ Description']).toEqual({ type: 'text', value: 'Modify item' })
+    expect(hint?.variantOverrides?.['Description?']).toBe('True')
+    expect(hint?.slotOverrides?.['Icon Left?']).toEqual({ type: 'boolean', value: true })
+    expect(hint?.slotOverrides?.['↳ Icon Left']).toMatchObject({
+      type: 'instance-swap', figmaKey: HDS_ICON_LIBRARY.pencil,
+    })
+  })
+
+  it('walker-synthetic _hasChildren flips isNested? boolean', () => {
+    const hint = findRegisteredMapping('HDropdownOptionDefault', { label: 'More', _hasChildren: true })
+    expect(hint?.slotOverrides?.['isNested?']).toEqual({ type: 'boolean', value: true })
+  })
+
+  it('shortcut presence flips hasShortcut? boolean', () => {
+    const hint = findRegisteredMapping('HDropdownOptionDefault', { label: 'Cut', shortcut: '⌘X' })
+    expect(hint?.slotOverrides?.['hasShortcut?']).toEqual({ type: 'boolean', value: true })
+  })
+})
+
 describe('Registry shape', () => {
   it('icon library has the expected size (3 dups deduped from 444)', () => {
     expect(Object.keys(HDS_ICON_LIBRARY).length).toBe(441)
@@ -326,5 +596,17 @@ describe('Registry shape', () => {
   it('full-mode count is at least the priority set', () => {
     const fullCount = HDS_COMPONENT_MAP.filter(e => e.mappingMode === 'full').length
     expect(fullCount).toBeGreaterThanOrEqual(25)
+  })
+
+  it('Phase 0 round-2 round-trip: every new full entry resolves via findRegisteredMapping', () => {
+    const newFullEntries = [
+      'HSelectOptions', 'HDropdownOptions', 'HDropdown', 'HSelectOption',
+      'HDropdownOptionDefault',
+    ]
+    for (const name of newFullEntries) {
+      const hint = findRegisteredMapping(name, {})
+      expect(hint, `${name} must resolve to a non-null MappingHint`).not.toBeNull()
+      expect(hint?.mode).toBe('full')
+    }
   })
 })
