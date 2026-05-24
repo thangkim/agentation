@@ -518,6 +518,54 @@ export function isTextRangeEligible(
   return true
 }
 
+const INLINE_DISPLAYS = new Set(['inline', 'inline-block', 'inline-flex'])
+
+/**
+ * Classify an element as an inline-flow container — its children are some
+ * mix of text nodes and inline-display elements (no block-level children).
+ * Whitespace-only text nodes are ignored: `<p><span>x</span></p>` and
+ * `<p>\n  <span>x</span>\n</p>` both classify the same way.
+ *
+ * Returns false if any element child is non-inline-display. Empty elements
+ * (no element or non-whitespace-text children) also return false — they
+ * aren't paragraphs and have nothing to flow.
+ */
+export function isInlineFlowContainer(el: Element): boolean {
+  let sawText = false
+  let sawInline = false
+  for (const node of Array.from(el.childNodes)) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const t = (node.textContent ?? '')
+      if (t.trim().length > 0) sawText = true
+      // whitespace-only text nodes between elements are ignored
+    } else if (node.nodeType === Node.ELEMENT_NODE) {
+      const childEl = node as Element
+      const display = window.getComputedStyle(childEl).display
+      if (!INLINE_DISPLAYS.has(display)) return false
+      sawInline = true
+    }
+    // comments / processing instructions: ignored
+  }
+  return sawText || sawInline
+}
+
+/**
+ * Walk every inline element descendant of `el` and return false the moment
+ * any one of them fails `isTextRangeEligible`. Drives path A vs path B
+ * routing for an already-classified inline-flow container.
+ */
+export function allInlineChildrenAreTextRangeEligible(el: Element): boolean {
+  for (const node of Array.from(el.childNodes)) {
+    if (node.nodeType !== Node.ELEMENT_NODE) continue
+    const childEl = node as Element
+    const childStyles = window.getComputedStyle(childEl)
+    if (!isTextRangeEligible(childEl, childStyles)) return false
+    // Recurse — nested inline descendants must also be eligible.
+    if (!allInlineChildrenAreTextRangeEligible(childEl)) return false
+  }
+  return true
+}
+
 function isVisuallyHidden(s: CSSStyleDeclaration, rect: DOMRect): boolean {
   if (s.display === 'none') return true
   if (s.visibility === 'hidden' || s.visibility === 'collapse') return true

@@ -786,3 +786,91 @@ describe('isTextRangeEligible', () => {
     expect(NON_TEXT_ELEMENTS.has('span')).toBe(false)
   })
 })
+
+import { isInlineFlowContainer, allInlineChildrenAreTextRangeEligible } from './walk-dom'
+
+describe('isInlineFlowContainer', () => {
+  it('returns true for <p>text <span>foo</span></p>', () => {
+    const p = document.createElement('p')
+    p.appendChild(document.createTextNode('text '))
+    const span = document.createElement('span')
+    span.appendChild(document.createTextNode('foo'))
+    p.appendChild(span)
+    document.body.appendChild(p)
+    expect(isInlineFlowContainer(p)).toBe(true)
+  })
+
+  it('returns false when a block child is present', () => {
+    const p = document.createElement('p')
+    p.appendChild(document.createTextNode('text'))
+    const div = document.createElement('div')
+    p.appendChild(div)
+    document.body.appendChild(p)
+    expect(isInlineFlowContainer(p)).toBe(false)
+  })
+
+  it('returns true for <p><span>a</span><span>b</span></p> (all-inline, no direct text)', () => {
+    const p = document.createElement('p')
+    const a = document.createElement('span'); a.appendChild(document.createTextNode('a'))
+    const b = document.createElement('span'); b.appendChild(document.createTextNode('b'))
+    p.appendChild(a); p.appendChild(b)
+    document.body.appendChild(p)
+    expect(isInlineFlowContainer(p)).toBe(true)
+  })
+
+  it('returns false for a bare div with no children', () => {
+    const div = el('div')
+    expect(isInlineFlowContainer(div)).toBe(false)
+  })
+
+  it('ignores whitespace-only text nodes when classifying', () => {
+    const div = document.createElement('div')
+    div.appendChild(document.createTextNode('   '))
+    document.body.appendChild(div)
+    expect(isInlineFlowContainer(div)).toBe(false)
+  })
+})
+
+describe('allInlineChildrenAreTextRangeEligible', () => {
+  it('returns true when only spans + text are children', () => {
+    const p = document.createElement('p')
+    p.appendChild(document.createTextNode('text '))
+    const span = document.createElement('span')
+    span.appendChild(document.createTextNode('foo'))
+    p.appendChild(span)
+    document.body.appendChild(p)
+    expect(allInlineChildrenAreTextRangeEligible(p)).toBe(true)
+  })
+
+  it('returns false when an inline svg is present', () => {
+    const p = document.createElement('p')
+    p.appendChild(document.createTextNode('text '))
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    p.appendChild(svg as unknown as Node)
+    document.body.appendChild(p)
+    expect(allInlineChildrenAreTextRangeEligible(p)).toBe(false)
+  })
+
+  it('returns false when a span has visible box styling', () => {
+    const p = document.createElement('p')
+    p.appendChild(document.createTextNode('text '))
+    const span = document.createElement('span')
+    ;(span.style as unknown as Record<string, string>).backgroundColor = 'rgb(0, 255, 0)'
+    span.appendChild(document.createTextNode('pill'))
+    p.appendChild(span)
+    document.body.appendChild(p)
+    expect(allInlineChildrenAreTextRangeEligible(p)).toBe(false)
+  })
+
+  it('recurses into nested phrasing descendants', () => {
+    const p = document.createElement('p')
+    const outer = document.createElement('span')
+    const inner = document.createElement('strong')
+    ;(inner.style as unknown as Record<string, string>).backgroundColor = 'rgb(255, 0, 0)'
+    inner.appendChild(document.createTextNode('x'))
+    outer.appendChild(inner)
+    p.appendChild(outer)
+    document.body.appendChild(p)
+    expect(allInlineChildrenAreTextRangeEligible(p)).toBe(false)
+  })
+})
