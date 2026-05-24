@@ -171,4 +171,36 @@ describe('validateFigmaExportPacket', () => {
     expect(result.ok).toBe(false)
     expect(reasonOf(result)).toMatch(/packet|bytes/)
   })
+
+  it('accepts a node with richText.segments', () => {
+    const root = leaf('root', {
+      tag: 'p',
+      richText: {
+        kind: 'segments',
+        segments: [
+          { text: 'Hello ', computed: styles() },
+          { text: 'world', computed: styles() },
+        ],
+      },
+    })
+    const result = validateFigmaExportPacket(packet(root))
+    expect(result.ok).toBe(true)
+  })
+
+  it('accepts a node with richText.lines', () => {
+    const root = leaf('root', {
+      tag: 'p',
+      richText: {
+        kind: 'lines',
+        lines: [
+          {
+            rect: { x: 0, y: 0, w: 100, h: 20 },
+            items: [{ kind: 'text', segments: [{ text: 'Hi', computed: styles() }] }],
+          },
+        ],
+      },
+    })
+    const result = validateFigmaExportPacket(packet(root))
+    expect(result.ok).toBe(true)
+  })
 })

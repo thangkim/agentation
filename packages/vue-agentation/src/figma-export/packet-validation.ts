@@ -86,6 +86,11 @@ function validateNode(input: unknown, depth: number, tick: () => number): Valida
     }
   }
 
+  if (input.richText !== undefined) {
+    const rtResult = validateRichText(input.richText, String(input.id))
+    if (!rtResult.ok) return rtResult
+  }
+
   if (input.image !== undefined) {
     const imageResult = validateImage(input.image, `node ${input.id}.image`)
     if (!imageResult.ok) return imageResult
@@ -195,6 +200,43 @@ function stringify(value: unknown): string {
   if (value === null) return 'null'
   if (value === undefined) return 'undefined'
   return String(value)
+}
+
+/** Shallow shape check for richText. Nested segment / line text validation is
+ *  permissive: we verify the discriminant + array shapes but trust the walker
+ *  to produce conforming computed styles inside. */
+function validateRichText(input: unknown, nodeId: string): ValidationResult {
+  if (!isDict(input)) return fail(`node ${nodeId}: richText must be an object`)
+  const kind = input.kind
+  if (kind !== 'segments' && kind !== 'lines') {
+    return fail(`node ${nodeId}: richText.kind must be 'segments' or 'lines'`)
+  }
+  if (kind === 'segments') {
+    if (!Array.isArray(input.segments)) {
+      return fail(`node ${nodeId}: richText.segments must be an array`)
+    }
+    for (const s of input.segments) {
+      if (!isDict(s)) return fail(`node ${nodeId}: segment must be an object`)
+      if (typeof s.text !== 'string') {
+        return fail(`node ${nodeId}: segment.text must be a string`)
+      }
+      if (s.computed !== undefined && !isDict(s.computed)) {
+        return fail(`node ${nodeId}: segment.computed must be an object`)
+      }
+    }
+    return { ok: true }
+  }
+  if (!Array.isArray(input.lines)) {
+    return fail(`node ${nodeId}: richText.lines must be an array`)
+  }
+  for (const line of input.lines) {
+    if (!isDict(line)) return fail(`node ${nodeId}: line must be an object`)
+    if (!isRect(line.rect)) return fail(`node ${nodeId}: line.rect malformed`)
+    if (!Array.isArray(line.items)) {
+      return fail(`node ${nodeId}: line.items must be an array`)
+    }
+  }
+  return { ok: true }
 }
 
 /** Base64 → byte length (ignores padding nuance — close enough for cap checks). */

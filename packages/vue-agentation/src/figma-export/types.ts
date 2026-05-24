@@ -43,6 +43,16 @@ export type FigmaExportNode = {
    */
   text?: string
   /**
+   * Inline-flow content emitted when this element's children are a mix of
+   * text + inline-display elements (e.g. `<p>Hello <span class="bold">world
+   * </span>!</p>`). When set, the node's `children` array is empty — the
+   * inline structure lives inside `richText`. The plugin maps path A
+   * (`segments`) to one Figma TextNode with per-range styling and path B
+   * (`lines`) to a vertical frame of horizontal-row frames (one per browser
+   * line box). Mutually exclusive with element `children`.
+   */
+  richText?: RichTextContent
+  /**
    * Computed CSS used by the plugin's HTML-clone fallback path. Always
    * present (Phase 1.3) — the prior optional shape allowed the walker to
    * omit it on sealed mapped nodes, but since Phase 1.2 unsealed mapped
@@ -246,3 +256,43 @@ export type SlotOverride =
    * each captured child via the clone path.
    */
   | { type: 'slot-content'; slotIdentifier: string; nodes: FigmaExportNode[] }
+
+/**
+ * Rich-text content emitted by the walker for inline-flow containers
+ * (`<p>` with `<span>`/`<a>`/inline elements). Mutually exclusive with
+ * element children on the owning node.
+ *
+ * Path A (`kind: 'segments'`): all inline descendants are pure text-styled,
+ * collapsing into one Figma TextNode with per-range styling.
+ *
+ * Path B (`kind: 'lines'`): at least one inline descendant has visible box
+ * styling (bg/padding/border/radius/shadow) or is a non-text element
+ * (svg/img/button/etc). Browser line boxes are captured frozen at the
+ * exporter's viewport — the renderer emits one horizontal row frame per
+ * line stacked in a vertical auto-layout parent.
+ */
+export type RichTextContent =
+  | { kind: 'segments'; segments: TextSegment[] }
+  | { kind: 'lines'; lines: TextLine[] }
+
+export type TextSegment = {
+  /** Characters verbatim from Text.nodeValue. Whitespace is preserved —
+   *  the browser already collapsed it per CSS white-space rules. */
+  text: string
+  /** Resolved at the segment's owning element via getComputedStyle. */
+  computed: ComputedStyles
+  /** Own + inherited color/font tokens for this segment's owning element. */
+  tokens?: TokenRef[]
+  /** When this segment is inside an `<a>` ancestor — drives setRangeHyperlink. */
+  href?: string
+}
+
+export type TextLine = {
+  /** Parent-relative line-box rect (union of items, from getClientRects). */
+  rect: { x: number; y: number; w: number; h: number }
+  items: TextLineItem[]
+}
+
+export type TextLineItem =
+  | { kind: 'text'; segments: TextSegment[] }
+  | { kind: 'inline'; node: FigmaExportNode }
