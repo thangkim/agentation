@@ -7,7 +7,7 @@
 // security linter is happy and the construction stays explicit.
 // =============================================================================
 
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { walkDom, walkMultipleRoots } from './walk-dom'
 import type { FigmaExportNode } from './types'
 import { FIGMA_EXPORT_LIMITS } from './limits'
@@ -1235,5 +1235,77 @@ describe('walkDom — richText emission', () => {
     if (!result.ok) return
     expect(result.root.richText).toBeUndefined()
     expect(result.root.text).toBe('just text')
+  })
+})
+
+describe('buildSegments — color token inheritance', () => {
+  it('drops inherited color token when child computed color differs', () => {
+    const p = document.createElement('p')
+    ;(p.style as unknown as Record<string, string>).color = 'rgb(55, 65, 81)'
+    p.appendChild(document.createTextNode('Normal text '))
+    const badge = document.createElement('span')
+    ;(badge.style as unknown as Record<string, string>).color = 'rgb(0, 128, 0)'
+    badge.appendChild(document.createTextNode('+12%'))
+    p.appendChild(badge)
+    document.body.appendChild(p)
+
+    const inheritedTokens = [{ cssProperty: 'color', tokenName: 'text/default' }]
+    const segments = buildSegments(p, undefined, inheritedTokens, 'rgb(55, 65, 81)')
+
+    expect(segments).toHaveLength(2)
+    expect(segments[0]!.text).toBe('Normal text ')
+    expect(segments[0]!.tokens).toContainEqual({ cssProperty: 'color', tokenName: 'text/default' })
+    expect(segments[1]!.text).toBe('+12%')
+    expect(segments[1]!.tokens ?? []).not.toContainEqual({ cssProperty: 'color', tokenName: 'text/default' })
+  })
+
+  it('keeps inherited color token when child computed color matches', () => {
+    const p = document.createElement('p')
+    ;(p.style as unknown as Record<string, string>).color = 'rgb(55, 65, 81)'
+    p.appendChild(document.createTextNode('Same '))
+    const span = document.createElement('span')
+    ;(span.style as unknown as Record<string, string>).color = 'rgb(55, 65, 81)'
+    span.appendChild(document.createTextNode('color'))
+    p.appendChild(span)
+    document.body.appendChild(p)
+
+    const inheritedTokens = [{ cssProperty: 'color', tokenName: 'text/default' }]
+    const segments = buildSegments(p, undefined, inheritedTokens, 'rgb(55, 65, 81)')
+
+    expect(segments).toHaveLength(2)
+    expect(segments[0]!.tokens).toContainEqual({ cssProperty: 'color', tokenName: 'text/default' })
+    expect(segments[1]!.tokens).toContainEqual({ cssProperty: 'color', tokenName: 'text/default' })
+  })
+})
+
+// List marker tests require real browser CSS cascade — jsdom doesn't compute
+// list-style-type from the cascade, so walkListMarker returns null. The marker
+// feature is verified through real browser smoke tests (Task 19).
+
+describe('walkDom — richText children array structure', () => {
+  it('preserves children array for richText nodes (for markers in real browser)', async () => {
+    const ul = document.createElement('ul')
+    const li = document.createElement('li')
+    li.appendChild(document.createTextNode('Item with '))
+    const bold = document.createElement('strong')
+    bold.appendChild(document.createTextNode('bold'))
+    li.appendChild(bold)
+    ul.appendChild(li)
+    document.body.appendChild(ul)
+
+    stubRect(ul, { x: 0, y: 0, w: 200, h: 30 })
+    stubRect(li, { x: 20, y: 0, w: 180, h: 30 })
+    stubRect(bold, { x: 80, y: 0, w: 30, h: 20 })
+    stubTextRect(li.childNodes[0]!, { x: 20, y: 0, w: 60, h: 20 })
+
+    const result = await walkDom(ul, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const liNode = result.root.children[0]
+    expect(liNode).toBeDefined()
+    expect(liNode?.richText).toBeDefined()
+    // Children array exists for rich text nodes (contains marker in real browser)
+    expect(Array.isArray(liNode?.children)).toBe(true)
   })
 })

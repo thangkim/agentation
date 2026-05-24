@@ -76,11 +76,17 @@ function pxVal(raw: string): number {
  * Normalize CSS color for comparison — browsers return various formats
  * (rgb(), rgba(), hex, named) so we need consistent comparison. Rounds
  * channel values to avoid floating-point precision issues.
+ *
+ * Modern browsers return space-separated format: `rgb(0 128 0)`
+ * Older browsers return comma-separated: `rgb(0, 128, 0)`
+ * Both must be handled.
  */
 function normalizeColorForComparison(color: string): string {
   const trimmed = color.trim().toLowerCase()
-  // Extract rgb/rgba channels for comparison
-  const rgbMatch = trimmed.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/)
+  // Extract rgb/rgba channels — handle both comma and space separators
+  // Modern: rgb(0 128 0) or rgb(0 128 0 / 0.5)
+  // Legacy: rgb(0, 128, 0) or rgba(0, 128, 0, 0.5)
+  const rgbMatch = trimmed.match(/rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+))?\s*\)/)
   if (rgbMatch) {
     const r = Math.round(parseFloat(rgbMatch[1]!))
     const g = Math.round(parseFloat(rgbMatch[2]!))
@@ -612,9 +618,19 @@ export function buildSegments(
   el: Element,
   ancestorHref?: string,
   inheritedTextTokens?: TokenRef[],
+  ancestorComputedColor?: string,
 ): TextSegment[] {
-  const raw = buildSegmentsRaw(el, ancestorHref, inheritedTextTokens)
+  const raw = buildSegmentsRaw(el, ancestorHref, inheritedTextTokens, ancestorComputedColor)
   return normalizeSegmentWhitespace(raw)
+}
+
+function buildSegmentsWithColor(
+  el: Element,
+  ancestorHref: string | undefined,
+  inheritedTextTokens: TokenRef[] | undefined,
+  ancestorComputedColor: string,
+): TextSegment[] {
+  return buildSegments(el, ancestorHref, inheritedTextTokens, ancestorComputedColor)
 }
 
 /**
@@ -933,13 +949,25 @@ async function walkNode(
   const children: FigmaExportNode[] = []
   const isSvg = el.tagName.toLowerCase() === 'svg'
 
+  // List item marker — `::marker` pseudo-element on `<li>` or elements with
+  // `display: list-item`. Must be captured BEFORE the rich-text short-circuit
+  // so list items with inline content still get their markers.
+  if (!isSvg) {
+    const marker = walkListMarker(el, rect, styles)
+    if (marker) children.push(marker)
+  }
+
   // Phase 2b — inline-flow short-circuit. When the element's children are a
   // mix of text + inline-display elements, emit richText (path A or B) and
   // skip the element-children recursion. Mapped nodes stay on the normal
   // path (they own their own structure via the registry).
+  // Pass this element's computed color so child segments can compare for
+  // color token inheritance — if a child has a different computed color,
+  // it should use its raw color rather than inheriting the parent's token.
+  const elComputedColor = styles.color
   if (!isSvg && !mapping && isInlineFlowContainer(el)) {
     if (allInlineChildrenAreTextRangeEligible(el)) {
-      const segments = buildSegments(el, undefined, textTokensForChildren)
+      const segments = buildSegments(el, undefined, textTokensForChildren, elComputedColor)
       node.richText = { kind: 'segments', segments }
     } else {
       const lines = await measureLines(
@@ -949,19 +977,15 @@ async function walkNode(
         opts,
         counter,
         textTokensForChildren,
+        elComputedColor,
       )
       node.richText = { kind: 'lines', lines }
     }
-    node.children = []
+    node.children = children  // Include marker if present
     return node
   }
 
   if (!isSvg) {
-    // List item marker — `::marker` pseudo-element on `<li>` or elements with
-    // `display: list-item`. Must come before ::before to match browser paint order.
-    const marker = walkListMarker(el, rect, styles)
-    if (marker) children.push(marker)
-
     const before = walkPseudoElement(el, '::before', rect)
     if (before) children.push(before)
 
@@ -1055,11 +1079,15 @@ export async function measureLines(
   opts: WalkOptions = {},
   counter: { count: number } = { count: 0 },
   inheritedTextTokens?: TokenRef[],
+  ancestorComputedColor?: string,
 ): Promise<TextLine[]> {
   const baseRect = el.getBoundingClientRect()
   const originLeft = parentRect?.left ?? baseRect.left
   const originTop = parentRect?.top ?? baseRect.top
   const buckets: LineBucket[] = []
+  // Track this element's color for child comparisons
+  const elStyles = window.getComputedStyle(el)
+  const elComputedColor = elStyles.color
 
   const addToBucket = (
     rect: { left: number; top: number; right: number; bottom: number } | DOMRect,
@@ -1104,14 +1132,14 @@ export async function measureLines(
         // No layout info (jsdom) — emit the whole text on a single virtual line.
         addToBucket(
           { left: 0, top: 0, right: text.length, bottom: 0 },
-          { kind: 'text', segments: [textSegmentFromTextNode(node, text, el, inheritedTextTokens)] },
+          { kind: 'text', segments: [textSegmentFromTextNode(node, text, el, inheritedTextTokens, elComputedColor)] },
         )
         continue
       }
       for (const piece of sliced) {
         addToBucket(piece.rect, {
           kind: 'text',
-          segments: [textSegmentFromTextNode(node, piece.text, el, inheritedTextTokens)],
+          segments: [textSegmentFromTextNode(node, piece.text, el, inheritedTextTokens, elComputedColor)],
         })
       }
     } else if (node.nodeType === Node.ELEMENT_NODE) {
@@ -1125,7 +1153,7 @@ export async function measureLines(
         const rect = childEl.getBoundingClientRect()
         addToBucket(rect, {
           kind: 'text',
-          segments: buildSegments(childEl, undefined, inheritedTextTokens),
+          segments: buildSegmentsWithColor(childEl, undefined, inheritedTextTokens, elComputedColor),
         })
       } else {
         // Opaque inline node — run the existing walker for the subtree.
@@ -1178,6 +1206,7 @@ function textSegmentFromTextNode(
   text: string,
   parentEl: Element,
   inheritedTextTokens?: TokenRef[],
+  ancestorComputedColor?: string,
 ): TextSegment {
   const ownStyles = window.getComputedStyle(parentEl)
   const ownTokens = extractTokens(parentEl as Walkable, ownStyles) ?? []
@@ -1185,9 +1214,17 @@ function textSegmentFromTextNode(
     TEXT_INHERITABLE_CSS_PROPERTIES.has(t.cssProperty),
   )
   const ownProps = new Set(ownTextTokens.map(t => t.cssProperty))
-  const inheritFromAbove = (inheritedTextTokens ?? []).filter(
-    t => !ownProps.has(t.cssProperty),
-  )
+  // Only inherit color tokens when the computed color matches the ancestor's.
+  const ownComputedColor = ownStyles.color
+  const colorMatchesAncestor = !ancestorComputedColor ||
+    normalizeColorForComparison(ownComputedColor) === normalizeColorForComparison(ancestorComputedColor)
+  const inheritFromAbove = (inheritedTextTokens ?? []).filter(t => {
+    if (!ownProps.has(t.cssProperty)) {
+      if (t.cssProperty === 'color' && !colorMatchesAncestor) return false
+      return true
+    }
+    return false
+  })
   const segmentTokens = [...ownTextTokens, ...inheritFromAbove]
   return {
     // Collapse whitespace runs to one space, then fully trim leading +
