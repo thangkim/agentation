@@ -352,17 +352,40 @@ function extractTokens(el: HTMLElement, styles: CSSStyleDeclaration): TokenRef[]
   // engineer-facing handoff uses that info; we just drop them here.
   const staticOnly = tokens.filter(t => !t.class.includes(':'))
   if (!staticOnly.length) return undefined
+  // Phase 1.4: drop sizing-related tokens at the source. The plugin used to
+  // bind these as Figma variables, but the variable value then drove layout
+  // instead of the captured pixel value — flex containers reflowed and
+  // composites resized away from the captured bbox. Aesthetic tokens (color,
+  // typography, shadow) are unaffected because their values don't shape
+  // layout.
+  const aestheticOnly = staticOnly.filter(t => !SIZING_CSS_PROPERTIES.has(t.cssProperty))
+  if (!aestheticOnly.length) return undefined
   // Translate Tailwind class names → canonical Figma Variable paths so the
   // packet reads naturally next to Figma's own variable picker
   // (`text-weak` → `text/weak`). Tokens without a known Figma counterpart
   // (typography utilities, shadow utilities, custom roots) keep their
   // original class name — the plugin's style-binder maps those by Tailwind
   // class directly.
-  return staticOnly.map(t => ({
+  return aestheticOnly.map(t => ({
     cssProperty: t.cssProperty,
     tokenName: TAILWIND_TO_FIGMA_TOKEN_NAME[t.tokenName] ?? t.tokenName,
   }))
 }
+
+// CSS properties dropped from token bindings to keep them from driving layout.
+const SIZING_CSS_PROPERTIES = new Set<string>([
+  'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+  'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+  'gap', 'row-gap', 'column-gap',
+  'border-radius',
+  'border-top-left-radius', 'border-top-right-radius',
+  'border-bottom-left-radius', 'border-bottom-right-radius',
+  'border-width',
+  'border-top-width', 'border-right-width',
+  'border-bottom-width', 'border-left-width',
+  'width', 'height',
+  'min-width', 'max-width', 'min-height', 'max-height',
+])
 
 // ---------------------------------------------------------------------------
 // Visibility filter

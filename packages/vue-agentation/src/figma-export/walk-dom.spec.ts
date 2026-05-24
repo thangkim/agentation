@@ -220,6 +220,22 @@ describe('walkDom — visibility filter', () => {
   })
 })
 
+describe('walkDom — sizing tokens dropped (Phase 1.4)', () => {
+  it('emits aesthetic tokens (color, typography) but drops sizing tokens (padding, radius, border-width)', async () => {
+    const target = el('div', { attrs: { class: 'p-4 rounded-lg border border-default text-strong' } })
+
+    const result = await walkDom(target)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const tokens = result.root.tokens ?? []
+    expect(tokens.find(t => t.cssProperty === 'padding')).toBeUndefined()
+    expect(tokens.find(t => t.cssProperty === 'border-radius')).toBeUndefined()
+    expect(tokens.find(t => t.cssProperty === 'border-width')).toBeUndefined()
+    expect(tokens.find(t => t.cssProperty === 'color')).toBeDefined()
+  })
+})
+
 describe('walkDom — unseal mapped nodes (Phase 1.2)', () => {
   function attachVueInstance(el: HTMLElement, name: string, props: Record<string, unknown>): void {
     const instance: any = {
