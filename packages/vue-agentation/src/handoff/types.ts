@@ -119,7 +119,7 @@ export type HandoffPacket = {
   version: 1
   kind: 'agentation-handoff-packet'
   id: string
-  page: { pathname: string; viewport: HandoffPacketViewport }
+  page: { pathname: string; url?: string; viewport: HandoffPacketViewport }
   generatedAt: number
   preferences: HandoffPreferences
   notes: HandoffNote[]

@@ -195,7 +195,13 @@ describe('validateFigmaExportPacket', () => {
         lines: [
           {
             rect: { x: 0, y: 0, w: 100, h: 20 },
-            items: [{ kind: 'text', segments: [{ text: 'Hi', computed: styles() }] }],
+            items: [
+              {
+                kind: 'text',
+                segments: [{ text: 'Hi', computed: styles() }],
+                rect: { x: 0, y: 0, w: 12, h: 20 },
+              },
+            ],
           },
         ],
       },

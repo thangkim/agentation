@@ -1040,7 +1040,7 @@ function installRangeStubs() {
   rangeStubsInstalled = true
   const origBCR = Range.prototype.getBoundingClientRect
   const origCR = Range.prototype.getClientRects
-  Range.prototype.getBoundingClientRect = function () {
+  Range.prototype.getBoundingClientRect = function (this: Range) {
     const stub = stubbedRanges.get(this.startContainer)
     if (stub && this.endContainer === this.startContainer) {
       return {
@@ -1050,7 +1050,7 @@ function installRangeStubs() {
     }
     return origBCR.call(this)
   } as typeof Range.prototype.getBoundingClientRect
-  Range.prototype.getClientRects = function () {
+  Range.prototype.getClientRects = function (this: Range) {
     const stub = stubbedRanges.get(this.startContainer)
     if (stub && this.endContainer === this.startContainer) {
       return [{
