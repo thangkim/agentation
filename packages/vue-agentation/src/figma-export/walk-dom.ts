@@ -365,6 +365,31 @@ function extractTokens(el: HTMLElement, styles: CSSStyleDeclaration): TokenRef[]
 }
 
 // ---------------------------------------------------------------------------
+// Visibility filter
+//
+// Returns true when an element should be excluded from the export tree.
+// Called inside walkNode after the bounding rect is computed; returning true
+// skips the element and its entire subtree (walkNode returns null).
+//
+// The rect.width/height === 0 check is guarded by computed style so that
+// jsdom environments (where getBoundingClientRect always returns 0×0) don't
+// produce false positives on unstyled elements whose computed width is 'auto'.
+// ---------------------------------------------------------------------------
+
+function isVisuallyHidden(s: CSSStyleDeclaration, rect: DOMRect): boolean {
+  if (s.display === 'none') return true
+  if (s.visibility === 'hidden' || s.visibility === 'collapse') return true
+  if (parseFloat(s.opacity) === 0) return true
+  // 0×0 bounding rect: guard with computed style so jsdom environments
+  // (where getBoundingClientRect always returns 0×0) don't produce false
+  // positives on unstyled elements whose computed width is 'auto'.
+  if (rect.width === 0 || rect.height === 0) {
+    if (s.width === '0px' || s.height === '0px') return true
+  }
+  return false
+}
+
+// ---------------------------------------------------------------------------
 // Node counter — shared mutable counter for async walker
 // ---------------------------------------------------------------------------
 
@@ -400,6 +425,9 @@ async function walkNode(
   // Read computed style once
   const styles = window.getComputedStyle(el)
   const rect = el.getBoundingClientRect()
+
+  // Skip visually hidden elements and their entire subtrees
+  if (isVisuallyHidden(styles, rect)) return null
 
   // Rect is PARENT-relative so Figma can set child.x/y directly without
   // double-applying the parent's offset. Figma frames are parent-relative.

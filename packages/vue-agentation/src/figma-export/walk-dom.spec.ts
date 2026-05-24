@@ -9,6 +9,7 @@
 
 import { describe, it, expect, beforeEach } from 'vitest'
 import { walkDom, walkMultipleRoots } from './walk-dom'
+import type { FigmaExportNode } from './types'
 import { FIGMA_EXPORT_LIMITS } from './limits'
 
 beforeEach(() => {
@@ -129,6 +130,79 @@ describe('walkDom — limits', () => {
     expect(result.root.text).toBeDefined()
     expect(result.root.text!.length).toBe(FIGMA_EXPORT_LIMITS.textMax)
     expect(result.root.text!.endsWith('…')).toBe(true)
+  })
+})
+
+describe('walkDom — visibility filter', () => {
+  it('skips a display:none parent and its entire subtree', async () => {
+    const hidden = document.createElement('div')
+    hidden.setAttribute('style', 'display:none')
+    const child = document.createElement('span')
+    hidden.appendChild(child)
+    const parent = el('section', { children: [hidden] })
+
+    const result = await walkDom(parent, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const tags = result.root.children.map(c => c.tag)
+    expect(tags).not.toContain('div')
+    // span is inside the hidden div — must be absent too
+    function collectTags(node: FigmaExportNode): string[] {
+      return [node.tag, ...node.children.flatMap(collectTags)]
+    }
+    expect(collectTags(result.root)).not.toContain('span')
+  })
+
+  it('skips a visibility:hidden element', async () => {
+    const hidden = document.createElement('p')
+    hidden.setAttribute('style', 'visibility:hidden')
+    hidden.appendChild(document.createTextNode('invisible'))
+    const parent = el('section', { children: [hidden] })
+
+    const result = await walkDom(parent, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const tags = result.root.children.map(c => c.tag)
+    expect(tags).not.toContain('p')
+  })
+
+  it('skips an opacity:0 element', async () => {
+    const hidden = document.createElement('span')
+    hidden.setAttribute('style', 'opacity:0')
+    hidden.appendChild(document.createTextNode('ghost'))
+    const parent = el('section', { children: [hidden] })
+
+    const result = await walkDom(parent, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const tags = result.root.children.map(c => c.tag)
+    expect(tags).not.toContain('span')
+  })
+
+  it('skips an element with a 0×0 bounding rect', async () => {
+    // Use explicit width:0;height:0 so computed styles read 0px (not 'auto').
+    // jsdom's getBoundingClientRect always returns 0×0 regardless of layout,
+    // so the visibility check uses computed style as a guard against false
+    // positives on unstyled elements.
+    const zeroSize = document.createElement('div')
+    zeroSize.setAttribute('style', 'width:0;height:0;overflow:hidden')
+    const inner = document.createElement('button')
+    zeroSize.appendChild(inner)
+    const parent = el('section', { children: [zeroSize] })
+
+    const result = await walkDom(parent, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    function collectTags(node: FigmaExportNode): string[] {
+      return [node.tag, ...node.children.flatMap(collectTags)]
+    }
+    const allTags = collectTags(result.root)
+    // The zero-size div and its button child must be absent
+    expect(allTags).not.toContain('button')
   })
 })
 
