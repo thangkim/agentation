@@ -513,10 +513,11 @@ async function walkNode(
     }
   }
 
-  // Mapped components are SEALED — no recursion
-  if (mapping) {
-    return node
-  }
+  // Mapped components are NO LONGER sealed (Phase 1.2). The walker emits both
+  // `mapping` AND `children` so the plugin can choose per-node + mode: smart
+  // mode renders the editable HDS instance; default mode (or fallback) clones
+  // the walked subtree. Without this, fallback paths render empty composites
+  // (e.g., HModal body content missing when the instance can't be reconciled).
 
   // Recurse into children — pass THIS node's absolute rect so each child's
   // nodeRect comes out parent-relative.

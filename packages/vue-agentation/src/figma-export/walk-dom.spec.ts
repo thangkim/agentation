@@ -220,6 +220,40 @@ describe('walkDom — visibility filter', () => {
   })
 })
 
+describe('walkDom — unseal mapped nodes (Phase 1.2)', () => {
+  function attachVueInstance(el: HTMLElement, name: string, props: Record<string, unknown>): void {
+    const instance: any = {
+      type: { __name: name, name },
+      vnode: { props: { ...props } },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(el as any).__vueParentComponent = instance
+  }
+
+  it('emits mapping AND walked children for a mapped HButton (no longer sealed)', async () => {
+    const button = document.createElement('button')
+    button.setAttribute('class', 'hui-btn hui-btn-primary-highlight')
+    const label = document.createElement('span')
+    label.appendChild(document.createTextNode('Save'))
+    button.appendChild(label)
+    document.body.appendChild(button)
+    attachVueInstance(button, 'HButton', { type: 'primary-highlight', label: 'Save' })
+
+    const result = await walkDom(button, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    // Mapping is set (HButton resolves from the registry).
+    expect(result.root.mapping).toBeDefined()
+    // AND children are walked — previously was 0 because the walker sealed
+    // mapped nodes and returned early before recursing.
+    expect(result.root.children.length).toBeGreaterThan(0)
+    expect(result.root.children[0].tag).toBe('span')
+  })
+})
+
 describe('walkMultipleRoots — synthetic wrapper', () => {
   it('returns walkDom directly when only one root is supplied', async () => {
     const child = document.createElement('span')
