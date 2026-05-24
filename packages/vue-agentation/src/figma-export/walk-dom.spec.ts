@@ -928,3 +928,50 @@ describe('buildSegments — flat text', () => {
     expect(segments[0]!.text).toBe('bold inside span')
   })
 })
+
+describe('buildSegments — <br> and <a href>', () => {
+  it('emits a \\n segment for <br>', () => {
+    const p = document.createElement('p')
+    p.appendChild(document.createTextNode('Line one'))
+    p.appendChild(document.createElement('br'))
+    p.appendChild(document.createTextNode('Line two'))
+    document.body.appendChild(p)
+
+    const segments = buildSegments(p)
+    expect(segments.map(s => s.text)).toEqual(['Line one', '\n', 'Line two'])
+  })
+
+  it('propagates href from <a> ancestor onto descendant segments', () => {
+    const p = document.createElement('p')
+    p.appendChild(document.createTextNode('See '))
+    const a = document.createElement('a')
+    a.setAttribute('href', 'https://example.com')
+    a.appendChild(document.createTextNode('docs'))
+    p.appendChild(a)
+    p.appendChild(document.createTextNode(' for more.'))
+    document.body.appendChild(p)
+
+    const segments = buildSegments(p)
+    expect(segments).toHaveLength(3)
+    expect(segments[0]!.href).toBeUndefined()
+    expect(segments[1]!.text).toBe('docs')
+    expect(segments[1]!.href).toBe('https://example.com')
+    expect(segments[2]!.href).toBeUndefined()
+  })
+
+  it('href on outer <a> propagates through nested phrasing', () => {
+    const p = document.createElement('p')
+    const a = document.createElement('a')
+    a.setAttribute('href', 'https://h.io')
+    const strong = document.createElement('strong')
+    strong.appendChild(document.createTextNode('bold link'))
+    a.appendChild(strong)
+    p.appendChild(a)
+    document.body.appendChild(p)
+
+    const segments = buildSegments(p)
+    expect(segments).toHaveLength(1)
+    expect(segments[0]!.text).toBe('bold link')
+    expect(segments[0]!.href).toBe('https://h.io')
+  })
+})
