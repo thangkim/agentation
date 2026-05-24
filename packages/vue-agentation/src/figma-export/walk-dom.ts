@@ -482,12 +482,28 @@ function nextNodeId(): string {
 // Core recursive walker
 // ---------------------------------------------------------------------------
 
+/**
+ * CSS-inherited text properties. The renderer can only bind a `color` / `font`
+ * variable when its token sits on the TEXT node that renders the actual text —
+ * a token on a FRAME with no own text is silently dropped by `bindTokens`. CSS
+ * cascades these properties down from ancestors via inheritance, so we mirror
+ * that during the walk: pass each level's own-or-inherited tokens downward,
+ * and when we reach a text-bearing element with no own equivalent, attach the
+ * inherited token so the renderer can bind the variable.
+ *
+ * Without this, `<div class="text-gray-700"><p>hello</p></div>` would emit the
+ * P node with no `color` token, so the text renders as raw rgb(55, 65, 81)
+ * instead of the `Light/Gray/700` variable.
+ */
+const TEXT_INHERITABLE_CSS_PROPERTIES = new Set(['color', 'font'])
+
 async function walkNode(
   el: Walkable,
   parentRect: { left: number; top: number },
   depth: number,
   opts: WalkOptions,
   counter: { count: number },
+  inheritedTextTokens?: TokenRef[],
 ): Promise<FigmaExportNode | null> {
   // Depth guard
   if (depth > FIGMA_EXPORT_LIMITS.depthMax) return null
@@ -538,6 +554,16 @@ async function walkNode(
   // or as a smart-mode fallback, so it needs computed uniformly.
   const computed = extractComputedStyles(el, styles)
 
+  // Augment `tokens` with CSS-inherited color/font from ancestors when this
+  // node lacks its own equivalent. Always pass own-or-inherited downward so
+  // the cascade reaches the actual text-bearing descendant.
+  const ownTextTokens = (tokens ?? []).filter(t => TEXT_INHERITABLE_CSS_PROPERTIES.has(t.cssProperty))
+  const ownTextProps = new Set(ownTextTokens.map(t => t.cssProperty))
+  const inheritFromAbove = (inheritedTextTokens ?? []).filter(t => !ownTextProps.has(t.cssProperty))
+  // The set we propagate to children: own takes priority per cssProperty,
+  // gaps fall through to whatever came from above.
+  const textTokensForChildren: TokenRef[] = [...ownTextTokens, ...inheritFromAbove]
+
   const node: FigmaExportNode = {
     id: nextNodeId(),
     tag: el.tagName.toLowerCase(),
@@ -554,6 +580,17 @@ async function walkNode(
   if (opts.includeTextContent) {
     const text = extractDirectText(el)
     if (text) node.text = text
+  }
+
+  // If this element carries direct text, attach inherited color/font tokens
+  // it doesn't already define. Covers both rendering paths:
+  //   - TEXT leaf       (text + no element children) → token binds to the
+  //                      TextNode's fills directly via bindTokens
+  //   - synthetic text  (text + element children)    → appendSyntheticTextChild
+  //                      filters parent tokens for color/font onto the
+  //                      synthetic TextNode
+  if (node.text && inheritFromAbove.length > 0) {
+    node.tokens = [...(node.tokens ?? []), ...inheritFromAbove]
   }
 
   // Inline SVG source (structural, not PII — but gated the same way).
@@ -643,7 +680,7 @@ async function walkNode(
       // out blank wherever the source had vector content.
       if (!(child instanceof HTMLElement) && !(child instanceof SVGElement)) continue
 
-      const childNode = await walkNode(child, thisAbsRect, depth + 1, opts, counter)
+      const childNode = await walkNode(child, thisAbsRect, depth + 1, opts, counter, textTokensForChildren)
       if (childNode) children.push(childNode)
 
       if (counter.count >= FIGMA_EXPORT_LIMITS.nodesMax) break

@@ -542,6 +542,130 @@ describe('hasUnsupportedFilter', () => {
 
 import { recognizeSemanticTokens } from '../handoff/design-system-context'
 
+// =============================================================================
+// Text-token inheritance — CSS color/font cascade from ancestor classes down
+// to the text-bearing descendant. Without this, `<div class="text-gray-700">
+// <p>hi</p></div>` would leave the P's text rendering as raw rgb because the
+// renderer skips `color` tokens on FRAME nodes and P has no own class.
+// =============================================================================
+
+describe('walkDom — text-token inheritance', () => {
+  function findByTag(node: FigmaExportNode, tag: string): FigmaExportNode | null {
+    if (node.tag === tag) return node
+    for (const child of node.children) {
+      const hit = findByTag(child, tag)
+      if (hit) return hit
+    }
+    return null
+  }
+
+  it('propagates a `color` token from a parent class to the text-bearing descendant', async () => {
+    // <div class="text-gray-700"><p>hello</p></div>
+    const p = document.createElement('p')
+    p.appendChild(document.createTextNode('hello'))
+    const wrapper = el('div', { attrs: { class: 'text-gray-700' }, children: [p] })
+
+    const result = await walkDom(wrapper, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const pNode = findByTag(result.root, 'p')
+    expect(pNode).not.toBeNull()
+    const colorToken = pNode!.tokens?.find(t => t.cssProperty === 'color')
+    expect(colorToken).toBeDefined()
+    expect(colorToken?.tokenName).toBe('Light/Gray/700')
+  })
+
+  it('own color class on the text-bearing element wins over an inherited one', async () => {
+    // <div class="text-gray-700"><p class="text-blue-500">hello</p></div>
+    const p = document.createElement('p')
+    p.setAttribute('class', 'text-blue-500')
+    p.appendChild(document.createTextNode('hello'))
+    const wrapper = el('div', { attrs: { class: 'text-gray-700' }, children: [p] })
+
+    const result = await walkDom(wrapper, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const pNode = findByTag(result.root, 'p')
+    const colorTokens = (pNode!.tokens ?? []).filter(t => t.cssProperty === 'color')
+    expect(colorTokens.length).toBe(1)
+    expect(colorTokens[0]?.tokenName).toBe('Light/Blue/500')
+  })
+
+  it('cascade reaches through multiple intermediate elements with no own color', async () => {
+    // <div class="text-gray-700"><div><div><p>hello</p></div></div></div>
+    const p = document.createElement('p')
+    p.appendChild(document.createTextNode('hello'))
+    const inner = document.createElement('div')
+    inner.appendChild(p)
+    const middle = document.createElement('div')
+    middle.appendChild(inner)
+    const wrapper = el('div', { attrs: { class: 'text-gray-700' }, children: [middle] })
+
+    const result = await walkDom(wrapper, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const pNode = findByTag(result.root, 'p')
+    const colorToken = pNode!.tokens?.find(t => t.cssProperty === 'color')
+    expect(colorToken?.tokenName).toBe('Light/Gray/700')
+  })
+
+  it('nearer ancestor wins over more distant one (CSS nearest-class rule)', async () => {
+    // <div class="text-blue-500"><div class="text-gray-700"><p>hi</p></div></div>
+    const p = document.createElement('p')
+    p.appendChild(document.createTextNode('hi'))
+    const inner = document.createElement('div')
+    inner.setAttribute('class', 'text-gray-700')
+    inner.appendChild(p)
+    const wrapper = el('div', { attrs: { class: 'text-blue-500' }, children: [inner] })
+
+    const result = await walkDom(wrapper, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const pNode = findByTag(result.root, 'p')
+    const colorToken = pNode!.tokens?.find(t => t.cssProperty === 'color')
+    expect(colorToken?.tokenName).toBe('Light/Gray/700')
+  })
+
+  it('does not attach a color token to elements with no direct text', async () => {
+    // The inner empty <span> should NOT receive an inherited color token,
+    // only the text-bearing P should.
+    const p = document.createElement('p')
+    p.appendChild(document.createTextNode('hi'))
+    const emptySpan = document.createElement('span')
+    const wrapper = el('div', {
+      attrs: { class: 'text-gray-700' },
+      children: [emptySpan, p],
+    })
+
+    const result = await walkDom(wrapper, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const spanNode = findByTag(result.root, 'span')
+    expect(spanNode!.tokens?.find(t => t.cssProperty === 'color')).toBeUndefined()
+    const pNode = findByTag(result.root, 'p')
+    expect(pNode!.tokens?.find(t => t.cssProperty === 'color')?.tokenName).toBe('Light/Gray/700')
+  })
+
+  it('also propagates semantic color tokens (text-default), not just primitives', async () => {
+    // text-default is an HDS semantic token. Same cascade path covers it.
+    const p = document.createElement('p')
+    p.appendChild(document.createTextNode('hi'))
+    const wrapper = el('div', { attrs: { class: 'text-default' }, children: [p] })
+
+    const result = await walkDom(wrapper, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const pNode = findByTag(result.root, 'p')
+    expect(pNode!.tokens?.find(t => t.cssProperty === 'color')?.tokenName).toBe('text/default')
+  })
+})
+
 describe('recognizeSemanticTokens — primitive color fallback', () => {
   it('maps `text-gray-700` to `Light/Gray/700`', () => {
     expect(recognizeSemanticTokens(['text-gray-700']))
