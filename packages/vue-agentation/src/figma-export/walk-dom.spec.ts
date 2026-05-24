@@ -1054,3 +1054,47 @@ describe('measureLines — single line', () => {
     expect(lines[0]!.items[2]!.kind).toBe('text')
   })
 })
+
+describe('measureLines — multi-line bucketing', () => {
+  it('places an inline pill on the line where its bounding rect lands', async () => {
+    const p = document.createElement('p')
+    const t1 = document.createTextNode('Status: ')
+    const pill = document.createElement('span')
+    ;(pill.style as unknown as Record<string, string>).backgroundColor = 'rgb(0,200,0)'
+    pill.appendChild(document.createTextNode('OK'))
+    const t2 = document.createTextNode(' for now.')
+    p.appendChild(t1); p.appendChild(pill); p.appendChild(t2)
+    document.body.appendChild(p)
+
+    stubRect(p, { x: 0, y: 0, w: 200, h: 40 })
+    stubRect(pill, { x: 0, y: 20, w: 30, h: 20 })
+    stubTextRect(t1, { x: 0, y: 0, w: 50, h: 20 })
+    stubTextRect(t2, { x: 30, y: 20, w: 70, h: 20 })
+
+    const lines = await measureLines(p)
+    expect(lines).toHaveLength(2)
+    expect(lines[0]!.items).toHaveLength(1)
+    expect(lines[1]!.items).toHaveLength(2)
+    expect(lines[1]!.items[0]!.kind).toBe('inline')
+  })
+
+  it('buckets rects whose top differs by <=1px into the same line', async () => {
+    const p = document.createElement('p')
+    const t1 = document.createTextNode('a')
+    const t2 = document.createTextNode('b')
+    p.appendChild(t1); p.appendChild(t2)
+    document.body.appendChild(p)
+    stubRect(p, { x: 0, y: 0, w: 100, h: 20 })
+    stubTextRect(t1, { x: 0, y: 0, w: 10, h: 20 })
+    stubTextRect(t2, { x: 10, y: 0.7, w: 10, h: 20 })
+
+    const lines = await measureLines(p)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]!.items).toHaveLength(2)
+  })
+})
+
+// Intra-text-node line wrapping (a single Text node breaking across multiple
+// lines mid-content) is exercised in the real-browser smoke test in Task 19.
+// jsdom returns 0x0 from every layout call, and per-character Range rect
+// stubbing is too verbose to be useful at this level.
