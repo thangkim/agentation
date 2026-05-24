@@ -461,6 +461,39 @@ const SIZING_CSS_PROPERTIES = new Set<string>([
 // produce false positives on unstyled elements whose computed width is 'auto'.
 // ---------------------------------------------------------------------------
 
+/**
+ * Returns true when an inline element's computed style implies it should
+ * render as its own Figma Frame (with bg/padding/radius/border/shadow)
+ * rather than collapse into per-range text styling. Drives the path A vs
+ * path B choice for inline-flow parents — see `walkNode`'s inline-flow
+ * short-circuit.
+ */
+export function hasVisibleBoxStyling(styles: CSSStyleDeclaration): boolean {
+  const bg = styles.backgroundColor
+  // `transparent` keyword, `rgba(..., 0)` with explicit 0 alpha, OR
+  // 3-channel rgb() with all zeros are the only "no paint" cases. Anything
+  // else (including rgb(255,0,0)) is visible.
+  const isTransparent =
+    !bg ||
+    bg === 'transparent' ||
+    /^rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*0(?:\.0+)?\s*\)$/.test(bg)
+  if (!isTransparent) return true
+  if (pxVal(styles.paddingTop) > 0) return true
+  if (pxVal(styles.paddingRight) > 0) return true
+  if (pxVal(styles.paddingBottom) > 0) return true
+  if (pxVal(styles.paddingLeft) > 0) return true
+  if (pxVal(styles.borderTopWidth) > 0) return true
+  if (pxVal(styles.borderRightWidth) > 0) return true
+  if (pxVal(styles.borderBottomWidth) > 0) return true
+  if (pxVal(styles.borderLeftWidth) > 0) return true
+  if (pxVal(styles.borderTopLeftRadius) > 0) return true
+  if (pxVal(styles.borderTopRightRadius) > 0) return true
+  if (pxVal(styles.borderBottomRightRadius) > 0) return true
+  if (pxVal(styles.borderBottomLeftRadius) > 0) return true
+  if (styles.boxShadow && styles.boxShadow !== 'none') return true
+  return false
+}
+
 function isVisuallyHidden(s: CSSStyleDeclaration, rect: DOMRect): boolean {
   if (s.display === 'none') return true
   if (s.visibility === 'hidden' || s.visibility === 'collapse') return true

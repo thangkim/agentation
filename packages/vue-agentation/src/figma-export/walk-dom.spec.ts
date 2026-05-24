@@ -698,3 +698,53 @@ describe('recognizeSemanticTokens — primitive color fallback', () => {
     expect(recognizeSemanticTokens(['text-gray-1000'])).toEqual([])
   })
 })
+
+// =============================================================================
+// Phase 2b — rich-text inline-flow predicates and helpers
+// =============================================================================
+
+import { hasVisibleBoxStyling } from './walk-dom'
+
+function styleFor(target: HTMLElement, css: Record<string, string>): CSSStyleDeclaration {
+  for (const [k, v] of Object.entries(css)) {
+    ;(target.style as unknown as Record<string, string>)[k] = v
+  }
+  return window.getComputedStyle(target)
+}
+
+describe('hasVisibleBoxStyling', () => {
+  it('returns false for an unstyled span', () => {
+    const span = el('span', { text: 'x' })
+    expect(hasVisibleBoxStyling(styleFor(span, {}))).toBe(false)
+  })
+
+  it('returns true when background-color is opaque', () => {
+    const span = el('span', { text: 'x' })
+    expect(hasVisibleBoxStyling(styleFor(span, { backgroundColor: 'rgb(255, 0, 0)' }))).toBe(true)
+  })
+
+  it('returns false for transparent background', () => {
+    const span = el('span', { text: 'x' })
+    expect(hasVisibleBoxStyling(styleFor(span, { backgroundColor: 'rgba(0, 0, 0, 0)' }))).toBe(false)
+  })
+
+  it('returns true for any padding side > 0', () => {
+    const span = el('span', { text: 'x' })
+    expect(hasVisibleBoxStyling(styleFor(span, { paddingLeft: '4px' }))).toBe(true)
+  })
+
+  it('returns true for border radius', () => {
+    const span = el('span', { text: 'x' })
+    expect(hasVisibleBoxStyling(styleFor(span, { borderTopLeftRadius: '4px' }))).toBe(true)
+  })
+
+  it('returns true for box shadow', () => {
+    const span = el('span', { text: 'x' })
+    expect(hasVisibleBoxStyling(styleFor(span, { boxShadow: '0 1px 2px rgba(0,0,0,0.1)' }))).toBe(true)
+  })
+
+  it('returns true for any border width > 0', () => {
+    const span = el('span', { text: 'x' })
+    expect(hasVisibleBoxStyling(styleFor(span, { borderLeftWidth: '1px', borderLeftStyle: 'solid' }))).toBe(true)
+  })
+})
