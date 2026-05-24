@@ -18,6 +18,7 @@ import { findRegisteredMapping, HDS_COMPONENT_MAP } from './hds-component-map'
 import { detectComponentChain, type ComponentChainEntry } from '../handoff/component-detection'
 import { recognizeSemanticTokens, recognizeDivideTokens } from '../handoff/design-system-context'
 import { TAILWIND_TO_FIGMA_TOKEN_NAME } from './tailwind-to-figma-token-name'
+import { scrubSvgForFigma } from './svg-scrubber'
 
 // ---------------------------------------------------------------------------
 // Options
@@ -499,11 +500,14 @@ async function walkNode(
     if (text) node.text = text
   }
 
-  // Inline SVG source (structural, not PII — but gated the same way)
+  // Inline SVG source (structural, not PII — but gated the same way).
+  // Phase 1.5: scrub <style>/<foreignObject>/<filter>/filter=… before shipping
+  // so Figma's createNodeFromSvg accepts the result instead of producing a
+  // silently-empty placeholder frame.
   if (opts.includeSvgSource && el.tagName.toLowerCase() === 'svg') {
     const src = el.outerHTML
     if (src.length <= FIGMA_EXPORT_LIMITS.svgMax) {
-      node.svgSource = src
+      node.svgSource = scrubSvgForFigma(src)
     }
   }
 
@@ -526,7 +530,7 @@ async function walkNode(
       if (/\.svg($|\?)/i.test(src)) {
         const xml = await fetchSvgWithFallback(src)
         if (xml && xml.length <= FIGMA_EXPORT_LIMITS.svgMax) {
-          node.svgSource = xml
+          node.svgSource = scrubSvgForFigma(xml)
         }
       }
     }
