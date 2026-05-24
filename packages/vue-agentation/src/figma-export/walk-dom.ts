@@ -12,7 +12,7 @@
 // -context-menu, -feedback-toolbar, _core/ marker elements is skipped.
 // =============================================================================
 
-import type { FigmaExportNode, ComputedStyles, BoxSides, TokenRef, MappingHint } from './types'
+import type { FigmaExportNode, ComputedStyles, BoxSides, TokenRef, MappingHint, TextSegment, TextLine, TextLineItem } from './types'
 import { FIGMA_EXPORT_LIMITS } from './limits'
 import { findRegisteredMapping, HDS_COMPONENT_MAP } from './hds-component-map'
 import { detectComponentChain, type ComponentChainEntry } from '../handoff/component-detection'
@@ -564,6 +564,72 @@ export function allInlineChildrenAreTextRangeEligible(el: Element): boolean {
     if (!allInlineChildrenAreTextRangeEligible(childEl)) return false
   }
   return true
+}
+
+/**
+ * Depth-first build a flat list of TextSegments for an inline-flow container.
+ * Each segment owns the resolved computed style of its parent element —
+ * CSS inheritance (bold inside italic, color from ancestor) is already
+ * applied by the browser, so segments don't merge styles manually.
+ *
+ * Whitespace: `Text.nodeValue` is taken verbatim. The browser collapsed
+ * adjacent whitespace per CSS `white-space: normal` when parsing, so
+ * `nodeValue` is the rendered character sequence — trimming or rejoining
+ * here would lose the inter-segment spaces ("Welcome, " has a trailing
+ * space before `<span>`).
+ *
+ * `<br>` becomes a literal `\n` segment.
+ * `<a href>` ancestors propagate their href to descendant segments.
+ */
+export function buildSegments(
+  el: Element,
+  ancestorHref?: string,
+  inheritedTextTokens?: TokenRef[],
+): TextSegment[] {
+  const out: TextSegment[] = []
+  const ownStyles = window.getComputedStyle(el)
+  const ownTokens = extractTokens(el as Walkable, ownStyles) ?? []
+  const ownTextTokens = ownTokens.filter(t =>
+    TEXT_INHERITABLE_CSS_PROPERTIES.has(t.cssProperty),
+  )
+  const ownProps = new Set(ownTextTokens.map(t => t.cssProperty))
+  const inheritFromAbove = (inheritedTextTokens ?? []).filter(
+    t => !ownProps.has(t.cssProperty),
+  )
+  const segmentTokens = [...ownTextTokens, ...inheritFromAbove]
+  const computed = extractComputedStyles(el as Walkable, ownStyles)
+
+  for (const node of Array.from(el.childNodes)) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = node.nodeValue ?? ''
+      if (text.length === 0) continue
+      out.push({
+        text,
+        computed,
+        ...(segmentTokens.length > 0 && { tokens: segmentTokens }),
+        ...(ancestorHref && { href: ancestorHref }),
+      })
+    } else if (node.nodeType === Node.ELEMENT_NODE) {
+      const childEl = node as Element
+      const tag = childEl.tagName.toLowerCase()
+      if (tag === 'br') {
+        out.push({
+          text: '\n',
+          computed,
+          ...(segmentTokens.length > 0 && { tokens: segmentTokens }),
+          ...(ancestorHref && { href: ancestorHref }),
+        })
+        continue
+      }
+      const nextHref = tag === 'a'
+        ? (childEl as HTMLAnchorElement).getAttribute('href') ?? ancestorHref
+        : ancestorHref
+      const nested = buildSegments(childEl, nextHref ?? undefined, segmentTokens)
+      for (const seg of nested) out.push(seg)
+    }
+  }
+
+  return out
 }
 
 function isVisuallyHidden(s: CSSStyleDeclaration, rect: DOMRect): boolean {

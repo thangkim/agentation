@@ -874,3 +874,57 @@ describe('allInlineChildrenAreTextRangeEligible', () => {
     expect(allInlineChildrenAreTextRangeEligible(p)).toBe(false)
   })
 })
+
+import { buildSegments } from './walk-dom'
+
+describe('buildSegments — flat text', () => {
+  it('returns one segment for a bare text node', () => {
+    const p = document.createElement('p')
+    p.appendChild(document.createTextNode('Hello world'))
+    document.body.appendChild(p)
+    const segments = buildSegments(p)
+    expect(segments).toHaveLength(1)
+    expect(segments[0]!.text).toBe('Hello world')
+  })
+
+  it('produces one segment per inline child, preserving order', () => {
+    const p = document.createElement('p')
+    p.appendChild(document.createTextNode('Welcome, '))
+    const span = document.createElement('span')
+    span.appendChild(document.createTextNode('Hung'))
+    p.appendChild(span)
+    p.appendChild(document.createTextNode('!'))
+    document.body.appendChild(p)
+
+    const segments = buildSegments(p)
+    expect(segments.map(s => s.text)).toEqual(['Welcome, ', 'Hung', '!'])
+  })
+
+  it('carries the segment-owning element computed style', () => {
+    const p = document.createElement('p')
+    p.appendChild(document.createTextNode('Hello '))
+    const strong = document.createElement('strong')
+    ;(strong.style as unknown as Record<string, string>).fontWeight = '700'
+    strong.appendChild(document.createTextNode('world'))
+    p.appendChild(strong)
+    document.body.appendChild(p)
+
+    const segments = buildSegments(p)
+    expect(segments).toHaveLength(2)
+    expect(segments[1]!.computed.fontWeight).toBe(700)
+  })
+
+  it('recurses through nested phrasing elements', () => {
+    const p = document.createElement('p')
+    const outer = document.createElement('span')
+    const inner = document.createElement('strong')
+    inner.appendChild(document.createTextNode('bold inside span'))
+    outer.appendChild(inner)
+    p.appendChild(outer)
+    document.body.appendChild(p)
+
+    const segments = buildSegments(p)
+    expect(segments).toHaveLength(1)
+    expect(segments[0]!.text).toBe('bold inside span')
+  })
+})
