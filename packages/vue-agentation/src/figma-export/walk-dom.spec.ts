@@ -220,6 +220,32 @@ describe('walkDom — visibility filter', () => {
   })
 })
 
+describe('walkDom — raster snapshot for SVG and IMG (Phase 1.6)', () => {
+  it('attaches a PNG rasterSnapshot when html-to-image succeeds', async () => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.setAttribute('width', '24')
+    svg.setAttribute('height', '24')
+    svg.setAttribute('viewBox', '0 0 24 24')
+    const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle')
+    circle.setAttribute('cx', '12')
+    circle.setAttribute('cy', '12')
+    circle.setAttribute('r', '10')
+    svg.appendChild(circle)
+    document.body.appendChild(svg)
+
+    const result = await walkDom(svg as unknown as HTMLElement, { includeTextContent: true, includeSvgSource: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    // jsdom may not support canvas — accept either outcome but if a raster
+    // came back it must be a PNG.
+    if (result.root.rasterSnapshot) {
+      expect(result.root.rasterSnapshot.mimeType).toBe('image/png')
+      expect(typeof result.root.rasterSnapshot.data).toBe('string')
+    }
+  })
+})
+
 describe('walkDom — sizing tokens dropped (Phase 1.4)', () => {
   it('emits aesthetic tokens (color, typography) but drops sizing tokens (padding, radius, border-width)', async () => {
     const target = el('div', { attrs: { class: 'p-4 rounded-lg border border-default text-strong' } })

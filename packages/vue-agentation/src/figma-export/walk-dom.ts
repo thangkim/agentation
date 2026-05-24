@@ -19,6 +19,7 @@ import { detectComponentChain, type ComponentChainEntry } from '../handoff/compo
 import { recognizeSemanticTokens, recognizeDivideTokens } from '../handoff/design-system-context'
 import { TAILWIND_TO_FIGMA_TOKEN_NAME } from './tailwind-to-figma-token-name'
 import { scrubSvgForFigma } from './svg-scrubber'
+import { captureRasterSnapshot } from './raster-capture'
 
 // ---------------------------------------------------------------------------
 // Options
@@ -534,6 +535,18 @@ async function walkNode(
         }
       }
     }
+  }
+
+  // Phase 1.6: last-resort raster fallback for <svg> and <img>. Attaches a
+  // PNG snapshot so the plugin can show pixels even when scrubbed SVG fails
+  // createNodeFromSvg or the image source can't be fetched. PII-gated by
+  // the same flag as text/svg capture (raster pixels can carry text).
+  if (
+    opts.includeTextContent &&
+    (el.tagName.toLowerCase() === 'svg' || el.tagName.toLowerCase() === 'img')
+  ) {
+    const raster = await captureRasterSnapshot(el)
+    if (raster) node.rasterSnapshot = raster
   }
 
   // Mapped components are NO LONGER sealed (Phase 1.2). The walker emits both
