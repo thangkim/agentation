@@ -105,9 +105,9 @@ function validateNode(input: unknown, depth: number, tick: () => number): Valida
   if (input.mapping !== undefined) {
     const mappingResult = validateMapping(input.mapping, String(input.id))
     if (!mappingResult.ok) return mappingResult
-    if (Array.isArray(input.children) && input.children.length > 0) {
-      return fail(`node ${input.id}: mapped components are sealed but children is non-empty`)
-    }
+    // Mapped nodes are NOT sealed (Phase 1.2). The walker emits the mapping
+    // hint AND walks the subtree so the plugin can fall back to a clone when
+    // the user picks html-clone over instance. Children + mapping coexist.
   }
 
   const children = input.children

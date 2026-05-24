@@ -135,14 +135,16 @@ describe('validateFigmaExportPacket', () => {
     expect(reasonOf(result)).toMatch(/text/)
   })
 
-  it('rejects a mapped node with non-empty children (sealing invariant)', () => {
-    const sealedViolation = leaf('root', {
+  it('accepts a mapped node with non-empty children (Phase 1.2 unsealed)', () => {
+    // Mapped nodes carry both the mapping hint AND the walked subtree so the
+    // plugin can fall back to a clone when the user picks html-clone over
+    // the instance. Validator must not reject this shape.
+    const mappedWithChildren = leaf('root', {
       mapping: { figmaKey: 'key-1', mode: 'full', coverage: 'full' },
       children: [leaf('child')],
     })
-    const result = validateFigmaExportPacket(packet(sealedViolation))
-    expect(result.ok).toBe(false)
-    expect(reasonOf(result)).toMatch(/sealed/)
+    const result = validateFigmaExportPacket(packet(mappedWithChildren))
+    expect(result.ok).toBe(true)
   })
 
   it('rejects structurally malformed root (missing rect)', () => {

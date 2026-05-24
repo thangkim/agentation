@@ -84,6 +84,16 @@ export type FigmaExportNode = {
   /** Raw <svg> markup when tag === 'svg'. */
   svgSource?: string
   /**
+   * Scrubbed `<svg>` XML for a `background-image: url(*.svg)` declaration.
+   * Figma's `createImageAsync` only supports PNG/JPG/GIF/WebP — SVG URLs
+   * have to be fetched + inlined separately. The renderer creates a synthetic
+   * SVG child via `createNodeFromSvg(backgroundSvgSource)` positioned
+   * absolutely behind walked content. Captured by the same
+   * `fetchSvgWithFallback` + `scrubSvgForFigma` pipeline used for inline
+   * SVG and `<img src="*.svg">`.
+   */
+  backgroundSvgSource?: string
+  /**
    * Last-resort raster fallback for <svg> and <img> nodes (Phase 1.6).
    * Captured via html-to-image so the plugin always has SOMETHING to
    * render even when scrubbed SVG fails `createNodeFromSvg` or the
@@ -109,8 +119,21 @@ export type ComputedStyles = {
   border: { width: BoxSides<number>; color: string; style: string }
   borderRadius: { tl: number; tr: number; br: number; bl: number }
   backgroundColor: string
-  /** Raw CSS value; the plugin parses gradients. */
+  /** Raw CSS value; the plugin parses gradients + url() images. */
   backgroundImage?: string
+  /** Raw CSS `background-position` (e.g. `'center'`, `'top left'`, `'50% 50%'`).
+   * Used by the plugin to set Figma's per-paint `imageTransform` for url()
+   * IMAGE fills. Captured only when non-default. */
+  backgroundPosition?: string
+  /** Raw CSS `background-size`. Maps to Figma `scaleMode`:
+   *   - `cover`     → `'FILL'`
+   *   - `contain`   → `'FIT'`
+   *   - explicit (`100% 100%`) → `'CROP'`
+   * Captured only when non-default. */
+  backgroundSize?: string
+  /** `'repeat'` → `'TILE'`; otherwise single instance. Captured only when
+   * non-default. */
+  backgroundRepeat?: string
   color: string
   fontFamily: string
   fontSize: number

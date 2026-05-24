@@ -88,7 +88,20 @@ function sides4(
   }
 }
 
-function extractComputedStyles(el: HTMLElement, styles: CSSStyleDeclaration): ComputedStyles {
+/**
+ * Element subtypes the walker handles uniformly. Was previously HTMLElement
+ * only, which silently dropped inline SVG (decorative icons, glyphs, charts)
+ * from any cloned subtree — `<span><svg /></span>` walked as a span with no
+ * children because `instanceof HTMLElement` is false for SVG. Widening to
+ * cover SVGElement lets the walker capture the SVG as a node, then
+ * `svgSource` carries the inline XML and `figma.createNodeFromSvg` renders
+ * the vectors on the destination. The helpers below only touch
+ * Element/HTMLOrSVGElement-shared properties (classList, dataset, tagName,
+ * computed styles), so widening is safe.
+ */
+type Walkable = HTMLElement | SVGElement
+
+function extractComputedStyles(el: Walkable, styles: CSSStyleDeclaration): ComputedStyles {
   const display = styles.display
   const lineHeightRaw = styles.lineHeight
   const lineHeight: ComputedStyles['lineHeight'] =
@@ -103,6 +116,23 @@ function extractComputedStyles(el: HTMLElement, styles: CSSStyleDeclaration): Co
   const bgImage = styles.backgroundImage
   const backgroundImage = bgImage && bgImage !== 'none' ? bgImage : undefined
 
+  // Background positioning / sizing / repeat — captured only when non-default
+  // so unrelated elements don't carry extra payload. The plugin maps these
+  // to Figma's per-paint `scaleMode` + `imageTransform` for url() IMAGE fills
+  // (gradient paints don't consume them — Figma fits gradients to bbox).
+  const bgPositionRaw = styles.backgroundPosition
+  const backgroundPosition = backgroundImage && bgPositionRaw && bgPositionRaw !== '0% 0%'
+    ? bgPositionRaw
+    : undefined
+  const bgSizeRaw = styles.backgroundSize
+  const backgroundSize = backgroundImage && bgSizeRaw && bgSizeRaw !== 'auto'
+    ? bgSizeRaw
+    : undefined
+  const bgRepeatRaw = styles.backgroundRepeat
+  const backgroundRepeat = backgroundImage && bgRepeatRaw && bgRepeatRaw !== 'repeat'
+    ? bgRepeatRaw
+    : undefined
+
   const filterRaw = styles.filter
   const filter = filterRaw && filterRaw !== 'none' ? filterRaw : undefined
 
@@ -111,8 +141,12 @@ function extractComputedStyles(el: HTMLElement, styles: CSSStyleDeclaration): Co
 
   const boxShadowRaw = styles.boxShadow
 
-  // Flex only when display is flex or inline-flex
+  // Flex-specific props apply only to flex/inline-flex.
   const isFlex = display === 'flex' || display === 'inline-flex'
+  // gap/rowGap/columnGap also apply to CSS Grid — capture them whenever the
+  // container is a layout root (flex OR grid), not flex-only.
+  const isGrid = display === 'grid' || display === 'inline-grid'
+  const isLayoutRoot = isFlex || isGrid
 
   return {
     display,
@@ -123,6 +157,8 @@ function extractComputedStyles(el: HTMLElement, styles: CSSStyleDeclaration): Co
       alignItems: styles.alignItems || undefined,
       alignContent: styles.alignContent || undefined,
       flexWrap: styles.flexWrap || undefined,
+    }),
+    ...(isLayoutRoot && {
       gap: pxVal(styles.gap) || undefined,
       rowGap: pxVal(styles.rowGap) || undefined,
       columnGap: pxVal(styles.columnGap) || undefined,
@@ -148,6 +184,9 @@ function extractComputedStyles(el: HTMLElement, styles: CSSStyleDeclaration): Co
     },
     backgroundColor: styles.backgroundColor,
     ...(backgroundImage && { backgroundImage }),
+    ...(backgroundPosition && { backgroundPosition }),
+    ...(backgroundSize && { backgroundSize }),
+    ...(backgroundRepeat && { backgroundRepeat }),
     color: styles.color,
     fontFamily: styles.fontFamily,
     fontSize: pxVal(styles.fontSize),
@@ -298,8 +337,13 @@ function enrichPropsWithSlotText(entry: ComponentChainEntry): Record<string, unk
   return props
 }
 
-function resolveComponent(el: HTMLElement): ResolvedComponent | undefined {
-  const chain = detectComponentChain(el)
+function resolveComponent(el: Walkable): ResolvedComponent | undefined {
+  // Vue stores its component metadata on the rendered host node via
+  // `__vueParentComponent`, which lives on both HTML and SVG elements.
+  // detectComponentChain only walks parentElement + that field, so casting
+  // here is safe — and SVG nodes (e.g. inline icons) typically aren't Vue
+  // components themselves, in which case the chain comes back empty.
+  const chain = detectComponentChain(el as HTMLElement)
   if (chain.length === 0) return undefined
 
   // Try each level from leaf to root. Each level uses its OWN extracted Vue
@@ -324,7 +368,7 @@ function resolveComponent(el: HTMLElement): ResolvedComponent | undefined {
   }
 }
 
-function extractTokens(el: HTMLElement, styles: CSSStyleDeclaration): TokenRef[] | undefined {
+function extractTokens(el: Walkable, styles: CSSStyleDeclaration): TokenRef[] | undefined {
   const classList = Array.from(el.classList)
   const ownTokens = classList.length ? recognizeSemanticTokens(classList) : []
 
@@ -429,7 +473,7 @@ function nextNodeId(): string {
 // ---------------------------------------------------------------------------
 
 async function walkNode(
-  el: HTMLElement,
+  el: Walkable,
   parentRect: { left: number; top: number },
   depth: number,
   opts: WalkOptions,
@@ -543,15 +587,67 @@ async function walkNode(
     }
   }
 
-  // Phase 1.6: last-resort raster fallback for <svg> and <img>. Attaches a
-  // PNG snapshot so the plugin can show pixels even when scrubbed SVG fails
-  // createNodeFromSvg or the image source can't be fetched. PII-gated by
-  // the same flag as text/svg capture (raster pixels can carry text).
-  if (
-    opts.includeTextContent &&
-    (el.tagName.toLowerCase() === 'svg' || el.tagName.toLowerCase() === 'img')
-  ) {
-    const raster = await captureRasterSnapshot(el)
+  // CSS `background-image: url(*.svg)` — Figma's createImageAsync doesn't
+  // support SVG URLs, so we reuse the existing inline-SVG pipeline:
+  // fetch + scrub the XML at walk time, stash on the node, and the renderer
+  // creates a synthetic createNodeFromSvg child positioned absolutely
+  // behind walked content. Only the first SVG url() layer is captured —
+  // multi-layer SVG backgrounds are rare; if a real prototype needs them,
+  // this can become an array.
+  if (node.computed.backgroundImage) {
+    const svgUrlMatch = node.computed.backgroundImage.match(
+      /url\(\s*['"]?([^'")]+\.svg(?:\?[^'")]*)?)['"]?\s*\)/i,
+    )
+    if (svgUrlMatch) {
+      const xml = await fetchSvgWithFallback(svgUrlMatch[1]!)
+      if (xml && xml.length <= FIGMA_EXPORT_LIMITS.svgMax) {
+        node.backgroundSvgSource = scrubSvgForFigma(xml)
+      }
+    }
+  }
+
+  // Recurse into children — pass THIS node's absolute rect so each child's
+  // nodeRect comes out parent-relative. SVG nodes are intentionally NOT
+  // recursed because their inline XML (svgSource) already encodes the full
+  // vector content; per-element walking would produce empty frames per
+  // <path>/<g>/etc. with no useful structure.
+  const thisAbsRect = { left: rect.left, top: rect.top }
+  const children: FigmaExportNode[] = []
+  if (el.tagName.toLowerCase() !== 'svg') {
+    for (const child of Array.from(el.children)) {
+      // Skip denylist subtrees
+      if (isDenylisted(child)) continue
+      // Recurse both HTML and SVG element children. The previous
+      // `instanceof HTMLElement` check silently dropped any inline SVG
+      // (decorative icons, glyphs, illustrations) so cloned subtrees came
+      // out blank wherever the source had vector content.
+      if (!(child instanceof HTMLElement) && !(child instanceof SVGElement)) continue
+
+      const childNode = await walkNode(child, thisAbsRect, depth + 1, opts, counter)
+      if (childNode) children.push(childNode)
+
+      // Stop if node cap reached
+      if (counter.count >= FIGMA_EXPORT_LIMITS.nodesMax) break
+    }
+  }
+  node.children = children
+
+  // Phase 1.6 + visual-leaf safety net: PNG snapshot so the renderer has
+  // pixels for anything Figma's structural primitives can't reproduce —
+  // pseudo-elements (::before/::after with content), background-images
+  // (gradients/patterns), masks, filters, AND any leaf element that ends
+  // up structurally empty (no children, no text, no svg/img source). The
+  // renderer prefers structural rendering and falls back to the raster
+  // only when needed.
+  //
+  // Note: the original Phase 1.6 raster was gated behind `includeTextContent`
+  // ("raster pixels can carry text"), but that's too coarse — a decorative
+  // tree-line `<div class="hui-tree-node-line">` has no text content at all,
+  // yet the gate would silently drop its raster whenever the caller asked
+  // for layout-only export. The `includeTextContent` flag continues to gate
+  // text capture (node.text) — raster capture stands on its own.
+  if (shouldCaptureRaster(el, styles, node)) {
+    const raster = await captureRasterSnapshot(el as HTMLElement)
     if (raster) node.rasterSnapshot = raster
   }
 
@@ -561,25 +657,126 @@ async function walkNode(
   // the walked subtree. Without this, fallback paths render empty composites
   // (e.g., HModal body content missing when the instance can't be reconciled).
 
-  // Recurse into children — pass THIS node's absolute rect so each child's
-  // nodeRect comes out parent-relative.
-  const thisAbsRect = { left: rect.left, top: rect.top }
-  const children: FigmaExportNode[] = []
-  for (const child of Array.from(el.children) as HTMLElement[]) {
-    // Skip denylist subtrees
-    if (isDenylisted(child)) continue
-    // Skip non-element children handled by tag recursion
-    if (!(child instanceof HTMLElement)) continue
-
-    const childNode = await walkNode(child, thisAbsRect, depth + 1, opts, counter)
-    if (childNode) children.push(childNode)
-
-    // Stop if node cap reached
-    if (counter.count >= FIGMA_EXPORT_LIMITS.nodesMax) break
-  }
-
-  node.children = children
   return node
+}
+
+/**
+ * Decide whether this element needs a raster snapshot — the LAST-RESORT path
+ * for visuals the figma-holistics renderer can't reproduce structurally.
+ *
+ * Audit of what the renderer DOES handle today (so we don't raster over
+ * working structural fills):
+ *   - `background-color`               → SOLID paint via applyFills
+ *   - `linear/radial/conic-gradient()` → GRADIENT_* paint via applyFills + parseGradient
+ *   - `border`                         → strokes (per-side widths, dashed)
+ *   - `border-radius` + `overflow:hidden` → corner radii + clipsContent
+ *   - `box-shadow`                     → DROP_SHADOW/INNER_SHADOW effects
+ *   - `filter: blur(...)`              → LAYER_BLUR effect
+ *   - `backdrop-filter: blur(...)`     → BACKGROUND_BLUR effect
+ *   - `transform: rotate(...)`         → node.rotation
+ *   - All text properties              → applyTextStyling
+ *
+ * Triggers raster ONLY where the renderer has a real gap:
+ *
+ *   1. `<svg>` / `<img>` — the primary asset path (createNodeFromSvg /
+ *      createImageAsync) can fail on complex SVG features or broken URLs.
+ *   2. Pseudo-element content (::before / ::after with non-'none' content) —
+ *      browser-generated, not in the DOM at all.
+ *   3. "Visual leaf" — no walked children, no text, no svg/img source. The
+ *      element's appearance comes from class-based CSS we can't fully
+ *      enumerate (tree-line divs, decorative spacers, dividers, custom
+ *      separators).
+ *   4. `filter` with non-blur functions (drop-shadow, grayscale, brightness,
+ *      contrast, saturate, hue-rotate, invert, sepia) — applyEffects only
+ *      extracts `blur(...)`; everything else would be silently dropped.
+ *
+ * Explicit non-triggers (renderer handles them — raster would double-paint):
+ *   - linear/radial/conic gradients      → GRADIENT_* via parseGradient
+ *   - `background-image: url(...)`       → IMAGE paint via createImageAsync
+ *   - background-position/size/repeat    → per-paint scaleMode + imageTransform
+ *   - solid backgrounds, borders, shadows, blur filters, rotations
+ *
+ * Known gaps NOT covered here (would need walker capture + raster):
+ *   - `mask` / `clip-path` — not in ComputedStyles today
+ *   - `mix-blend-mode`, `background-blend-mode`
+ */
+function shouldCaptureRaster(
+  el: Walkable,
+  styles: CSSStyleDeclaration,
+  node: FigmaExportNode,
+): boolean {
+  const tag = el.tagName.toLowerCase()
+
+  // (1) Asset primary path may fail — snapshot as safety net.
+  if (tag === 'svg' || tag === 'img') return true
+
+  // (2) Pseudo-element generated content.
+  if (hasVisiblePseudoElement(el)) return true
+
+  // (3) Visual leaf.
+  const isVisualLeaf =
+    node.children.length === 0
+    && !node.text
+    && !node.svgSource
+    && !node.imageSrc
+    && !node.image
+  if (isVisualLeaf) return true
+
+  // (4) Non-blur filter functions — applyEffects only extracts blur(); other
+  //     filter functions (drop-shadow, grayscale, brightness, contrast,
+  //     saturate, hue-rotate, invert, sepia) need raster to render correctly.
+  const filter = styles.filter
+  if (filter && filter !== 'none' && !isOnlyBlur(filter)) return true
+
+  // url() backgrounds intentionally NOT a raster trigger: applyFills handles
+  // them natively via figma.createImageAsync → IMAGE paint (alongside the
+  // existing gradient parsing for linear/radial/conic). Mapping covers
+  // background-size (cover→FILL, contain→FIT) and background-position via
+  // the per-paint imageTransform.
+
+  return false
+}
+
+/**
+ * `true` when the `filter` value contains only `blur(...)` calls (one or
+ * more). Anything else (drop-shadow, grayscale, brightness, etc.) needs
+ * raster because applyEffects only knows how to extract blur.
+ */
+function isOnlyBlur(filter: string): boolean {
+  return /^(\s*blur\(\s*[\d.]+\s*(?:px|rem|em)?\s*\)\s*)+$/i.test(filter)
+}
+
+function hasVisiblePseudoElement(el: Walkable): boolean {
+  for (const pseudo of ['::before', '::after'] as const) {
+    try {
+      const ps = window.getComputedStyle(el, pseudo)
+      if (!ps) continue
+      const content = ps.content
+      // `'none'` / `'normal'` / missing → no generated content at all.
+      if (!content || content === 'none' || content === 'normal') continue
+
+      // CSS computed `content` quotes string literals: `content: "→"` reads
+      // back as `'"→"'`. Treat any non-empty-string content as visible (the
+      // glyphs / counter number / attr() value / url() image will paint even
+      // without explicit width/height — `width: auto` reads as `'auto'` so a
+      // pure dimension check misses them).
+      const isEmptyString = content === '""' || content === "''"
+      if (!isEmptyString) return true
+
+      // `content: ""` is the "draw a line/dot/decoration" pattern — the
+      // pseudo is only visible when it has a sized box or coloured fill.
+      const w = parseFloat(ps.width) || 0
+      const h = parseFloat(ps.height) || 0
+      const bg = ps.backgroundColor
+      const hasBg = bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)'
+      const border = parseFloat(ps.borderTopWidth) + parseFloat(ps.borderRightWidth)
+        + parseFloat(ps.borderBottomWidth) + parseFloat(ps.borderLeftWidth)
+      if (w > 0 || h > 0 || hasBg || border > 0) return true
+    } catch {
+      // jsdom may not implement pseudo-element computed styles — skip.
+    }
+  }
+  return false
 }
 
 // ---------------------------------------------------------------------------

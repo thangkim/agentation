@@ -333,3 +333,208 @@ describe('walkMultipleRoots — synthetic wrapper', () => {
     expect(result.root.children[0].tag).toBe('div')
   })
 })
+
+// =============================================================================
+// SVG element recursion — the walker used to filter children with
+// `instanceof HTMLElement`, silently dropping any inline SVG from cloned
+// subtrees. The widened recursion captures both HTML and SVG element
+// children, and skips SVG-internal recursion because svgSource carries
+// the full XML.
+// =============================================================================
+
+const SVG_NS = 'http://www.w3.org/2000/svg'
+
+describe('walkDom — SVG element children', () => {
+  it('captures an inline SVG as a child node (previously dropped)', async () => {
+    const span = document.createElement('span')
+    span.setAttribute('class', 'h-icon')
+    const svg = document.createElementNS(SVG_NS, 'svg')
+    svg.setAttribute('viewBox', '0 0 16 16')
+    const path = document.createElementNS(SVG_NS, 'path')
+    path.setAttribute('d', 'M0 0L16 16')
+    svg.appendChild(path)
+    span.appendChild(svg)
+    document.body.appendChild(span)
+
+    const result = await walkDom(span, { includeTextContent: true, includeSvgSource: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.tag).toBe('span')
+    expect(result.root.children).toHaveLength(1)
+    expect(result.root.children[0]!.tag).toBe('svg')
+  })
+
+  it('does not walk SVG internals — svgSource is the source of truth', async () => {
+    const wrap = document.createElement('div')
+    const svg = document.createElementNS(SVG_NS, 'svg')
+    svg.setAttribute('viewBox', '0 0 16 16')
+    const g = document.createElementNS(SVG_NS, 'g')
+    const path = document.createElementNS(SVG_NS, 'path')
+    path.setAttribute('d', 'M0 0L16 16')
+    g.appendChild(path)
+    svg.appendChild(g)
+    wrap.appendChild(svg)
+    document.body.appendChild(wrap)
+
+    const result = await walkDom(wrap, { includeTextContent: true, includeSvgSource: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const svgNode = result.root.children[0]
+    expect(svgNode).toBeDefined()
+    expect(svgNode!.tag).toBe('svg')
+    // The <g>/<path> inside the SVG must NOT be walked as separate nodes —
+    // svgSource has the entire XML.
+    expect(svgNode!.children).toEqual([])
+  })
+
+  it('walks both HTML and SVG element children side by side', async () => {
+    const wrap = document.createElement('section')
+    const h1 = document.createElement('h1')
+    h1.appendChild(document.createTextNode('Title'))
+    const svg = document.createElementNS(SVG_NS, 'svg')
+    const p = document.createElement('p')
+    p.appendChild(document.createTextNode('Body'))
+    wrap.appendChild(h1)
+    wrap.appendChild(svg)
+    wrap.appendChild(p)
+    document.body.appendChild(wrap)
+
+    const result = await walkDom(wrap, { includeTextContent: true, includeSvgSource: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.children.map(c => c.tag)).toEqual(['h1', 'svg', 'p'])
+  })
+})
+
+// =============================================================================
+// Raster snapshot capture — the walker now attaches a PNG snapshot for any
+// element whose visual can't be reproduced by structural Figma primitives:
+// pseudo-elements with content, background-image, or "visual leaves" (no
+// walked children + no text + no svg/img). The renderer overlays the
+// raster as an image fill so the captured pixels appear in Figma even
+// when the captured DOM structure can't carry the visual.
+//
+// captureRasterSnapshot uses html-to-image which depends on canvas + image
+// rendering that jsdom doesn't ship — we mock it so the tests assert the
+// walker's decision logic (when to capture) without depending on the
+// underlying canvas implementation.
+// =============================================================================
+
+import { vi } from 'vitest'
+
+vi.mock('./raster-capture', () => ({
+  captureRasterSnapshot: vi.fn(async () => ({ mimeType: 'image/png', data: 'STUB_PNG_BASE64' })),
+}))
+
+describe('walkDom — raster snapshot capture', () => {
+  it('captures raster for a visual leaf (no children, no text, no svg)', async () => {
+    // <div class="hui-tree-node-line" style="width: 20px;">  — the tree-line
+    // pattern from HTree. No element children, no text. The browser shows
+    // the line via class-based CSS (border / background), but the walker
+    // doesn't reproduce class-based decorations beyond what computed styles
+    // carry. Raster is the safety net.
+    const line = el('div', { attrs: { class: 'hui-tree-node-line', style: 'width: 20px; height: 1px;' } })
+    const result = await walkDom(line, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.rasterSnapshot).toBeDefined()
+    expect(result.root.rasterSnapshot?.mimeType).toBe('image/png')
+  })
+
+  it('skips raster when the element has walkable children', async () => {
+    // A container with element children doesn't need raster — children carry
+    // the visual content structurally.
+    const inner = document.createElement('span')
+    inner.appendChild(document.createTextNode('hello'))
+    const container = el('div', { children: [inner] })
+    const result = await walkDom(container, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    // The container itself has no pseudo-elements / no background-image /
+    // has children — no raster on it.
+    expect(result.root.rasterSnapshot).toBeUndefined()
+  })
+
+  it('skips raster when the element has direct text (renders structurally)', async () => {
+    const p = el('p', { text: 'A paragraph.' })
+    const result = await walkDom(p, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.rasterSnapshot).toBeUndefined()
+  })
+
+  it('does NOT raster for linear-gradient backgrounds (applyFills handles them natively)', async () => {
+    // Figma supports GRADIENT_LINEAR/RADIAL paints natively and the renderer's
+    // parseGradient already produces them. Rastering here would double-paint
+    // the gradient on top of the parsed paint.
+    const card = el('div', { attrs: { style: 'background-image: linear-gradient(red, blue); width: 100px; height: 100px;' } })
+    const inner = document.createElement('span')
+    inner.appendChild(document.createTextNode('on top'))
+    card.appendChild(inner)
+
+    const result = await walkDom(card, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.rasterSnapshot).toBeUndefined()
+  })
+
+  it('does NOT raster for url() image backgrounds (renderer uses createImageAsync)', async () => {
+    // Non-SVG url() backgrounds (png/jpg/gif/webp) render natively via the
+    // renderer's figma.createImageAsync → IMAGE paint path; raster would be
+    // a wasteful double-paint.
+    const card = el('div', { attrs: { style: 'background-image: url("https://example.com/hero.png"); width: 100px; height: 100px;' } })
+    const inner = document.createElement('span')
+    inner.appendChild(document.createTextNode('on top'))
+    card.appendChild(inner)
+
+    const result = await walkDom(card, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.rasterSnapshot).toBeUndefined()
+  })
+
+  it('captures raster for non-text decorative leaves even when includeTextContent is off', async () => {
+    // Decorative leaves (tree-line dividers, custom spacers, dots) have no
+    // text content — the captured raster pixels can't contain PII, so the
+    // text-include flag isn't a sensible gate. The old broad gate was
+    // suppressing raster here and was wrong; flipped to verify the new
+    // gate-free behavior.
+    const leaf = el('div', { attrs: { class: 'hui-tree-node-line', style: 'width: 20px; height: 1px;' } })
+    const result = await walkDom(leaf, { includeTextContent: false })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.rasterSnapshot).toBeDefined()
+  })
+
+  it('captures raster for non-blur filter (drop-shadow, grayscale, etc.)', async () => {
+    // applyEffects only extracts blur(); other filter functions would be
+    // silently dropped, so we raster as the safety net.
+    const node = el('div', {
+      attrs: {
+        style: 'filter: drop-shadow(2px 2px 4px black) grayscale(0.5); width: 100px; height: 100px;',
+      },
+    })
+    // Give it a child so the visual-leaf branch doesn't fire — we want to
+    // verify the filter branch specifically.
+    const inner = document.createElement('span')
+    inner.appendChild(document.createTextNode('content'))
+    node.appendChild(inner)
+
+    const result = await walkDom(node, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.rasterSnapshot).toBeDefined()
+  })
+
+  it('does NOT raster for blur-only filter (applyEffects handles blur)', async () => {
+    const node = el('div', { attrs: { style: 'filter: blur(4px); width: 100px; height: 100px;' } })
+    const inner = document.createElement('span')
+    inner.appendChild(document.createTextNode('content'))
+    node.appendChild(inner)
+
+    const result = await walkDom(node, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.rasterSnapshot).toBeUndefined()
+  })
+})
