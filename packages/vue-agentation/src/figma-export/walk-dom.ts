@@ -465,6 +465,11 @@ function isVisuallyHidden(s: CSSStyleDeclaration, rect: DOMRect): boolean {
   if (s.display === 'none') return true
   if (s.visibility === 'hidden' || s.visibility === 'collapse') return true
   if (parseFloat(s.opacity) === 0) return true
+  // Flex-grow spacers (e.g. `<div class="flex-1"></div>`) often have rect
+  // height/width = 0 because they have no content, but they're layout-relevant
+  // — they push siblings apart. Don't filter them: the layout engine needs
+  // them present to detect flex-grow and trigger CSS-driven auto-layout.
+  if (parseFloat(s.flexGrow) > 0) return false
   // 0×0 bounding rect: guard with computed style so jsdom environments
   // (where getBoundingClientRect always returns 0×0) don't produce false
   // positives on unstyled elements whose computed width is 'auto'.
