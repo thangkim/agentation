@@ -452,21 +452,17 @@ async function walkNode(
   // explicit dimension from `auto`.
   const classList = Array.from(el.classList)
 
-  // Skip computed extraction for always-instance mapped nodes (full + full):
-  // the plugin renders those as Figma component instances and never reads
-  // computed styles. Other nodes — unmapped, partial coverage, default-
-  // instance mode — still need computed for the HTML-clone fallback path.
-  const skipComputed =
-    mapping !== undefined &&
-    mapping.mode === 'full' &&
-    mapping.coverage === 'full'
-  const computed = skipComputed ? undefined : extractComputedStyles(el, styles)
+  // Phase 1.3: `computed` is always present. Previously skipped for full+full
+  // mapped nodes (sealed instances never need computed styles), but Phase 1.2
+  // unsealed mapped nodes — the plugin may clone any subtree in default mode
+  // or as a smart-mode fallback, so it needs computed uniformly.
+  const computed = extractComputedStyles(el, styles)
 
   const node: FigmaExportNode = {
     id: nextNodeId(),
     tag: el.tagName.toLowerCase(),
     rect: nodeRect,
-    ...(computed && { computed }),
+    computed,
     ...(tokens && { tokens }),
     ...(classList.length > 0 && { classes: classList }),
     ...(vueComponent && { vueComponent }),

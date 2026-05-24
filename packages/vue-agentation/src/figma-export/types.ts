@@ -43,12 +43,14 @@ export type FigmaExportNode = {
    */
   text?: string
   /**
-   * Computed CSS used by the plugin's HTML-clone fallback path. Omitted on
-   * mapped nodes that always render as a Figma instance (`mode: 'full'` +
-   * `coverage: 'full'`) because the plugin never reads `computed` for those
-   * — keeps the packet small. Always present otherwise.
+   * Computed CSS used by the plugin's HTML-clone fallback path. Always
+   * present (Phase 1.3) — the prior optional shape allowed the walker to
+   * omit it on sealed mapped nodes, but since Phase 1.2 unsealed mapped
+   * nodes, every node may be cloned and the plugin needs `computed`
+   * uniformly. The packet-size cost is minimal vs. the rendering
+   * correctness gained.
    */
-  computed?: ComputedStyles
+  computed: ComputedStyles
   /** Design-token bindings detected by the source pipeline. */
   tokens?: TokenRef[]
   /**
@@ -63,10 +65,10 @@ export type FigmaExportNode = {
   vueComponent?: { name: string; props: Record<string, unknown> }
   /**
    * Present iff a registry entry matched (decision made by the source
-   * pipeline using the phase-4 registry). Mapped components are SEALED:
-   * `children` is always empty when `mapping` is set. Children-as-instance
-   * are supported via `mapping.slotOverrides` of type 'instance-swap'
-   * (mode='full' only).
+   * pipeline using the registry in hds-component-map.ts). Phase 1.2:
+   * mapped nodes are NO LONGER sealed — `children` is always populated
+   * alongside `mapping` so the plugin can choose per-mode (smart mode
+   * renders the instance; default mode clones the subtree).
    */
   mapping?: MappingHint
   /** Base64 bytes for <img> tags; opt-in. */
@@ -81,6 +83,13 @@ export type FigmaExportNode = {
   imageSrc?: string
   /** Raw <svg> markup when tag === 'svg'. */
   svgSource?: string
+  /**
+   * Last-resort raster fallback for <svg> and <img> nodes (Phase 1.6).
+   * Captured via html-to-image so the plugin always has SOMETHING to
+   * render even when scrubbed SVG fails `createNodeFromSvg` or the
+   * image source can't be fetched. PNG only, base64-encoded payload.
+   */
+  rasterSnapshot?: { mimeType: 'image/png'; data: string }
   children: FigmaExportNode[]
 }
 
