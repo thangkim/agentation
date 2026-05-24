@@ -415,19 +415,21 @@ async function walkNode(
   // Node count guard
   if (counter.count >= FIGMA_EXPORT_LIMITS.nodesMax) return null
 
+  // Read computed style once
+  const styles = window.getComputedStyle(el)
+  const rect = el.getBoundingClientRect()
+
+  // Skip visually hidden elements and their entire subtrees BEFORE
+  // incrementing the counter — hidden nodes (display:none overlays, portals)
+  // must not consume slots from the nodesMax budget.
+  if (isVisuallyHidden(styles, rect)) return null
+
   counter.count++
 
   // Yield every 100 nodes to avoid blocking the main thread
   if (counter.count % 100 === 0) {
     await new Promise<void>(r => requestAnimationFrame(() => r()))
   }
-
-  // Read computed style once
-  const styles = window.getComputedStyle(el)
-  const rect = el.getBoundingClientRect()
-
-  // Skip visually hidden elements and their entire subtrees
-  if (isVisuallyHidden(styles, rect)) return null
 
   // Rect is PARENT-relative so Figma can set child.x/y directly without
   // double-applying the parent's offset. Figma frames are parent-relative.

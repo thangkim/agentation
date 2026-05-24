@@ -154,32 +154,46 @@ describe('walkDom — visibility filter', () => {
     expect(collectTags(result.root)).not.toContain('span')
   })
 
-  it('skips a visibility:hidden element', async () => {
+  it('skips a visibility:hidden element and its entire subtree', async () => {
     const hidden = document.createElement('p')
     hidden.setAttribute('style', 'visibility:hidden')
     hidden.appendChild(document.createTextNode('invisible'))
+    const child = document.createElement('em')
+    hidden.appendChild(child)
     const parent = el('section', { children: [hidden] })
 
     const result = await walkDom(parent, { includeTextContent: true })
     expect(result.ok).toBe(true)
     if (!result.ok) return
 
-    const tags = result.root.children.map(c => c.tag)
-    expect(tags).not.toContain('p')
+    function collectTags(node: FigmaExportNode): string[] {
+      return [node.tag, ...node.children.flatMap(collectTags)]
+    }
+    // p is the hidden element — must be absent
+    expect(result.root.children.map(c => c.tag)).not.toContain('p')
+    // em is inside the hidden p — must be absent too
+    expect(collectTags(result.root)).not.toContain('em')
   })
 
-  it('skips an opacity:0 element', async () => {
+  it('skips an opacity:0 element and its entire subtree', async () => {
     const hidden = document.createElement('span')
     hidden.setAttribute('style', 'opacity:0')
     hidden.appendChild(document.createTextNode('ghost'))
+    const child = document.createElement('strong')
+    hidden.appendChild(child)
     const parent = el('section', { children: [hidden] })
 
     const result = await walkDom(parent, { includeTextContent: true })
     expect(result.ok).toBe(true)
     if (!result.ok) return
 
-    const tags = result.root.children.map(c => c.tag)
-    expect(tags).not.toContain('span')
+    function collectTags(node: FigmaExportNode): string[] {
+      return [node.tag, ...node.children.flatMap(collectTags)]
+    }
+    // span is the opacity:0 element — must be absent
+    expect(result.root.children.map(c => c.tag)).not.toContain('span')
+    // strong is inside the hidden span — must be absent too
+    expect(collectTags(result.root)).not.toContain('strong')
   })
 
   it('skips an element with a 0×0 bounding rect', async () => {
