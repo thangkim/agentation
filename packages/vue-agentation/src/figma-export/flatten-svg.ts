@@ -1,0 +1,250 @@
+// =============================================================================
+// SVG flattener — produces a self-contained SVG XML string from a live DOM
+// element. Generic; makes no library-specific assumptions.
+//
+// Why this exists: an SVG rendered in a browser has CONTEXT — sprite refs
+// (`<use href="#id">`) targeting symbols elsewhere in the document or in a
+// shadow root, gradient/filter defs referenced via `url(#id)`, and CSS-derived
+// values like `currentColor`. When we capture `outerHTML` and ship it to
+// Figma's sandboxed `createNodeFromSvg`, that context is lost: refs don't
+// resolve, gradients render as black, currentColor falls back to default.
+//
+// We flatten by walking the clone and copying every referenced node from the
+// live DOM into the clone. After flattening the SVG is fully self-contained
+// and `createNodeFromSvg` renders it as real vector geometry.
+//
+// Reference lookups go through `svgEl.getRootNode()` so SVGs inside shadow
+// DOM resolve against their local shadow root, not the document. Falls
+// through to document-scoped lookup for light-DOM SVGs.
+// =============================================================================
+
+type Finder = (id: string) => Element | null
+
+const SVG_NS = 'http://www.w3.org/2000/svg'
+const XLINK_NS = 'http://www.w3.org/1999/xlink'
+
+/**
+ * Returns a self-contained SVG XML string from a live DOM element. The live
+ * element is not mutated.
+ */
+export function flattenSvgForCapture(svgEl: SVGElement): string {
+  const clone = svgEl.cloneNode(true) as SVGElement
+  const root = svgEl.getRootNode() as Document | ShadowRoot
+
+  const findById: Finder = (id) => {
+    if (!id) return null
+    // ShadowRoot.getElementById exists in modern browsers; Document.getElementById is universal.
+    if ('getElementById' in root) {
+      const hit = (root as Document | ShadowRoot).getElementById(id)
+      if (hit) return hit
+    }
+    // Fall through to document — handles cases where the SVG sits in shadow
+    // DOM but its sprite sheet lives in the light DOM (uncommon but legal).
+    return typeof document !== 'undefined' ? document.getElementById(id) : null
+  }
+
+  inlineUseRefs(clone, findById)
+  inlineUrlRefs(clone, findById)
+  resolveCurrentColor(clone, svgEl)
+
+  return new XMLSerializer().serializeToString(clone)
+}
+
+// ─── 1. <use href="#id"> sprite refs ─────────────────────────────────────────
+
+/**
+ * Resolve every `<use href="#id">` / `<use xlink:href="#id">` by inlining the
+ * referenced element's content. Handles `<symbol>` (which renders as if it
+ * were a fragment), `<g>`, and any other group container. Bypasses external-
+ * URL refs (`href="https://…"`) since we can't safely fetch at capture time.
+ */
+function inlineUseRefs(root: SVGElement, findById: Finder): void {
+  // Walk a fresh list each iteration since inlining mutates the tree.
+  let safety = 32 // depth-of-indirection cap; symbols can nest <use>
+  while (safety-- > 0) {
+    const uses = Array.from(root.querySelectorAll('use'))
+    if (uses.length === 0) return
+    let changed = false
+    for (const use of uses) {
+      const href = use.getAttribute('href') ?? use.getAttributeNS(XLINK_NS, 'href') ?? use.getAttribute('xlink:href')
+      if (!href || !href.startsWith('#')) continue
+      const target = findById(href.slice(1))
+      if (!target) continue
+      const inlined = inlineUseTarget(use, target)
+      if (inlined) {
+        use.parentNode?.replaceChild(inlined, use)
+        changed = true
+      }
+    }
+    if (!changed) return
+  }
+}
+
+/**
+ * Translate a referenced element + its <use> into an inlined SVG fragment.
+ *
+ *   <symbol id="x" viewBox="…"><path …/></symbol> + <use href="#x" x=… y=… w=… h=…/>
+ *     →   <svg x="…" y="…" width="…" height="…" viewBox="…"><path …/></svg>
+ *
+ *   <g id="x"><path …/></g> + <use href="#x" x=… y=…/>
+ *     →   <g transform="translate(x,y)"><path …/></g>
+ *
+ * We always preserve the <use>'s positioning and dimension attributes so the
+ * inlined fragment occupies the same box the original sprite ref did.
+ */
+function inlineUseTarget(use: Element, target: Element): Element | null {
+  const ownerDoc = use.ownerDocument
+  if (!ownerDoc) return null
+
+  const x = use.getAttribute('x') ?? '0'
+  const y = use.getAttribute('y') ?? '0'
+  const width = use.getAttribute('width')
+  const height = use.getAttribute('height')
+
+  if (target.tagName.toLowerCase() === 'symbol') {
+    // <symbol> establishes a new viewport when rendered through <use>. The
+    // safest, most generic translation: wrap the symbol's children in an
+    // <svg> element with the symbol's viewBox + the <use>'s box. Figma's
+    // SVG parser handles nested <svg> fine.
+    const wrapper = ownerDoc.createElementNS(SVG_NS, 'svg')
+    if (x !== '0') wrapper.setAttribute('x', x)
+    if (y !== '0') wrapper.setAttribute('y', y)
+    if (width) wrapper.setAttribute('width', width)
+    if (height) wrapper.setAttribute('height', height)
+    const viewBox = target.getAttribute('viewBox')
+    if (viewBox) wrapper.setAttribute('viewBox', viewBox)
+    const preserve = target.getAttribute('preserveAspectRatio')
+    if (preserve) wrapper.setAttribute('preserveAspectRatio', preserve)
+    for (const child of Array.from(target.children)) {
+      wrapper.appendChild(child.cloneNode(true))
+    }
+    // Carry <use>'s presentation attrs (fill, stroke, opacity, …) onto the
+    // wrapper so inheritance reaches the inlined children.
+    copyPresentationAttrs(use, wrapper)
+    return wrapper
+  }
+
+  // Non-symbol target (<g>, <path>, <svg>, etc.). Wrap in a <g> with a
+  // translate so x/y from <use> still apply.
+  const g = ownerDoc.createElementNS(SVG_NS, 'g')
+  if (x !== '0' || y !== '0') g.setAttribute('transform', `translate(${x},${y})`)
+  copyPresentationAttrs(use, g)
+  g.appendChild(target.cloneNode(true))
+  return g
+}
+
+const PRESENTATION_ATTRS = [
+  'fill', 'fill-opacity', 'fill-rule',
+  'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin',
+  'stroke-dasharray', 'stroke-dashoffset', 'stroke-opacity',
+  'opacity', 'color',
+  'transform',
+] as const
+
+function copyPresentationAttrs(from: Element, to: Element): void {
+  for (const attr of PRESENTATION_ATTRS) {
+    const v = from.getAttribute(attr)
+    if (v != null && !to.hasAttribute(attr)) to.setAttribute(attr, v)
+  }
+}
+
+// ─── 2. fill="url(#id)" / stroke="url(#id)" / filter="url(#id)" refs ────────
+
+const URL_REF_ATTRS = ['fill', 'stroke', 'filter', 'mask', 'clip-path'] as const
+
+/**
+ * For any attribute that points to a defs node via `url(#id)`, look up #id
+ * in the live DOM and copy the definition into the clone's local <defs>
+ * (creating <defs> if absent). Idempotent — won't duplicate a def we've
+ * already inlined this pass.
+ */
+function inlineUrlRefs(root: SVGElement, findById: Finder): void {
+  const ownerDoc = root.ownerDocument
+  if (!ownerDoc) return
+
+  const inlinedIds = new Set<string>()
+  // Pre-scan: an existing local <defs> may already contain ids; record them
+  // so we don't duplicate.
+  for (const def of Array.from(root.querySelectorAll('defs > *'))) {
+    const id = def.getAttribute('id')
+    if (id) inlinedIds.add(id)
+  }
+
+  let safety = 16
+  while (safety-- > 0) {
+    const todo: string[] = []
+    walkAll(root, (el) => {
+      for (const attr of URL_REF_ATTRS) {
+        const v = el.getAttribute(attr)
+        if (!v) continue
+        const m = v.match(/^url\(#([^)]+)\)$/)
+        if (!m) continue
+        const id = m[1]
+        if (!inlinedIds.has(id)) todo.push(id)
+      }
+    })
+
+    if (todo.length === 0) return
+
+    const defs = ensureDefs(root, ownerDoc)
+    let inlinedThisPass = false
+    for (const id of todo) {
+      if (inlinedIds.has(id)) continue
+      const target = findById(id)
+      if (!target) continue
+      defs.appendChild(target.cloneNode(true))
+      inlinedIds.add(id)
+      inlinedThisPass = true
+    }
+    if (!inlinedThisPass) return
+    // Loop again — the newly-inlined defs may themselves reference more defs
+    // (gradient stops sometimes reference other gradients).
+  }
+}
+
+function ensureDefs(root: SVGElement, ownerDoc: Document): Element {
+  const existing = root.querySelector(':scope > defs')
+  if (existing) return existing
+  const defs = ownerDoc.createElementNS(SVG_NS, 'defs')
+  root.insertBefore(defs, root.firstChild)
+  return defs
+}
+
+// ─── 3. currentColor resolution ──────────────────────────────────────────────
+
+/**
+ * Replace `currentColor` literals on `fill` / `stroke` / `color` with the
+ * live element's computed `color`. SVG inherits `currentColor` from the
+ * nearest ancestor's CSS — by the time the clone reaches Figma, that
+ * ancestor is gone, so the literal needs to be expanded here.
+ */
+function resolveCurrentColor(clone: SVGElement, liveEl: SVGElement): void {
+  if (typeof window === 'undefined') return
+  const color = window.getComputedStyle(liveEl).color || 'currentColor'
+  // If computed is itself 'currentColor' (rare — usually inherited from body),
+  // we can't do better than leave it; Figma will treat it as black.
+  if (color === 'currentColor') return
+
+  walkAll(clone, (el) => {
+    for (const attr of ['fill', 'stroke', 'color'] as const) {
+      const v = el.getAttribute(attr)
+      if (v === 'currentColor') el.setAttribute(attr, color)
+    }
+    // Also handle the inline style="…" form some authors use.
+    const style = el.getAttribute('style')
+    if (style && style.includes('currentColor')) {
+      el.setAttribute('style', style.replace(/currentColor/g, color))
+    }
+  })
+
+  // The root <svg> itself often gets its color from the parent — apply it
+  // explicitly so descendants without a `color` attr still inherit correctly.
+  if (!clone.hasAttribute('color')) clone.setAttribute('color', color)
+}
+
+// ─── helpers ─────────────────────────────────────────────────────────────────
+
+function walkAll(root: Element, visit: (el: Element) => void): void {
+  visit(root)
+  for (const child of Array.from(root.children)) walkAll(child, visit)
+}

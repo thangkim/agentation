@@ -20,6 +20,7 @@ import { recognizeSemanticTokens, recognizeDivideTokens } from '../handoff/desig
 import { TAILWIND_TO_FIGMA_TOKEN_NAME } from './tailwind-to-figma-token-name'
 import { scrubSvgForFigma } from './svg-scrubber'
 import { captureRasterSnapshot } from './raster-capture'
+import { flattenSvgForCapture } from './flatten-svg'
 
 // ---------------------------------------------------------------------------
 // Options
@@ -502,13 +503,18 @@ async function walkNode(
   }
 
   // Inline SVG source (structural, not PII — but gated the same way).
-  // Phase 1.5: scrub <style>/<foreignObject>/<filter>/filter=… before shipping
-  // so Figma's createNodeFromSvg accepts the result instead of producing a
-  // silently-empty placeholder frame.
+  //
+  // Pipeline:
+  //   1. flatten — resolve <use href="#id"> sprite refs, url(#id) defs, and
+  //      currentColor against the LIVE DOM. The output is self-contained
+  //      vector XML that no longer depends on host-page context.
+  //   2. scrub — strip <style> / <foreignObject> / <filter> constructs Figma
+  //      can't render. Run after flatten so any defs we just inlined that
+  //      happen to be unsupported get stripped consistently.
   if (opts.includeSvgSource && el.tagName.toLowerCase() === 'svg') {
-    const src = el.outerHTML
-    if (src.length <= FIGMA_EXPORT_LIMITS.svgMax) {
-      node.svgSource = scrubSvgForFigma(src)
+    const flattened = flattenSvgForCapture(el as unknown as SVGElement)
+    if (flattened.length <= FIGMA_EXPORT_LIMITS.svgMax) {
+      node.svgSource = scrubSvgForFigma(flattened)
     }
   }
 
