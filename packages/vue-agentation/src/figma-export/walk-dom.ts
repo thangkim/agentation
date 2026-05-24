@@ -494,6 +494,30 @@ export function hasVisibleBoxStyling(styles: CSSStyleDeclaration): boolean {
   return false
 }
 
+/**
+ * Elements with intrinsic non-text rendering surfaces. These must always
+ * become their own Figma node (image fill, vector, mapped instance, etc.)
+ * regardless of their box styling, because Figma's per-range text APIs
+ * can't represent their visual content.
+ */
+export const NON_TEXT_ELEMENTS = new Set([
+  'svg', 'img', 'picture', 'canvas', 'video', 'iframe',
+  'button', 'input', 'select', 'textarea',
+])
+
+/**
+ * True when an inline element can be folded into per-range text styling.
+ * False for elements with intrinsic non-text rendering or visible box paint.
+ */
+export function isTextRangeEligible(
+  el: Element,
+  styles: CSSStyleDeclaration,
+): boolean {
+  if (NON_TEXT_ELEMENTS.has(el.tagName.toLowerCase())) return false
+  if (hasVisibleBoxStyling(styles)) return false
+  return true
+}
+
 function isVisuallyHidden(s: CSSStyleDeclaration, rect: DOMRect): boolean {
   if (s.display === 'none') return true
   if (s.visibility === 'hidden' || s.visibility === 'collapse') return true

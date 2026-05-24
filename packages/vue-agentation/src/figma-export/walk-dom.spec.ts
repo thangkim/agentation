@@ -748,3 +748,41 @@ describe('hasVisibleBoxStyling', () => {
     expect(hasVisibleBoxStyling(styleFor(span, { borderLeftWidth: '1px', borderLeftStyle: 'solid' }))).toBe(true)
   })
 })
+
+import { isTextRangeEligible, NON_TEXT_ELEMENTS } from './walk-dom'
+
+describe('isTextRangeEligible', () => {
+  it('returns true for a plain unstyled span', () => {
+    const span = el('span', { text: 'x' })
+    expect(isTextRangeEligible(span, window.getComputedStyle(span))).toBe(true)
+  })
+
+  it('returns false for svg', () => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    document.body.appendChild(svg as unknown as Node)
+    expect(isTextRangeEligible(svg as unknown as Element, window.getComputedStyle(svg as unknown as Element))).toBe(false)
+  })
+
+  it('returns false for img', () => {
+    const img = el('img')
+    expect(isTextRangeEligible(img, window.getComputedStyle(img))).toBe(false)
+  })
+
+  it('returns false for button', () => {
+    const button = el('button', { text: 'Save' })
+    expect(isTextRangeEligible(button, window.getComputedStyle(button))).toBe(false)
+  })
+
+  it('returns false when box styling is visible', () => {
+    const span = el('span', { text: 'x' })
+    ;(span.style as unknown as Record<string, string>).backgroundColor = 'rgb(255, 0, 0)'
+    expect(isTextRangeEligible(span, window.getComputedStyle(span))).toBe(false)
+  })
+
+  it('exposes NON_TEXT_ELEMENTS with the expected tags', () => {
+    expect(NON_TEXT_ELEMENTS.has('svg')).toBe(true)
+    expect(NON_TEXT_ELEMENTS.has('img')).toBe(true)
+    expect(NON_TEXT_ELEMENTS.has('button')).toBe(true)
+    expect(NON_TEXT_ELEMENTS.has('span')).toBe(false)
+  })
+})
