@@ -7,7 +7,7 @@
 // it with the existing chain detection.
 // =============================================================================
 
-import { getVueComponentChain } from '../utils/vue-detection'
+import { getVueComponentChain, isFrameworkInternalName } from '../utils/vue-detection'
 
 const MAX_PROPS = 20
 const MAX_STRING_LEN = 200
@@ -246,10 +246,16 @@ export function detectComponent(
   const instance = getInstance(element)
   if (!instance) return undefined
 
-  // Prefer the chain's user-meaningful name (filtered) over the raw instance
-  // name. Falls back to the instance's own name when filtering rejects it.
+  // Prefer the chain's user-meaningful name (filtered via getVueComponentChain's
+  // skip lists). Fall back to the instance's own name ONLY if it's not a
+  // framework internal — otherwise we'd surface BaseTransition / Teleport /
+  // KeepAlive when a wrapped component is the leaf with no named user ancestor.
   const chain = getVueComponentChain(element)
-  const name = chain.components[0] || getInstanceTypeName(instance)
+  let name: string | null = chain.components[0] ?? null
+  if (!name) {
+    const raw = getInstanceTypeName(instance)
+    if (raw && !isFrameworkInternalName(raw)) name = raw
+  }
   if (!name) return undefined
 
   return {
@@ -311,29 +317,46 @@ function extractPropsFromInstance(instance: any): Record<string, unknown> {
 /**
  * Return the Vue component chain from leaf to root for `element`, each entry
  * carrying its own props (extracted from that instance's vnode), not the
- * leaf's. Filters out unnamed/minified internal components.
+ * leaf's. Filters out framework internals (Transition, Teleport, KeepAlive,
+ * Fragment, BaseTransition, NuxtPage, …) via the shared skip lists in
+ * `vue-detection.ts`.
  */
 export function detectComponentChain(element: HTMLElement): ComponentChainEntry[] {
   const leaf = getInstance(element)
   if (!leaf) return []
   // Vue sets `__vueParentComponent` on EVERY element a component renders, not
-  // just the component's root. Without this guard, every descendant <div>
-  // inside HModal's template (header wrapper, body wrapper, footer wrapper,
-  // etc.) resolves as HModal because the DOM-up walk in `getInstance` hits
-  // the same instance pointer. The figma-export walker would then attach an
-  // HModal mapping to those descendants and slot-fill recursively — verified
-  // failure mode: nested-modal-in-slot rendering in Figma (Phase 4 smoke).
+  // just the component's root. Without a guard, every descendant <div> inside
+  // HModal's template resolves as HModal because the DOM-up walk in
+  // `getInstance` hits the same instance pointer. The figma-export walker
+  // would then attach an HModal mapping to those descendants and slot-fill
+  // recursively — verified failure mode: nested-modal-in-slot rendering.
   //
-  // Solution: only treat `element` as a component root when it actually is
-  // the rendered root for the leaf instance. Descendants of a component's
-  // template that aren't themselves Vue components return an empty chain.
-  if (!isInstanceRootElement(leaf, element)) return []
+  // Solution: only emit chain entries for instances whose RENDERED ROOT is
+  // `element` itself. This produces a chain of wrapper components that share
+  // the same DOM root (e.g. HSelectTrigger nested inside HSelect — both
+  // mount onto the same element), and excludes ancestors whose root is some
+  // other element (e.g. HModalFooter's footer div sits inside HModal, but
+  // HModal renders the modal panel — its mapping must NOT bleed onto the
+  // footer).
+  //
+  // "Rendered root" is resolved by `resolveInstanceRenderedRoot` below, which
+  // drills through Vue's transparent wrappers (Teleport, Transition,
+  // KeepAlive, Suspense, Fragment, and nested-component-root templates). A
+  // naive `instance.vnode.el === element` check misses every wrapped
+  // component because Vue parks comment anchors on those vnodes — that's
+  // why HModal (Teleport + Transition), HDrawer, HPopover, HCollapsible
+  // previously never surfaced.
+  if (resolveInstanceRenderedRoot(leaf) !== element) return []
+
   const out: ComponentChainEntry[] = []
   let current: any = leaf
   let depth = 0
   while (current && depth < MAX_CHAIN_DEPTH) {
+    // Stop climbing once we leave the set of instances that share this
+    // element as their root — the next-higher component renders elsewhere.
+    if (resolveInstanceRenderedRoot(current) !== element) break
     const name = getInstanceTypeName(current)
-    if (name && !name.startsWith('_') && name !== 'index') {
+    if (name && !isFrameworkInternalName(name)) {
       out.push({
         name,
         props: extractPropsFromInstance(current),
@@ -346,15 +369,66 @@ export function detectComponentChain(element: HTMLElement): ComponentChainEntry[
   return out
 }
 
-/**
- * Returns true when `element` is the rendered root DOM node of `instance`.
- * Vue 3 exposes the root via `instance.vnode.el` (single-root templates) or
- * `instance.subTree.el` (fragment-rooted). Both are checked — falls back to
- * walking the subTree for the rare delegator-component case.
- */
-function isInstanceRootElement(instance: any, element: HTMLElement): boolean {
-  if (!instance) return false
-  if (instance.vnode?.el === element) return true
-  if (instance.subTree?.el === element) return true
-  return false
+// -----------------------------------------------------------------------------
+// Rendered-root resolution — the systematic answer to "is `element` the
+// visible DOM root of this Vue instance?"
+//
+// Vue parks `vnode.el` / `subTree.el` on whatever the renderer touched first.
+// For plain single-root templates that IS the visible root, but for any
+// component whose template starts with a transparent wrapper — Teleport
+// (moves children to a different mount point and leaves a comment anchor
+// behind), Transition / BaseTransition / KeepAlive (function-style wrappers
+// whose own vnode parks anchors during enter/leave), Fragment (multi-root
+// templates), or just `<HFooImpl />` as the only template content (the
+// wrapper component delegates entirely to an inner component) — the parked
+// `el` is a comment node or an inner placeholder, not what the user sees.
+//
+// The resolver walks the instance's render tree, recursing through component
+// vnodes into their subTrees and drilling past Teleport / Fragment children,
+// and returns the first real DOM Element. Same predicate handles every
+// wrapper Vue ships and every userland passthrough pattern.
+// -----------------------------------------------------------------------------
+
+function resolveInstanceRenderedRoot(instance: any): Element | null {
+  if (!instance) return null
+  // 1. Primary: drill through subTree (handles Teleport, Transition, nested
+  //    components, Fragment-rooted templates).
+  if (instance.subTree) {
+    const el = resolveVnodeRoot(instance.subTree)
+    if (el) return el
+  }
+  // 2. Fall back to vnode.el for instances where subTree isn't populated
+  //    (mostly synthetic test instances — Vue always sets subTree in real
+  //    mounts). Single-root templates make this match anyway.
+  const vnodeEl = instance.vnode?.el
+  return vnodeEl instanceof Element ? vnodeEl : null
+}
+
+function resolveVnodeRoot(vnode: any): Element | null {
+  if (!vnode) return null
+  // Component vnode → drill through its mounted instance's subTree. This
+  // covers Transition / KeepAlive / Suspense (all expose `vnode.component`)
+  // and any userland wrapper whose template is `<InnerComponent />`.
+  if (vnode.component) return resolveInstanceRenderedRoot(vnode.component)
+  // A real DOM element is the visible root. Comments (Teleport anchors,
+  // Fragment anchors, v-if placeholders) fail this check and fall through.
+  if (vnode.el instanceof Element) return vnode.el
+  // Teleport: rendered children live at the target, not at the source anchor.
+  // `vnode.children` is the array of moved vnodes.
+  if (vnode.type && (vnode.type as any).__isTeleport === true) {
+    const kids = Array.isArray(vnode.children) ? vnode.children : []
+    for (const c of kids) {
+      const el = resolveVnodeRoot(c)
+      if (el) return el
+    }
+    return null
+  }
+  // Fragment / array children: first child that resolves to a real element.
+  if (Array.isArray(vnode.children)) {
+    for (const c of vnode.children) {
+      const el = resolveVnodeRoot(c)
+      if (el) return el
+    }
+  }
+  return null
 }

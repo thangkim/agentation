@@ -111,6 +111,24 @@ const DEFAULT_SKIP_PATTERNS: RegExp[] = [
   /^_/,                       // Internal components starting with _
 ]
 
+/**
+ * Single source of truth for "is this name a framework/internal component
+ * that should never surface to a user-facing chain". Mirrors the filter the
+ * chain walker applies in `filtered` mode (skip lists + minified-name guard
+ * + `index`-from-index.vue + `_`-prefixed internals). Exported so peers like
+ * `handoff/component-detection.ts` keep their own walks in sync without
+ * duplicating these lists.
+ */
+export function isFrameworkInternalName(name: string | null | undefined): boolean {
+  if (!name) return true
+  if (name === 'index') return true
+  if (name.startsWith('_')) return true
+  if (isMinifiedName(name)) return true
+  if (DEFAULT_SKIP_EXACT.has(name)) return true
+  if (DEFAULT_SKIP_PATTERNS.some((re) => re.test(name))) return true
+  return false
+}
+
 const DEFAULT_USER_PATTERNS: RegExp[] = [
   /Page$/,
   /View$/,
