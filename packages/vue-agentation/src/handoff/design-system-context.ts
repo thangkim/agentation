@@ -136,6 +136,11 @@ const PRIMITIVE_COLOR_GROUPS = {
   bg:     'background-color',
   text:   'color',
   border: 'border-color',
+  // `ring-{palette}-{shade}` (e.g. `ring-blue-50`) → the Tailwind ring utility
+  // paints a colored layer inside `box-shadow`. The plugin's variable-binder
+  // matches the resolved variable colour against each effect on the node and
+  // binds it via setBoundVariableForEffect on the layer it matches.
+  ring:   'box-shadow-color',
 } as const
 
 // Tailwind palette names we know exist as `Light/<Capitalized>/<shade>` keys

@@ -18,6 +18,13 @@ import { findRegisteredMapping, HDS_COMPONENT_MAP } from './hds-component-map'
 import { detectComponentChain, type ComponentChainEntry } from '../handoff/component-detection'
 import { recognizeSemanticTokens, recognizeDivideTokens } from '../handoff/design-system-context'
 import { TAILWIND_TO_FIGMA_TOKEN_NAME } from './tailwind-to-figma-token-name'
+import {
+  buildVarIndex,
+  lookupAuthoredVars,
+  varNameToTokenName,
+  type VarIndex,
+  type AuthoredVarProperty,
+} from './cssom-var-index'
 import { scrubSvgForFigma } from './svg-scrubber'
 import { flattenSvgForCapture } from './flatten-svg'
 
@@ -35,6 +42,12 @@ export type WalkOptions = {
   includeSvgSource?: boolean
   /** Override node counter (shared state for multi-root export). Internal. */
   _counter?: { count: number }
+  /**
+   * CSSOM `var(--color-*)` index, built once at the start of a walk. Reused
+   * across the recursion so per-element lookups don't re-scan stylesheets.
+   * Internal — populated by walkDom / walkMultipleRoots.
+   */
+  _varIndex?: VarIndex
 }
 
 export type WalkResult =
@@ -408,7 +421,11 @@ function resolveComponent(el: Walkable): ResolvedComponent | undefined {
   }
 }
 
-function extractTokens(el: Walkable, styles: CSSStyleDeclaration): TokenRef[] | undefined {
+function extractTokens(
+  el: Walkable,
+  styles: CSSStyleDeclaration,
+  varIndex?: VarIndex,
+): TokenRef[] | undefined {
   const classList = Array.from(el.classList)
   const ownTokens = classList.length ? recognizeSemanticTokens(classList) : []
 
@@ -431,14 +448,12 @@ function extractTokens(el: Walkable, styles: CSSStyleDeclaration): TokenRef[] | 
     : []
 
   const tokens = [...ownTokens, ...divideTokens]
-  if (!tokens.length) return undefined
   // Figma export captures the currently-rendered state. Modifier-prefixed
   // utilities (`hover:bg-hover`, `md:text-default`, `dark:border-strong`, …)
   // describe styles that may not be active right now — binding them would
   // mis-style static nodes. The recognizer still emits them because the
   // engineer-facing handoff uses that info; we just drop them here.
   const staticOnly = tokens.filter(t => !t.class.includes(':'))
-  if (!staticOnly.length) return undefined
   // Phase 1.4: drop sizing-related tokens at the source. The plugin used to
   // bind these as Figma variables, but the variable value then drove layout
   // instead of the captured pixel value — flex containers reflowed and
@@ -446,17 +461,55 @@ function extractTokens(el: Walkable, styles: CSSStyleDeclaration): TokenRef[] | 
   // typography, shadow) are unaffected because their values don't shape
   // layout.
   const aestheticOnly = staticOnly.filter(t => !SIZING_CSS_PROPERTIES.has(t.cssProperty))
-  if (!aestheticOnly.length) return undefined
   // Translate Tailwind class names → canonical Figma Variable paths so the
   // packet reads naturally next to Figma's own variable picker
   // (`text-weak` → `text/weak`). Tokens without a known Figma counterpart
   // (typography utilities, shadow utilities, custom roots) keep their
   // original class name — the plugin's style-binder maps those by Tailwind
   // class directly.
-  return aestheticOnly.map(t => ({
+  const classTokenRefs: TokenRef[] = aestheticOnly.map(t => ({
     cssProperty: t.cssProperty,
     tokenName: TAILWIND_TO_FIGMA_TOKEN_NAME[t.tokenName] ?? t.tokenName,
   }))
+
+  // CSSOM authored-var lookup. Fills gaps for custom CSS classes that
+  // reference palette vars directly (e.g. `.my-text { color: var(--color-
+  // gray-600) }`) and the Tailwind v4 `ring-*` / `shadow-*` color path
+  // (which writes the color into `--tw-ring-color: var(--color-blue-50)`).
+  // Class-based recognition wins per cssProperty — CSSOM only emits tokens
+  // for properties no class already covered, so HDS semantic tokens
+  // (`text-default`) keep their canonical `text/default` form.
+  const cssomTokens = varIndex
+    ? extractAuthoredVarTokens(el, classTokenRefs, varIndex)
+    : []
+
+  const merged = [...classTokenRefs, ...cssomTokens]
+  return merged.length > 0 ? merged : undefined
+}
+
+/**
+ * Translate authored `var(--color-*)` references on `el` into TokenRefs the
+ * plugin can bind. Dedups against `classTokens` so a property already covered
+ * by class-based recognition isn't overwritten by a primitive palette token
+ * (HDS semantic intent wins over palette literal).
+ */
+function extractAuthoredVarTokens(
+  el: Element,
+  classTokens: TokenRef[],
+  varIndex: VarIndex,
+): TokenRef[] {
+  const authored = lookupAuthoredVars(el, varIndex)
+  const seenProps = new Set(classTokens.map(t => t.cssProperty))
+  const out: TokenRef[] = []
+  for (const prop of Object.keys(authored) as AuthoredVarProperty[]) {
+    if (seenProps.has(prop)) continue
+    const varName = authored[prop]
+    if (!varName) continue
+    const tokenName = varNameToTokenName(varName)
+    if (!tokenName) continue
+    out.push({ cssProperty: prop, tokenName })
+  }
+  return out
 }
 
 // CSS properties dropped from token bindings to keep them from driving layout.
@@ -818,7 +871,7 @@ async function walkNode(
     h: Math.round(rect.height),
   }
 
-  const tokens = extractTokens(el, styles)
+  const tokens = extractTokens(el, styles, opts._varIndex)
   const resolved = resolveComponent(el)
   const vueComponent = resolved
     ? { name: resolved.name, props: resolved.props }
@@ -1995,12 +2048,16 @@ export async function walkDom(root: HTMLElement, opts: WalkOptions = {}): Promis
     return { ok: false, reason: 'Root element is inside agentation infrastructure', nodeCount: 0 }
   }
 
+  // One-time CSSOM index for the whole walk. Cached on window between walks
+  // (cssom-var-index handles invalidation when stylesheets change).
+  const walkOpts: WalkOptions = { ...opts, _varIndex: opts._varIndex ?? buildVarIndex() }
+
   const rootRect = root.getBoundingClientRect()
 
   // Root's parent is conceptually the packet origin (0, 0) — feed its own
   // rect so the root node ends up at (0, 0) in its own coordinate space.
   const rootParent = { left: rootRect.left, top: rootRect.top }
-  const rootNode = await walkNode(root, rootParent, 1, opts, counter)
+  const rootNode = await walkNode(root, rootParent, 1, walkOpts, counter)
   if (!rootNode) {
     // Hit depth or node cap immediately
     return {
@@ -2060,11 +2117,20 @@ export async function walkMultipleRoots(
   const counter = { count: 0 }
   counter.count++ // count the synthetic root itself
 
+  // One-time CSSOM index shared across all roots in this walk.
+  const sharedVarIndex = opts._varIndex ?? buildVarIndex()
+
   const children: FigmaExportNode[] = []
   const syntheticParent = { left: syntheticRootRect.left, top: syntheticRootRect.top }
   for (const root of roots) {
     if (isDenylisted(root)) continue
-    const child = await walkNode(root, syntheticParent, 2, { ...opts, _counter: counter }, counter)
+    const child = await walkNode(
+      root,
+      syntheticParent,
+      2,
+      { ...opts, _counter: counter, _varIndex: sharedVarIndex },
+      counter,
+    )
     if (child) children.push(child)
     if (counter.count >= FIGMA_EXPORT_LIMITS.nodesMax) break
   }
