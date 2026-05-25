@@ -279,6 +279,19 @@ export type ComponentChainEntry = {
   name: string
   props: Record<string, unknown>
   slotText?: string
+  /**
+   * The actual Vue instance behind this chain entry. Exposed so the
+   * figma-export walker can dedupe nested mapping applications by INSTANCE
+   * IDENTITY: when the overlay and the panel both surface the same HModal
+   * instance, the walker skips the descendant's mapping (otherwise the
+   * plugin would render HModal-inside-HModal). Recursive components like
+   * HCard-inside-HCard remain unaffected because they're distinct
+   * instances.
+   *
+   * Marked optional and not typed as `ComponentInternalInstance` to avoid
+   * leaking Vue's internal types through the public package surface.
+   */
+  instance?: any
 }
 
 const MAX_CHAIN_DEPTH = 12
@@ -320,47 +333,57 @@ function extractPropsFromInstance(instance: any): Record<string, unknown> {
  * leaf's. Filters out framework internals (Transition, Teleport, KeepAlive,
  * Fragment, BaseTransition, NuxtPage, …) via the shared skip lists in
  * `vue-detection.ts`.
+ *
+ * Emission rule (applied at the leaf AND at every climb step):
+ *
+ *   Emit an instance iff `element` is one of that instance's rendered roots.
+ *
+ * An instance's "rendered roots" are the OUTERMOST DOM elements it produces.
+ * The resolver (`resolveInstanceRenderedRoots` below) walks the subTree,
+ * drilling through component vnodes / Teleport children / Fragment siblings,
+ * and collects the first real DOM element on each branch. So:
+ *
+ *   - HSelect's template `<HSelectTrigger />` → roots = {button} ← shared with
+ *     HSelectTrigger because both delegate to the same DOM root.
+ *
+ *   - HModal's template `<Teleport>(<Overlay /><Content />)</Teleport>` →
+ *     roots = {overlay, panel} ← BOTH children of the Teleport count, which
+ *     is what lets HModal surface for a panel click (the panel is the visible
+ *     "modal" the designer perceives) without dropping the overlay case.
+ *
+ *   - HModal's own template-internal wrapper divs (header band, body
+ *     wrapper, footer wrapper) → NOT in HModal's root set because they sit
+ *     INSIDE the panel branch — the resolver stops at the panel and doesn't
+ *     recurse into its children. Keeps HModal mapping from leaking onto
+ *     those wrappers. Verified by walk-dom.spec.ts:366.
+ *
+ *   - Nested modal in slot / nested modal in template → outer HModal's
+ *     root set still terminates at outer panel; inner panel sits BELOW
+ *     outer panel, so it's not in outer HModal's roots. Stops the
+ *     recursion the original test was guarding against.
+ *
+ * This is the same general predicate as before, just multi-root-aware so
+ * components that legitimately render to more than one DOM rect (Teleport
+ * with siblings, TransitionGroup, multi-portal composites) stop being
+ * silently dropped from the chain.
  */
 export function detectComponentChain(element: HTMLElement): ComponentChainEntry[] {
   const leaf = getInstance(element)
   if (!leaf) return []
-  // Vue sets `__vueParentComponent` on EVERY element a component renders, not
-  // just the component's root. Without a guard, every descendant <div> inside
-  // HModal's template resolves as HModal because the DOM-up walk in
-  // `getInstance` hits the same instance pointer. The figma-export walker
-  // would then attach an HModal mapping to those descendants and slot-fill
-  // recursively — verified failure mode: nested-modal-in-slot rendering.
-  //
-  // Solution: only emit chain entries for instances whose RENDERED ROOT is
-  // `element` itself. This produces a chain of wrapper components that share
-  // the same DOM root (e.g. HSelectTrigger nested inside HSelect — both
-  // mount onto the same element), and excludes ancestors whose root is some
-  // other element (e.g. HModalFooter's footer div sits inside HModal, but
-  // HModal renders the modal panel — its mapping must NOT bleed onto the
-  // footer).
-  //
-  // "Rendered root" is resolved by `resolveInstanceRenderedRoot` below, which
-  // drills through Vue's transparent wrappers (Teleport, Transition,
-  // KeepAlive, Suspense, Fragment, and nested-component-root templates). A
-  // naive `instance.vnode.el === element` check misses every wrapped
-  // component because Vue parks comment anchors on those vnodes — that's
-  // why HModal (Teleport + Transition), HDrawer, HPopover, HCollapsible
-  // previously never surfaced.
-  if (resolveInstanceRenderedRoot(leaf) !== element) return []
+  if (!isInstanceRenderedRootOf(leaf, element)) return []
 
   const out: ComponentChainEntry[] = []
   let current: any = leaf
   let depth = 0
   while (current && depth < MAX_CHAIN_DEPTH) {
-    // Stop climbing once we leave the set of instances that share this
-    // element as their root — the next-higher component renders elsewhere.
-    if (resolveInstanceRenderedRoot(current) !== element) break
+    if (!isInstanceRenderedRootOf(current, element)) break
     const name = getInstanceTypeName(current)
     if (name && !isFrameworkInternalName(name)) {
       out.push({
         name,
         props: extractPropsFromInstance(current),
         slotText: extractDefaultSlotText(current),
+        instance: current,
       })
     }
     current = current.parent
@@ -370,65 +393,92 @@ export function detectComponentChain(element: HTMLElement): ComponentChainEntry[
 }
 
 // -----------------------------------------------------------------------------
-// Rendered-root resolution — the systematic answer to "is `element` the
-// visible DOM root of this Vue instance?"
+// Rendered-roots resolution — the systematic answer to "is `element` one of
+// the outermost DOM elements this Vue instance produces?"
 //
-// Vue parks `vnode.el` / `subTree.el` on whatever the renderer touched first.
-// For plain single-root templates that IS the visible root, but for any
-// component whose template starts with a transparent wrapper — Teleport
-// (moves children to a different mount point and leaves a comment anchor
-// behind), Transition / BaseTransition / KeepAlive (function-style wrappers
-// whose own vnode parks anchors during enter/leave), Fragment (multi-root
-// templates), or just `<HFooImpl />` as the only template content (the
-// wrapper component delegates entirely to an inner component) — the parked
-// `el` is a comment node or an inner placeholder, not what the user sees.
+// Vue parks `vnode.el` / `subTree.el` on whatever the renderer touched first,
+// but that misses every multi-rooted component:
 //
-// The resolver walks the instance's render tree, recursing through component
-// vnodes into their subTrees and drilling past Teleport / Fragment children,
-// and returns the first real DOM Element. Same predicate handles every
-// wrapper Vue ships and every userland passthrough pattern.
+//   - Teleport with sibling children (e.g. <Teleport>(<Overlay /><Panel />)),
+//     where overlay AND panel are both "primary" rendered elements.
+//   - Fragment-rooted templates returning multiple top-level vnodes.
+//   - Component templates whose root is another component that itself
+//     resolves to multiple elements (HModal → reka-ui Dialog → both
+//     overlay and content land at the Teleport target).
+//
+// The resolver walks the instance's subTree and collects the FIRST real DOM
+// Element on each branch, drilling through component vnodes into their
+// subTrees and past Teleport / Fragment children but stopping the moment a
+// branch lands on a real element. So HModal's roots come back as both the
+// overlay and the panel, but neither set recurses into the panel's
+// descendants (header band, body wrapper, footer band stay outside the
+// root set and don't get HModal mapping bled onto them).
 // -----------------------------------------------------------------------------
 
-function resolveInstanceRenderedRoot(instance: any): Element | null {
-  if (!instance) return null
-  // 1. Primary: drill through subTree (handles Teleport, Transition, nested
-  //    components, Fragment-rooted templates).
-  if (instance.subTree) {
-    const el = resolveVnodeRoot(instance.subTree)
-    if (el) return el
-  }
-  // 2. Fall back to vnode.el for instances where subTree isn't populated
-  //    (mostly synthetic test instances — Vue always sets subTree in real
-  //    mounts). Single-root templates make this match anyway.
-  const vnodeEl = instance.vnode?.el
-  return vnodeEl instanceof Element ? vnodeEl : null
+function isInstanceRenderedRootOf(instance: any, element: Element): boolean {
+  if (!instance || !element) return false
+  const roots = resolveInstanceRenderedRoots(instance)
+  return roots.has(element)
 }
 
-function resolveVnodeRoot(vnode: any): Element | null {
-  if (!vnode) return null
-  // Component vnode → drill through its mounted instance's subTree. This
-  // covers Transition / KeepAlive / Suspense (all expose `vnode.component`)
-  // and any userland wrapper whose template is `<InnerComponent />`.
-  if (vnode.component) return resolveInstanceRenderedRoot(vnode.component)
-  // A real DOM element is the visible root. Comments (Teleport anchors,
-  // Fragment anchors, v-if placeholders) fail this check and fall through.
-  if (vnode.el instanceof Element) return vnode.el
-  // Teleport: rendered children live at the target, not at the source anchor.
-  // `vnode.children` is the array of moved vnodes.
+function resolveInstanceRenderedRoots(instance: any): Set<Element> {
+  const out = new Set<Element>()
+  if (!instance) return out
+  // Primary: drill through subTree (Teleport, Transition, KeepAlive, Suspense,
+  // nested components, Fragments). Collects every outer DOM element produced.
+  if (instance.subTree) collectVnodeRoots(instance.subTree, out)
+  // Fallback for synthetic test instances where subTree isn't populated.
+  // Real Vue always sets subTree on mount, so this only matters under puppets.
+  if (out.size === 0) {
+    const vnodeEl = instance.vnode?.el
+    if (vnodeEl instanceof Element) out.add(vnodeEl)
+  }
+  return out
+}
+
+function collectVnodeRoots(vnode: any, out: Set<Element>): void {
+  if (!vnode) return
+  // Component vnode → drill into its mounted subTree. Covers Transition /
+  // KeepAlive / Suspense (all expose `vnode.component`) and any userland
+  // wrapper whose template is `<InnerComponent />`.
+  if (vnode.component) {
+    if (vnode.component.subTree) collectVnodeRoots(vnode.component.subTree, out)
+    return
+  }
+  // A real DOM element terminates this branch as far as RAW DOM descent goes —
+  // we add it to the root set and do NOT recurse into raw element children
+  // (template-internal divs like HModal's header band / body wrapper / footer
+  // band; recursing into them would re-attach the parent component to every
+  // descendant, the failure mode the walk-dom.spec.ts:366 test guards
+  // against). However, we DO recurse into any *component* vnode that sits
+  // among this element's vnode children, because nested components own
+  // their own DOM rect and count as separate rendered roots of this same
+  // instance (e.g. HModal's overlay div WRAPS Modal.Content — the panel
+  // is a Component nested inside the overlay's children, not a Teleport
+  // sibling, but it's still one of HModal's outermost rendered rects).
+  if (vnode.el instanceof Element) {
+    out.add(vnode.el)
+    if (Array.isArray(vnode.children)) {
+      for (const c of vnode.children) {
+        if (c && (c.component || (c.type && (c.type as any).__isTeleport === true))) {
+          collectVnodeRoots(c, out)
+        }
+      }
+    }
+    return
+  }
+  // Teleport: rendered children live at the target, not at the source anchor
+  // (which is a Comment, hence we fell through the Element check). Collect
+  // EVERY child — overlay and panel are sibling children of the same
+  // Teleport and both count as HModal's rendered roots.
   if (vnode.type && (vnode.type as any).__isTeleport === true) {
     const kids = Array.isArray(vnode.children) ? vnode.children : []
-    for (const c of kids) {
-      const el = resolveVnodeRoot(c)
-      if (el) return el
-    }
-    return null
+    for (const c of kids) collectVnodeRoots(c, out)
+    return
   }
-  // Fragment / array children: first child that resolves to a real element.
+  // Fragment / array children: every child can produce a root. Same multi-
+  // root semantics as Teleport — pick them all up, don't stop at the first.
   if (Array.isArray(vnode.children)) {
-    for (const c of vnode.children) {
-      const el = resolveVnodeRoot(c)
-      if (el) return el
-    }
+    for (const c of vnode.children) collectVnodeRoots(c, out)
   }
-  return null
 }

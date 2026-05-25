@@ -48,6 +48,15 @@ export type WalkOptions = {
    * Internal — populated by walkDom / walkMultipleRoots.
    */
   _varIndex?: VarIndex
+  /**
+   * Maps every walked source Element → its emitted FigmaExportNode. Populated
+   * in walkNode for every visited element, queried at slot-content capture
+   * sites so a slot vnode rooted deep inside the component's chrome (e.g. an
+   * HModal body `<p>` nested inside HDS's body wrapper) can be matched back
+   * to the FigmaExportNode that was walked at depth N. Internal — initialized
+   * by walkDom / walkMultipleRoots and threaded through the recursion.
+   */
+  _elNodeMap?: WeakMap<Element, FigmaExportNode>
 }
 
 export type WalkResult =
@@ -349,6 +358,163 @@ type ResolvedComponent = {
   name: string
   props: Record<string, unknown>
   mapping: MappingHint | undefined
+  /** Vue instance that produced this resolution — used for ancestor dedup. */
+  instance?: unknown
+}
+
+// Return the set of OUTERMOST DOM elements that the user's default slot
+// content renders to, for a given HDS component instance (HModal, HDrawer,
+// HCollapsibleSection, HPopover, …).
+//
+// Why we DON'T call `instance.slots.default()`:
+//   Compiled slot functions create FRESH vnodes on every call. Those vnodes
+//   have never been patched, so `vnode.el` is `undefined` — which is why an
+//   earlier attempt at this fix produced an empty Figma slot in real
+//   prototypes (the unit tests pre-set `.el` on mock vnodes and so passed
+//   despite the live behaviour being broken).
+//
+// Why we walk `instance.subTree`:
+//   `subTree` is the PATCHED render output. Every vnode in it has `.el` set
+//   to the actual DOM node Vue mounted. Among those vnodes, the ones the
+//   USER authored (slot content) are distinguished by `vnode.ctx` — Vue 3
+//   sets `vnode.ctx` to the rendering instance that called `h()`. For HDS-
+//   internal vnodes that's HModal/HModalImpl/etc. For slot content vnodes
+//   that's the CONSUMER (the user's page component or whatever wrote
+//   `<HModal>…</HModal>`).
+//
+// Algorithm:
+//   1. Walk `instance.subTree` and gather every component instance reachable
+//      via `vnode.component`. That's the HDS-internal chain.
+//   2. Walk `instance.subTree` again. For each vnode whose `.el` is an
+//      Element AND whose `ctx` is OUTSIDE the internal set, treat it as a
+//      slot root — capture and stop descending (its subtree is part of the
+//      slot payload, not a separate slot root).
+//   3. For component vnodes whose `.el` is a Comment anchor (fragment-rooted
+//      slot content like `<HCard>…</HCard>`), drill into `vnode.component
+//      .subTree` to find the real root element.
+function getDefaultSlotEls(instance: unknown): Set<Element> {
+  const out = new Set<Element>()
+  const inst = instance as { subTree?: unknown } | null
+  if (!inst?.subTree) return out
+
+  const internal = new Set<unknown>()
+  internal.add(instance)
+  collectInternalInstances(inst.subTree, internal)
+
+  walkSubTreeForSlotEls(inst.subTree, instance, internal, out)
+  return out
+}
+
+/** Collect every HDS-internal component instance (HModal → HModalImpl →
+ *  HDismissibleLayer → …) reachable from this component's subTree. Vnodes
+ *  authored by these instances are NOT slot content. */
+function collectInternalInstances(vn: unknown, set: Set<unknown>): void {
+  if (!vn || typeof vn !== 'object') return
+  const node = vn as {
+    component?: { subTree?: unknown } | null
+    children?: unknown
+    ssContent?: unknown
+    ssFallback?: unknown
+  }
+  if (node.component) {
+    set.add(node.component)
+    if (node.component.subTree) collectInternalInstances(node.component.subTree, set)
+  }
+  // Suspense — both branches are part of the internal render output.
+  if (node.ssContent) collectInternalInstances(node.ssContent, set)
+  if (node.ssFallback) collectInternalInstances(node.ssFallback, set)
+  if (Array.isArray(node.children)) {
+    for (const c of node.children) collectInternalInstances(c, set)
+  }
+}
+
+function walkSubTreeForSlotEls(
+  vn: unknown,
+  ownerInstance: unknown,
+  internal: Set<unknown>,
+  out: Set<Element>,
+): void {
+  if (!vn || typeof vn !== 'object') return
+  const node = vn as {
+    el?: unknown
+    ctx?: unknown
+    component?: { subTree?: unknown } | null
+    children?: unknown
+    ssContent?: unknown
+    ssFallback?: unknown
+  }
+
+  // Slot content vnode? — `.ctx` is set to the rendering instance that called
+  // `h()`. When that ctx is OUTSIDE the HDS-internal chain we just collected,
+  // this vnode was authored by the consumer (user code), so it's slot content.
+  // The ownerInstance check guards against the rootInstance.subTree's own
+  // root vnode, which has ctx === ownerInstance.parent on Teleport-rooted
+  // components and would otherwise match — but its DOM child IS the rendered
+  // body wrapper, not slot content.
+  if (
+    node.ctx != null &&
+    node.ctx !== ownerInstance &&
+    !internal.has(node.ctx)
+  ) {
+    // Element vnode → capture directly.
+    if (node.el instanceof Element) {
+      out.add(node.el)
+      return
+    }
+    // Component vnode whose `.el` is a Comment anchor (fragment-rooted) —
+    // drill into its subTree to find the rendered root element.
+    if (node.component?.subTree) {
+      const drilled = findFirstEl(node.component.subTree)
+      if (drilled) out.add(drilled)
+      return
+    }
+    // Fragment vnode containing slot children — recurse into children but
+    // keep treating them as potential slot roots (each child is its own root).
+    if (Array.isArray(node.children)) {
+      for (const c of node.children) {
+        walkSubTreeForSlotEls(c, ownerInstance, internal, out)
+      }
+    }
+    return
+  }
+
+  // Suspense / Teleport / component vnode — drill into its render output to
+  // find slot content deeper inside.
+  if (node.ssContent) {
+    walkSubTreeForSlotEls(node.ssContent, ownerInstance, internal, out)
+    return
+  }
+  if (node.component?.subTree) {
+    walkSubTreeForSlotEls(node.component.subTree, ownerInstance, internal, out)
+    return
+  }
+  // Element / Fragment with children — recurse.
+  if (Array.isArray(node.children)) {
+    for (const c of node.children) {
+      walkSubTreeForSlotEls(c, ownerInstance, internal, out)
+    }
+  }
+}
+
+/** Drill an arbitrary vnode tree for the first `.el` that's a real Element
+ *  (skips Comment anchors and Text nodes). Used when a slot vnode's own `.el`
+ *  is a Comment because the slot rendered a fragment-rooted component. */
+function findFirstEl(vn: unknown): Element | null {
+  if (!vn || typeof vn !== 'object') return null
+  const node = vn as {
+    el?: unknown
+    component?: { subTree?: unknown } | null
+    children?: unknown
+  }
+  if (node.el instanceof Element) return node.el
+  if (node.component?.subTree) return findFirstEl(node.component.subTree)
+  if (Array.isArray(node.children)) {
+    for (const c of node.children) {
+      const found = findFirstEl(c)
+      if (found) return found
+    }
+  }
+  return null
 }
 
 function enrichPropsWithSlotText(
@@ -432,7 +598,10 @@ function enrichTreeNodeProps(props: Record<string, unknown>, el?: Walkable): voi
   }
 }
 
-function resolveComponent(el: Walkable): ResolvedComponent | undefined {
+function resolveComponent(
+  el: Walkable,
+  ancestorMappedInstances?: ReadonlySet<unknown>,
+): ResolvedComponent | undefined {
   // Vue stores its component metadata on the rendered host node via
   // `__vueParentComponent`, which lives on both HTML and SVG elements.
   // detectComponentChain only walks parentElement + that field, so casting
@@ -445,11 +614,23 @@ function resolveComponent(el: Walkable): ResolvedComponent | undefined {
   // props — HSelectTrigger's `underline: false` is different from HSelect's
   // `theme: 'underline'`, so reusing leaf props at the wrapper level would
   // produce mostly-empty mappings.
+  //
+  // Dedup against ancestors: when a chain entry's Vue instance was already
+  // mapped on an ANCESTOR node of this element, skip it here. This is the
+  // overlay→panel case for HModal — overlay and panel both surface the
+  // SAME HModal instance (the overlay div wraps the panel in HDS HModal's
+  // template), so without dedup the walker would apply HModal mapping at
+  // both levels and the plugin would render HModal-inside-HModal. Dedup is
+  // by instance identity, so recursive components like HCard-inside-HCard
+  // (distinct instances) still get mapped at every level.
   for (const entry of chain) {
+    if (ancestorMappedInstances && entry.instance && ancestorMappedInstances.has(entry.instance)) {
+      continue
+    }
     const enriched = enrichPropsWithSlotText(entry, el)
     const mapping = findRegisteredMapping(entry.name, enriched)
     if (mapping) {
-      return { name: entry.name, props: enriched, mapping }
+      return { name: entry.name, props: enriched, mapping, instance: entry.instance }
     }
   }
 
@@ -460,6 +641,7 @@ function resolveComponent(el: Walkable): ResolvedComponent | undefined {
     name: leaf.name,
     props: enrichPropsWithSlotText(leaf, el),
     mapping: undefined,
+    instance: leaf.instance,
   }
 }
 
@@ -881,6 +1063,9 @@ async function walkNode(
   counter: { count: number },
   inheritedTextTokens?: TokenRef[],
   ancestorComputedColor?: string,
+  // Vue instances already mapped on an ancestor node; passed through so
+  // descendants skip surfacing the same mapping (overlay→panel HModal case).
+  ancestorMappedInstances?: ReadonlySet<unknown>,
 ): Promise<FigmaExportNode | null> {
   // Depth guard
   if (depth > FIGMA_EXPORT_LIMITS.depthMax) return null
@@ -914,11 +1099,21 @@ async function walkNode(
   }
 
   const tokens = extractTokens(el, styles, opts._varIndex)
-  const resolved = resolveComponent(el)
+  const resolved = resolveComponent(el, ancestorMappedInstances)
   const vueComponent = resolved
     ? { name: resolved.name, props: resolved.props }
     : undefined
   const mapping = resolved?.mapping
+  // Build the mapped-instances set we pass to children. Only seed it from the
+  // parent set if a mapping was actually attached here (no need to extend
+  // the closure otherwise) — this keeps the common case allocation-free.
+  const mappedInstancesForChildren: ReadonlySet<unknown> | undefined =
+    mapping && resolved?.instance
+      ? new Set<unknown>([
+          ...(ancestorMappedInstances ?? []),
+          resolved.instance,
+        ])
+      : ancestorMappedInstances
   // Class list — the Figma plugin reads Tailwind sizing utilities (`w-*`,
   // `h-*`, `flex-1`, `w-full`, …) directly from here to decide per-axis
   // FIXED/FILL/HUG, since computed pixel values can't distinguish an
@@ -966,6 +1161,12 @@ async function walkNode(
     ...(mapping && { mapping }),
     children: [],
   }
+
+  // Register this element → its FigmaExportNode in the walk-scoped map so the
+  // slot-content capture below can look up slot vnodes whose `.el` lives
+  // anywhere in the subtree (HDS components nest slot content inside a
+  // wrapper element, so direct-child lookup is insufficient).
+  opts._elNodeMap?.set(el, node)
 
   // Text content (PII gate)
   if (opts.includeTextContent) {
@@ -1107,7 +1308,7 @@ async function walkNode(
       // out blank wherever the source had vector content.
       if (!(child instanceof HTMLElement) && !(child instanceof SVGElement)) continue
 
-      const childNode = await walkNode(child, thisAbsRect, depth + 1, opts, counter, textTokensForChildren, ownComputedColor)
+      const childNode = await walkNode(child, thisAbsRect, depth + 1, opts, counter, textTokensForChildren, ownComputedColor, mappedInstancesForChildren)
       if (childNode) children.push(childNode)
 
       if (counter.count >= FIGMA_EXPORT_LIMITS.nodesMax) break
@@ -1140,10 +1341,22 @@ async function walkNode(
   // the walked subtree. Without this, fallback paths render empty composites
   // (e.g., HModal body content missing when the instance can't be reconciled).
 
-  // Phase 4: populate slot-content overrides with captured body children so the
-  // plugin's smart-mode dispatch can fill the Figma SLOT after creating the
-  // instance. findRegisteredMapping already declared each slot-content entry
-  // with `nodes: []`; the walker fills them now that children are walked.
+  // Phase 4 / 4b: populate slot-content overrides with captured slot children
+  // so the plugin's smart-mode dispatch can fill the Figma SLOT after creating
+  // the instance. findRegisteredMapping already declared each slot-content
+  // entry with `nodes: []`; the walker fills them now that children are walked.
+  //
+  // 4b fix: capture ONLY the Vue default-slot vnode roots, not the full DOM
+  // children array. HDS components like HModal/HDrawer/HCollapsible render
+  // their slot contents inside a body wrapper (sibling of header/footer
+  // chrome), so a blind clone of direct children would duplicate the
+  // component's own chrome into its slot. The slot subset is identified by
+  // walking `instance.slots.default()` vnodes and matching their root
+  // elements against the walk-scoped `_elNodeMap` — the slot element can sit
+  // ANYWHERE in the subtree (typically inside a wrapper one or two levels
+  // deeper than the component root), which is why we look it up in the
+  // full-subtree map rather than the direct-children list.
+  //
   // We structuredClone so the slot-fill path and the clone fallback don't
   // share child node identities — the plugin renders the slot subtree inside
   // the instance's SlotNode and may also clone the same subtree on bbox
@@ -1151,10 +1364,20 @@ async function walkNode(
   // render would corrupt the other.
   if (mapping && resolved && mapping.slotOverrides) {
     const slotContentMappings = findSlotContentMappings(resolved.name)
-    for (const sc of slotContentMappings) {
-      const existing = mapping.slotOverrides[sc.slotIdentifier]
-      if (existing && existing.type === 'slot-content') {
-        existing.nodes = structuredClone(children)
+    if (slotContentMappings.length > 0) {
+      const slotEls = getDefaultSlotEls(resolved.instance)
+      const slotChildren: FigmaExportNode[] = []
+      // Iterate `slotEls` to preserve vnode order (Set keeps insertion order,
+      // and `default()` returns vnodes in template order).
+      for (const slotEl of slotEls) {
+        const slotNode = opts._elNodeMap?.get(slotEl)
+        if (slotNode) slotChildren.push(slotNode)
+      }
+      for (const sc of slotContentMappings) {
+        const existing = mapping.slotOverrides[sc.slotIdentifier]
+        if (existing && existing.type === 'slot-content') {
+          existing.nodes = structuredClone(slotChildren)
+        }
       }
     }
   }
@@ -2111,7 +2334,13 @@ export async function walkDom(root: HTMLElement, opts: WalkOptions = {}): Promis
 
   // One-time CSSOM index for the whole walk. Cached on window between walks
   // (cssom-var-index handles invalidation when stylesheets change).
-  const walkOpts: WalkOptions = { ...opts, _varIndex: opts._varIndex ?? buildVarIndex() }
+  // `_elNodeMap` is walk-scoped so slot-content capture can look up vnodes
+  // whose `.el` is a deep descendant rather than a direct child.
+  const walkOpts: WalkOptions = {
+    ...opts,
+    _varIndex: opts._varIndex ?? buildVarIndex(),
+    _elNodeMap: opts._elNodeMap ?? new WeakMap<Element, FigmaExportNode>(),
+  }
 
   const rootRect = root.getBoundingClientRect()
 
@@ -2180,6 +2409,10 @@ export async function walkMultipleRoots(
 
   // One-time CSSOM index shared across all roots in this walk.
   const sharedVarIndex = opts._varIndex ?? buildVarIndex()
+  // Shared element→FigmaExportNode map across all roots so slot-content
+  // capture can resolve vnode elements that live anywhere in the walked
+  // subtree (deep descendants, not just direct children).
+  const sharedElNodeMap = opts._elNodeMap ?? new WeakMap<Element, FigmaExportNode>()
 
   const children: FigmaExportNode[] = []
   const syntheticParent = { left: syntheticRootRect.left, top: syntheticRootRect.top }
@@ -2189,7 +2422,7 @@ export async function walkMultipleRoots(
       root,
       syntheticParent,
       2,
-      { ...opts, _counter: counter, _varIndex: sharedVarIndex },
+      { ...opts, _counter: counter, _varIndex: sharedVarIndex, _elNodeMap: sharedElNodeMap },
       counter,
     )
     if (child) children.push(child)

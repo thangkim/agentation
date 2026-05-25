@@ -311,24 +311,68 @@ describe('walkDom — unseal mapped nodes (Phase 1.2)', () => {
 })
 
 describe('walkDom — Phase 4 slot-content emission', () => {
-  function attachVueInstance(el: HTMLElement, name: string, props: Record<string, unknown>): void {
+  /**
+   * Attach a realistic Vue 3.5 instance shape to `el` for slot-content tests.
+   *
+   * The walker identifies slot content by walking `instance.subTree` and
+   * checking each vnode's `ctx`: vnodes authored by HDS-internal components
+   * have ctx === one of the internal instances, vnodes authored by the
+   * consumer have ctx === some EXTERNAL instance (the user's page). This
+   * helper builds a faithful subTree mirroring the rendered DOM where:
+   *   - vnodes for elements NOT in `slotEls` have ctx === instance
+   *     (treated as HDS-internal chrome)
+   *   - vnodes for elements IN `slotEls` have ctx === a synthesised
+   *     "consumer" instance NOT reachable from instance.subTree
+   *     (the user's page component)
+   */
+  function attachVueInstance(
+    el: HTMLElement,
+    name: string,
+    props: Record<string, unknown>,
+    slotEls?: Element[],
+  ): void {
+    const consumer: any = { type: { __name: '_test_consumer' } }
     const instance: any = {
       type: { __name: name, name },
       vnode: { props: { ...props }, el },
-      parent: null,
+      parent: consumer,
       root: null,
       appContext: undefined,
     }
+    const slotSet = new Set<Element>(slotEls ?? [])
+
+    function build(domEl: Element): any {
+      const ctx = slotSet.has(domEl) ? consumer : instance
+      const childVnodes: any[] = []
+      for (const child of Array.from(domEl.children)) {
+        childVnodes.push(build(child))
+      }
+      return { el: domEl, ctx, children: childVnodes }
+    }
+    instance.subTree = build(el)
     ;(el as any).__vueParentComponent = instance
   }
 
-  it('attaches the walked body subtree to the HModal _defaultSlot slotOverride', async () => {
-    const body1 = document.createElement('p')
-    body1.appendChild(document.createTextNode('Body line 1'))
-    const body2 = document.createElement('p')
-    body2.appendChild(document.createTextNode('Body line 2'))
-    const modal = el('div', { children: [body1, body2] })
-    attachVueInstance(modal, 'HModal', { size: 'md', title: 'Test modal' })
+  it('captures ONLY default-slot vnodes into slotOverride.nodes (not chrome)', async () => {
+    // Real HModal DOM shape: header band + body content + footer band as
+    // sibling children of the modal root. Only the body content is the
+    // user's payload — phase 4's original walker cloned all three bands
+    // into the slot, producing a duplicated modal in Figma.
+    const headerBand = document.createElement('div')
+    headerBand.appendChild(document.createTextNode('Header'))
+    const bodyChildA = document.createElement('p')
+    bodyChildA.appendChild(document.createTextNode('Body line A'))
+    const bodyChildB = document.createElement('p')
+    bodyChildB.appendChild(document.createTextNode('Body line B'))
+    const footerBand = document.createElement('div')
+    footerBand.appendChild(document.createTextNode('Footer'))
+    const modal = el('div', {
+      children: [headerBand, bodyChildA, bodyChildB, footerBand],
+    })
+    attachVueInstance(modal, 'HModal', { size: 'md', title: 'Confirm delete' }, [
+      bodyChildA,
+      bodyChildB,
+    ])
 
     const result = await walkDom(modal, { includeTextContent: true })
     expect(result.ok).toBe(true)
@@ -338,16 +382,102 @@ describe('walkDom — Phase 4 slot-content emission', () => {
     expect(slotOverride).toBeDefined()
     if (!slotOverride || slotOverride.type !== 'slot-content') return
     expect(slotOverride.slotIdentifier).toBe('Slot#33638:5')
+    // Only the two body <p> elements — header/footer divs excluded.
     expect(slotOverride.nodes).toHaveLength(2)
     expect(slotOverride.nodes[0].tag).toBe('p')
     expect(slotOverride.nodes[1].tag).toBe('p')
+    // Direct children of the modal node still include all 4 (the chrome
+    // remains walked so default-mode/fallback can clone the full subtree).
+    expect(result.root.children).toHaveLength(4)
+  })
+
+  it('drills through component vnodes whose .el is a Comment anchor', async () => {
+    // Slot content is a fragment-rooted component (`<HCard>…</HCard>` whose
+    // template emits a fragment). Vue parks the component vnode's `.el` on
+    // a Comment anchor; the real rendered root sits at vnode.component
+    // .subTree.el. The walker must drill into subTree.
+    const cardRoot = document.createElement('section')
+    cardRoot.appendChild(document.createTextNode('card'))
+    const modal = el('div', { children: [cardRoot] })
+    // Manually patch the subTree so the slot vnode is a component vnode
+    // with `.el = null` and the rendered element lives at component.subTree.
+    attachVueInstance(modal, 'HModal', { size: 'md' }, [cardRoot])
+    const inst: any = (modal as any).__vueParentComponent
+    const consumer = inst.parent
+    // Replace the cardRoot vnode with a component-vnode shape.
+    inst.subTree.children = [{
+      el: null,
+      ctx: consumer,
+      component: { subTree: { el: cardRoot, ctx: consumer, children: [] } },
+    }]
+
+    const result = await walkDom(modal, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const slotOverride = result.root.mapping?.slotOverrides?.['Slot#33638:5']
+    if (!slotOverride || slotOverride.type !== 'slot-content') {
+      throw new Error('expected slot-content override')
+    }
+    expect(slotOverride.nodes).toHaveLength(1)
+    expect(slotOverride.nodes[0].tag).toBe('section')
+  })
+
+  it('captures slot vnodes that sit DEEP inside the rendered chrome', async () => {
+    // HDS HModal/HDrawer/HCollapsible all wrap the default slot inside a
+    // body-wrapper element that sits between the component root and the
+    // user's slot content. The walker must find slot vnodes anywhere in
+    // the subtree, not just at the top level.
+    const bodyChildA = document.createElement('p')
+    bodyChildA.appendChild(document.createTextNode('Body line A'))
+    const bodyChildB = document.createElement('p')
+    bodyChildB.appendChild(document.createTextNode('Body line B'))
+    const bodyWrapper = document.createElement('div')
+    bodyWrapper.appendChild(bodyChildA)
+    bodyWrapper.appendChild(bodyChildB)
+    const headerBand = document.createElement('div')
+    headerBand.appendChild(document.createTextNode('Header'))
+    const footerBand = document.createElement('div')
+    footerBand.appendChild(document.createTextNode('Footer'))
+    const modal = el('div', { children: [headerBand, bodyWrapper, footerBand] })
+    attachVueInstance(modal, 'HModal', { size: 'md' }, [bodyChildA, bodyChildB])
+
+    const result = await walkDom(modal, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const slotOverride = result.root.mapping?.slotOverrides?.['Slot#33638:5']
+    if (!slotOverride || slotOverride.type !== 'slot-content') {
+      throw new Error('expected slot-content override')
+    }
+    // Only the two body <p> elements — header/footer divs AND the
+    // body-wrapper itself stay out of the slot subset.
+    expect(slotOverride.nodes).toHaveLength(2)
+    expect(slotOverride.nodes[0].tag).toBe('p')
+    expect(slotOverride.nodes[1].tag).toBe('p')
+  })
+
+  it('emits empty slotOverride.nodes when the default slot has no content', async () => {
+    // Designer used `<HModal>` without body content — no slot vnodes are
+    // authored by the consumer. The plugin removes the default placeholder
+    // and leaves the slot empty.
+    const modal = el('div')
+    attachVueInstance(modal, 'HModal', { size: 'md' }, [])
+
+    const result = await walkDom(modal, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const slotOverride = result.root.mapping?.slotOverrides?.['Slot#33638:5']
+    if (!slotOverride || slotOverride.type !== 'slot-content') {
+      throw new Error('expected slot-content override')
+    }
+    expect(slotOverride.nodes).toEqual([])
   })
 
   it('keeps slotOverride.nodes independent from node.children (structuredClone)', async () => {
     const body = document.createElement('p')
     body.appendChild(document.createTextNode('Body'))
     const modal = el('div', { children: [body] })
-    attachVueInstance(modal, 'HModal', { size: 'md' })
+    attachVueInstance(modal, 'HModal', { size: 'md' }, [body])
 
     const result = await walkDom(modal, { includeTextContent: true })
     expect(result.ok).toBe(true)
