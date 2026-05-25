@@ -310,6 +310,142 @@ describe('walkDom — unseal mapped nodes (Phase 1.2)', () => {
   })
 })
 
+describe('walkDom — Phase 4 slot-content emission', () => {
+  function attachVueInstance(el: HTMLElement, name: string, props: Record<string, unknown>): void {
+    const instance: any = {
+      type: { __name: name, name },
+      vnode: { props: { ...props } },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(el as any).__vueParentComponent = instance
+  }
+
+  it('attaches the walked body subtree to the HModal _defaultSlot slotOverride', async () => {
+    const body1 = document.createElement('p')
+    body1.appendChild(document.createTextNode('Body line 1'))
+    const body2 = document.createElement('p')
+    body2.appendChild(document.createTextNode('Body line 2'))
+    const modal = el('div', { children: [body1, body2] })
+    attachVueInstance(modal, 'HModal', { size: 'md', title: 'Test modal' })
+
+    const result = await walkDom(modal, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const slotOverride = result.root.mapping?.slotOverrides?.['Slot#33638:5']
+    expect(slotOverride).toBeDefined()
+    if (!slotOverride || slotOverride.type !== 'slot-content') return
+    expect(slotOverride.slotIdentifier).toBe('Slot#33638:5')
+    expect(slotOverride.nodes).toHaveLength(2)
+    expect(slotOverride.nodes[0].tag).toBe('p')
+    expect(slotOverride.nodes[1].tag).toBe('p')
+  })
+
+  it('keeps slotOverride.nodes independent from node.children (structuredClone)', async () => {
+    const body = document.createElement('p')
+    body.appendChild(document.createTextNode('Body'))
+    const modal = el('div', { children: [body] })
+    attachVueInstance(modal, 'HModal', { size: 'md' })
+
+    const result = await walkDom(modal, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const slotOverride = result.root.mapping?.slotOverrides?.['Slot#33638:5']
+    if (!slotOverride || slotOverride.type !== 'slot-content') {
+      throw new Error('expected slot-content override')
+    }
+    // Cloned — same shape but not the same identity, so the plugin's slot
+    // render and clone fallback don't share child node references.
+    expect(slotOverride.nodes[0]).not.toBe(result.root.children[0])
+    expect(slotOverride.nodes[0].tag).toBe(result.root.children[0].tag)
+  })
+
+  it('does not emit slot-content for components that have no slot-content mapping (HButton)', async () => {
+    const button = el('button', { text: 'Save' })
+    attachVueInstance(button, 'HButton', { type: 'primary-highlight', label: 'Save' })
+
+    const result = await walkDom(button, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const overrides = Object.values(result.root.mapping?.slotOverrides ?? {})
+    expect(overrides.some(o => o.type === 'slot-content')).toBe(false)
+  })
+})
+
+describe('walkDom — Phase 4 TreeNode synthetic prop enrichment', () => {
+  function attachVueInstance(el: HTMLElement, name: string, props: Record<string, unknown>): void {
+    const instance: any = {
+      type: { __name: name, name },
+      vnode: { props: { ...props } },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(el as any).__vueParentComponent = instance
+  }
+
+  it('unpacks the node prop into synthetic _label, _icon, _hasChild, _nestLevel and reads _state from data-state', async () => {
+    const row = document.createElement('div')
+    row.setAttribute('data-state', 'hovered')
+    document.body.appendChild(row)
+    attachVueInstance(row, 'TreeNode', {
+      node: {
+        label: 'Dashboards',
+        icon: 'folder',
+        isLeaf: false,
+        children: [{ label: 'child' }],
+        tmNode: { level: 2 },
+      },
+    })
+
+    const result = await walkDom(row)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const props = result.root.vueComponent?.props as Record<string, unknown>
+    expect(props._label).toBe('Dashboards')
+    expect(props._icon).toBe('folder')
+    expect(props._hasChild).toBe(true)
+    expect(props._nestLevel).toBe('2')
+    expect(props._state).toBe('hovered')
+  })
+
+  it('clamps _nestLevel to 0..3', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstance(row, 'TreeNode', {
+      node: { label: 'Deep', isLeaf: true, tmNode: { level: 9 } },
+    })
+    const result = await walkDom(row)
+    if (!result.ok) return
+    expect((result.root.vueComponent?.props as Record<string, unknown>)._nestLevel).toBe('3')
+  })
+
+  it('treats leaf nodes as _hasChild=false even with a children array', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstance(row, 'TreeNode', {
+      node: { label: 'L', isLeaf: true, children: [{}], tmNode: { level: 0 } },
+    })
+    const result = await walkDom(row)
+    if (!result.ok) return
+    expect((result.root.vueComponent?.props as Record<string, unknown>)._hasChild).toBe(false)
+  })
+
+  it('defaults _nestLevel to "0" when tmNode is absent', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstance(row, 'TreeNode', {
+      node: { label: 'No level', isLeaf: true },
+    })
+    const result = await walkDom(row)
+    if (!result.ok) return
+    expect((result.root.vueComponent?.props as Record<string, unknown>)._nestLevel).toBe('0')
+  })
+})
+
 describe('walkMultipleRoots — synthetic wrapper', () => {
   it('returns walkDom directly when only one root is supplied', async () => {
     const child = document.createElement('span')

@@ -14,7 +14,7 @@
 
 import type { FigmaExportNode, ComputedStyles, BoxSides, TokenRef, MappingHint, TextSegment, TextLine, TextLineItem } from './types'
 import { FIGMA_EXPORT_LIMITS } from './limits'
-import { findRegisteredMapping, HDS_COMPONENT_MAP } from './hds-component-map'
+import { findRegisteredMapping, findSlotContentMappings, HDS_COMPONENT_MAP } from './hds-component-map'
 import { detectComponentChain, type ComponentChainEntry } from '../handoff/component-detection'
 import { recognizeSemanticTokens, recognizeDivideTokens } from '../handoff/design-system-context'
 import { TAILWIND_TO_FIGMA_TOKEN_NAME } from './tailwind-to-figma-token-name'
@@ -351,7 +351,10 @@ type ResolvedComponent = {
   mapping: MappingHint | undefined
 }
 
-function enrichPropsWithSlotText(entry: ComponentChainEntry): Record<string, unknown> {
+function enrichPropsWithSlotText(
+  entry: ComponentChainEntry,
+  el?: Walkable,
+): Record<string, unknown> {
   const props: Record<string, unknown> = { ...entry.props }
 
   // Default-slot text fallback for components whose label is passed via slot
@@ -387,7 +390,46 @@ function enrichPropsWithSlotText(entry: ComponentChainEntry): Record<string, unk
     }
   }
 
+  // TreeNode: unpack the `node` prop object into top-level synthetic props the
+  // registry's variant/text/boolean-presence entries consume. Also reads the
+  // row's DOM `data-state` attribute for the State variant. Without this hook
+  // the registry resolves but emits empty overrides.
+  if (entry.name === 'TreeNode') {
+    enrichTreeNodeProps(props, el)
+  }
+
   return props
+}
+
+function enrichTreeNodeProps(props: Record<string, unknown>, el?: Walkable): void {
+  const nodeProp = props.node
+  if (nodeProp && typeof nodeProp === 'object') {
+    const n = nodeProp as Record<string, unknown>
+    if (props._label === undefined && typeof n.label === 'string') {
+      props._label = n.label
+    }
+    if (props._icon === undefined && typeof n.icon === 'string') {
+      props._icon = n.icon
+    }
+    if (props._description === undefined && typeof n.description === 'string') {
+      props._description = n.description
+    }
+    if (props._hasChild === undefined) {
+      const isLeaf = n.isLeaf === true
+      const childCount = Array.isArray(n.children) ? (n.children as unknown[]).length : 0
+      props._hasChild = !isLeaf && childCount > 0
+    }
+    if (props._nestLevel === undefined) {
+      const tmNode = n.tmNode as { level?: number } | undefined
+      const rawLevel = typeof tmNode?.level === 'number' ? tmNode.level : 0
+      const clamped = Math.max(0, Math.min(3, rawLevel))
+      props._nestLevel = clamped.toString()
+    }
+  }
+  if (props._state === undefined && el && typeof el.getAttribute === 'function') {
+    const ds = el.getAttribute('data-state')
+    if (typeof ds === 'string' && ds.length > 0) props._state = ds
+  }
 }
 
 function resolveComponent(el: Walkable): ResolvedComponent | undefined {
@@ -404,7 +446,7 @@ function resolveComponent(el: Walkable): ResolvedComponent | undefined {
   // `theme: 'underline'`, so reusing leaf props at the wrapper level would
   // produce mostly-empty mappings.
   for (const entry of chain) {
-    const enriched = enrichPropsWithSlotText(entry)
+    const enriched = enrichPropsWithSlotText(entry, el)
     const mapping = findRegisteredMapping(entry.name, enriched)
     if (mapping) {
       return { name: entry.name, props: enriched, mapping }
@@ -416,7 +458,7 @@ function resolveComponent(el: Walkable): ResolvedComponent | undefined {
   const leaf = chain[0]
   return {
     name: leaf.name,
-    props: enrichPropsWithSlotText(leaf),
+    props: enrichPropsWithSlotText(leaf, el),
     mapping: undefined,
   }
 }
@@ -1097,6 +1139,25 @@ async function walkNode(
   // mode renders the editable HDS instance; default mode (or fallback) clones
   // the walked subtree. Without this, fallback paths render empty composites
   // (e.g., HModal body content missing when the instance can't be reconciled).
+
+  // Phase 4: populate slot-content overrides with captured body children so the
+  // plugin's smart-mode dispatch can fill the Figma SLOT after creating the
+  // instance. findRegisteredMapping already declared each slot-content entry
+  // with `nodes: []`; the walker fills them now that children are walked.
+  // We structuredClone so the slot-fill path and the clone fallback don't
+  // share child node identities — the plugin renders the slot subtree inside
+  // the instance's SlotNode and may also clone the same subtree on bbox
+  // mismatch; mutating shared refs (e.g. assigning Figma node ids) during one
+  // render would corrupt the other.
+  if (mapping && resolved && mapping.slotOverrides) {
+    const slotContentMappings = findSlotContentMappings(resolved.name)
+    for (const sc of slotContentMappings) {
+      const existing = mapping.slotOverrides[sc.slotIdentifier]
+      if (existing && existing.type === 'slot-content') {
+        existing.nodes = structuredClone(children)
+      }
+    }
+  }
 
   return node
 }
