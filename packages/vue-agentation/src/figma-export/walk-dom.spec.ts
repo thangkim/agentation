@@ -280,7 +280,7 @@ describe('walkDom — unseal mapped nodes (Phase 1.2)', () => {
   function attachVueInstance(el: HTMLElement, name: string, props: Record<string, unknown>): void {
     const instance: any = {
       type: { __name: name, name },
-      vnode: { props: { ...props } },
+      vnode: { props: { ...props }, el },
       parent: null,
       root: null,
       appContext: undefined,
@@ -314,7 +314,7 @@ describe('walkDom — Phase 4 slot-content emission', () => {
   function attachVueInstance(el: HTMLElement, name: string, props: Record<string, unknown>): void {
     const instance: any = {
       type: { __name: name, name },
-      vnode: { props: { ...props } },
+      vnode: { props: { ...props }, el },
       parent: null,
       root: null,
       appContext: undefined,
@@ -363,6 +363,57 @@ describe('walkDom — Phase 4 slot-content emission', () => {
     expect(slotOverride.nodes[0].tag).toBe(result.root.children[0].tag)
   })
 
+  it('does not attach the HModal mapping to descendant divs inside the modal template (no nested-modal recursion)', async () => {
+    // Regression: Vue sets __vueParentComponent on EVERY element a component
+    // renders. Before the fix in detectComponentChain, every nested <div>
+    // inside HModal resolved as HModal because getInstance walked up the DOM
+    // and found the same instance pointer. The walker then attached an HModal
+    // mapping to each descendant and slot-fill recursed infinitely (verified
+    // by the Phase 4 manual smoke — modals nested inside the slot in Figma).
+    const headerWrapper = document.createElement('div')
+    const bodyWrapper = document.createElement('div')
+    const bodyText = document.createElement('p')
+    bodyText.appendChild(document.createTextNode('Body'))
+    bodyWrapper.appendChild(bodyText)
+    const modal = el('div', { children: [headerWrapper, bodyWrapper] })
+    // Simulate Vue propagating __vueParentComponent to descendants but only
+    // the modal's own root carrying vnode.el = modal.
+    const instance: any = {
+      type: { __name: 'HModal', name: 'HModal' },
+      vnode: { props: { size: 'md' }, el: modal },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(modal as any).__vueParentComponent = instance
+    ;(headerWrapper as any).__vueParentComponent = instance
+    ;(bodyWrapper as any).__vueParentComponent = instance
+    ;(bodyText as any).__vueParentComponent = instance
+
+    const result = await walkDom(modal, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    // Root resolves as HModal.
+    expect(result.root.mapping).toBeDefined()
+    expect(result.root.vueComponent?.name).toBe('HModal')
+
+    // Descendants do NOT carry an HModal mapping — they're plain DOM inside
+    // the modal's template, not Vue components themselves.
+    const descendants: FigmaExportNode[] = []
+    function collect(n: FigmaExportNode): void {
+      for (const c of n.children) {
+        descendants.push(c)
+        collect(c)
+      }
+    }
+    collect(result.root)
+    for (const d of descendants) {
+      expect(d.mapping).toBeUndefined()
+      expect(d.vueComponent).toBeUndefined()
+    }
+  })
+
   it('does not emit slot-content for components that have no slot-content mapping (HButton)', async () => {
     const button = el('button', { text: 'Save' })
     attachVueInstance(button, 'HButton', { type: 'primary-highlight', label: 'Save' })
@@ -379,7 +430,7 @@ describe('walkDom — Phase 4 TreeNode synthetic prop enrichment', () => {
   function attachVueInstance(el: HTMLElement, name: string, props: Record<string, unknown>): void {
     const instance: any = {
       type: { __name: name, name },
-      vnode: { props: { ...props } },
+      vnode: { props: { ...props }, el },
       parent: null,
       root: null,
       appContext: undefined,

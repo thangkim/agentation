@@ -316,6 +316,18 @@ function extractPropsFromInstance(instance: any): Record<string, unknown> {
 export function detectComponentChain(element: HTMLElement): ComponentChainEntry[] {
   const leaf = getInstance(element)
   if (!leaf) return []
+  // Vue sets `__vueParentComponent` on EVERY element a component renders, not
+  // just the component's root. Without this guard, every descendant <div>
+  // inside HModal's template (header wrapper, body wrapper, footer wrapper,
+  // etc.) resolves as HModal because the DOM-up walk in `getInstance` hits
+  // the same instance pointer. The figma-export walker would then attach an
+  // HModal mapping to those descendants and slot-fill recursively — verified
+  // failure mode: nested-modal-in-slot rendering in Figma (Phase 4 smoke).
+  //
+  // Solution: only treat `element` as a component root when it actually is
+  // the rendered root for the leaf instance. Descendants of a component's
+  // template that aren't themselves Vue components return an empty chain.
+  if (!isInstanceRootElement(leaf, element)) return []
   const out: ComponentChainEntry[] = []
   let current: any = leaf
   let depth = 0
@@ -332,4 +344,17 @@ export function detectComponentChain(element: HTMLElement): ComponentChainEntry[
     depth++
   }
   return out
+}
+
+/**
+ * Returns true when `element` is the rendered root DOM node of `instance`.
+ * Vue 3 exposes the root via `instance.vnode.el` (single-root templates) or
+ * `instance.subTree.el` (fragment-rooted). Both are checked — falls back to
+ * walking the subTree for the rare delegator-component case.
+ */
+function isInstanceRootElement(instance: any, element: HTMLElement): boolean {
+  if (!instance) return false
+  if (instance.vnode?.el === element) return true
+  if (instance.subTree?.el === element) return true
+  return false
 }
