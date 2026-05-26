@@ -900,6 +900,42 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       //   hasActions?#26793:9, hasText?#20510:30 — design polish booleans
       //   gating the buttons row + main-text block; default true; no Vue prop.
     ],
+    syntheticProps: {
+      _leftButtonLabel: {
+        source: 'leftButton (string | ButtonPropsPreTyped) — object-unwrap .label, else passthrough',
+        sourceProps: ['leftButton'],
+        description: 'Threads into nested HButton instance Label TEXT cpd (layerName="Left Button"). Object-form .icon/.iconRight/.type deferred to Task 5.2.',
+      },
+      _rightButtonLabel: {
+        source: 'rightButton (string | ButtonPropsPreTyped) — object-unwrap .label, else passthrough',
+        sourceProps: ['rightButton'],
+        description: 'Same shape as _leftButtonLabel for rightButton.',
+      },
+      _contentSlot: {
+        source: 'named-slot vnodes: content',
+        description: 'Captures Vue content-slot children for the outer Popover Slot#34529:20 SLOT. Overrides the built-in title/description/buttons layout when provided.',
+      },
+    },
+    silentProps: [
+      'open',
+      'trigger', 'delay', 'disableHoverableContent', 'forceHoverProviderSafeAreas', 'disabled',
+      'floatingTeleportTo', 'floatingTeleportDisabled', 'floatingTeleportDefer',
+      'floatingClass', 'floatingStyle',
+      'contentAsChild', 'anchor', 'safeAreaDuration', 'transformOrigin',
+      'placement', 'strategy',
+      'autoFocusElement', 'autoFocus', 'disableOutsidePointerEvents', 'disableTransform',
+      'distance', 'skidding',
+      'allowCollisions', 'collisionBoundary', 'collisionPadding',
+      'noShift', 'noFlip', 'prioritizePlacement',
+      'arrowPadding', 'autoAvailableSize', 'matchAnchorSize',
+      'hideWhenDetached', 'updatePositionStrategy', 'trapFocus',
+      'floatingProps', 'contentProps', 'contentClass', 'contentStyle',
+    ],
+    deferredProps: {
+      'leftButton.icon': 'Object-form .icon / .iconRight / .type not threaded to nested HButton. Same gap as HAlert / HBanner / HHeroBanner / HSplitButton object-form. Task 5.2 generic object-unwrap.',
+      'rightButton.icon': 'Same as leftButton.icon.',
+    },
+    notes: 'Per phase-05-audit/HPopoverOnboarding.md (2026-05-26). Refactored 2026-05-24 — INSTANCE_SWAP + hasSlot? removed in favour of real SLOT. Vue surface is title/description/leftButton/rightButton/stepText + open + inherited PopperPropsPreTriggered (minus arrow). Object-form button labels threaded via _<prop>Label synthetics; icons deferred. hasActions?#26793:9 and hasText?#20510:30 design-polish booleans have no Vue counterpart.',
   },
 
   // ---- Layout ------------------------------------------------------------
