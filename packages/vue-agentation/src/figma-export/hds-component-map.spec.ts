@@ -185,7 +185,10 @@ describe('findRegisteredMapping — HModal/HDrawer (size pixel/rem suffix)', () 
   it('HModal sm → sm - 300', () => {
     const hint = findRegisteredMapping('HModal', { size: 'sm', title: 'X' })
     expect(hint?.variantOverrides?.Size).toBe('sm - 300')
-    expect(hint?.coverage).toBe('partial') // title not mapped
+    // title is classified as deferred (Task 5.5.A — nested-text on Header
+    // pending propMap row addition), so coverage is 'full' from the
+    // classification filter's perspective.
+    expect(hint?.coverage).toBe('full')
   })
 
   it('HDrawer md → md (28rem)', () => {
