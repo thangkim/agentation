@@ -755,7 +755,30 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       // component is both selected and disabled.
       { kind: 'presence', vueProp: 'disabled', figmaProperty: 'State', trueValue: 'Disabled', falseValue: 'Default' },
     ],
-    notes: 'Duplicate key `0457285194fa…` exists in HDS source; picked older canonical pending HDS confirmation.',
+    syntheticProps: {
+      _resolvedValue: {
+        source: 'modelValue resolved against options[].value → .label',
+        sourceProps: ['modelValue', 'options'],
+        description: 'Walker looks up the selected option by modelValue and emits its label. Drives Value TEXT + State=Selected. Empty/undefined modelValue → empty synthetic, State stays Default.',
+      },
+    },
+    silentProps: [
+      // Vue API surface that has no Figma cpd on the closed Trigger.
+      'inputId', 'iconSpin',
+      'refreshFn', 'onRefresh', 'refreshLoading',
+      'groupSelectable', 'showCheckmark', 'multiple', 'indeterminateKeys',
+      'checkable', 'checkCascade', 'checkStrategy',
+      'filterable', 'searchText', 'preserveSearchText', 'searchDebounce',
+      'filterIncludeDirectChildren', 'filterIncludeStickyOptions',
+      'filterAdvancedSearch', 'onSearch', 'searchLoading',
+      'createable', 'createFn', 'createAtTop',
+      'maxHeight', 'onScrollBottom', 'scrollBottomLoading',
+      'preserveFocus', 'inline', 'matchAnchorSize', 'floatingClass',
+      'optionProps', 'optionContentProps', 'optionDescriptionProps',
+      'optionIndent', 'optionEmptyParentText',
+    ],
+    deferredProps: {},
+    notes: 'Per phase-05-audit/HSelect.md (2026-05-26). Trigger (closed-state) mapping — open-menu via HSelectOptions/HSelectOption. _resolvedValue walker synthetic drives Value TEXT + State=Selected from modelValue + options lookup. DRIFT (Task 5.5.B): `refreshable` propMap row references non-existent Vue prop — SelectProps API is `refreshFn`/`onRefresh`. Row stays for now (drift documented here, not in deferredProps to avoid validator conflict); 5.5.B will swap to `onRefresh` and remove from silentProps. multiple=counter → hasTag? variant: Task 5.5.B _hasTag synthetic. State variant has runtime DOM modes (Hover/Focus/Error) not driven by Vue — Task 5.2 _state synthetic. Top/Bottom Helper Text cpd are HField-threaded, not HSelect direct. hasTransformation? cpd was removed from the HDS Select Trigger master in a recent publish (user-confirmed 2026-05-26). isEditable? still exists on Figma but has no Vue prop counterpart — designers toggle it manually in Figma when needed. Duplicate key `0457285194fa…` exists in HDS source; picked older canonical pending HDS confirmation.',
   },
 
   // ---- Overlays ----------------------------------------------------------
