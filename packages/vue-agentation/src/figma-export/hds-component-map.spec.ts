@@ -653,6 +653,26 @@ describe('findRegisteredMapping — HDropdownOptionDefault (per-option full mapp
     const hint = findRegisteredMapping('HDropdownOptionDefault', { label: 'Cut', shortcut: '⌘X' })
     expect(hint?.slotOverrides?.['hasShortcut?']).toEqual({ type: 'boolean', value: true })
   })
+
+  it('shortcut also writes Shortcut TEXT on the nested HShortcut instance', () => {
+    const hint = findRegisteredMapping('HDropdownOptionDefault', { label: 'Cut', shortcut: '⌘X' })
+    const shortcut = hint?.nestedOverrides?.find(n => n.layerName === 'Shortcut')
+    expect(shortcut?.slotOverrides?.Shortcut).toEqual({ type: 'text', value: '⌘X' })
+  })
+
+  it('walker-synthetic _icon2/_icon3 flip the 2nd/3rd Icon Left positions', () => {
+    const hint = findRegisteredMapping('HDropdownOptionDefault', {
+      label: 'Settings', _icon2: 'add', _icon3: 'trash-alt',
+    })
+    expect(hint?.slotOverrides?.['Icon Left 2?']).toEqual({ type: 'boolean', value: true })
+    expect(hint?.slotOverrides?.['↳ Icon Left 2']).toMatchObject({
+      type: 'instance-swap', figmaKey: HDS_ICON_LIBRARY.add,
+    })
+    expect(hint?.slotOverrides?.['Icon Left 3?']).toEqual({ type: 'boolean', value: true })
+    expect(hint?.slotOverrides?.['↳ Icon Left 3']).toMatchObject({
+      type: 'instance-swap', figmaKey: HDS_ICON_LIBRARY['trash-alt'],
+    })
+  })
 })
 
 describe('Registry shape', () => {

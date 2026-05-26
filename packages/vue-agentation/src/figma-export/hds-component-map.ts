@@ -1423,21 +1423,42 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'text', vueProp: 'description', figmaSlot: '↳ Description' },
       { kind: 'presence', vueProp: 'description', figmaProperty: 'Description?', trueValue: 'True', falseValue: 'False' },
       { kind: 'boolean-presence', vueProp: 'shortcut', figmaSlot: 'hasShortcut?' },
+      // Shortcut text writes through to a nested HShortcut INSTANCE (same
+      // pattern as HSelectOption — layerName matching, walker recurses to
+      // any depth). MCP-verified 2026-05-26 against COMPONENT_SET 12096:131134.
+      { kind: 'nested-text', vueProp: 'shortcut', nestedLayerName: 'Shortcut', figmaSlot: 'Shortcut' },
       { kind: 'presence', vueProp: 'disabled', figmaProperty: 'State', trueValue: 'Disabled', falseValue: 'Default' },
-      // Single-icon case — when `icons` is a string. Array form would need
-      // walker enrichment to split into _icon1/_icon2/_icon3 synthetics.
+      // Position 1: direct binding on `icons` covers the string-form case
+      // today. When walker wires array support (Task 5.2), `_icon1` would
+      // override here with the normalised first element; same target so no
+      // conflict. Positions 2-3 only resolve via the array-form walker
+      // synthetics.
       { kind: 'boolean-presence', vueProp: 'icons', figmaSlot: 'Icon Left?' },
       { kind: 'icon-swap', vueProp: 'icons', figmaSlot: '↳ Icon Left', iconLibraryKeyByName: HDS_ICON_LIBRARY },
+      { kind: 'boolean-presence', vueProp: '_icon2', figmaSlot: 'Icon Left 2?' },
+      { kind: 'icon-swap', vueProp: '_icon2', figmaSlot: '↳ Icon Left 2', iconLibraryKeyByName: HDS_ICON_LIBRARY },
+      { kind: 'boolean-presence', vueProp: '_icon3', figmaSlot: 'Icon Left 3?' },
+      { kind: 'icon-swap', vueProp: '_icon3', figmaSlot: '↳ Icon Left 3', iconLibraryKeyByName: HDS_ICON_LIBRARY },
       // Walker-synthetic: parent indicator (option has children).
       { kind: 'boolean-presence', vueProp: '_hasChildren', figmaSlot: 'isNested?' },
-      // Walker-synthetic: runtime DOM state.
+      // Walker-synthetic: runtime state (Default / Hovered / Active / Disabled).
       { kind: 'variant', vueProp: '_state', figmaProperty: 'State', values: DROPDOWN_OPTION_STATE_VALUES },
       // Unmapped Figma cpd (no Vue counterpart on DropdownOption):
       //   Icon Right? + ↳ Icon Right — Vue option type has no iconRight field.
     ],
     syntheticProps: {
-      _state: { source: 'DOM data-state (default/hovered/active/disabled)', description: 'Per-option runtime state → State VARIANT.' },
+      _state: { source: 'parent HDropdown / HDropdownOptions runtime state propagated by walker', description: 'Per-option runtime state → State VARIANT (Default/Hovered/Active/Disabled). Vue runtime state is not part of the option object itself; the walker reads it from the rendering parent.' },
       _hasChildren: { source: 'option.children?.length > 0', description: 'Drives isNested? BOOLEAN.' },
+      _icon2: {
+        source: 'Array.isArray(option.icons) ? option.icons[1] : undefined',
+        sourceProps: ['icons'],
+        description: 'Second icon position — drives Icon Left 2? BOOLEAN + ↳ Icon Left 2 SWAP. Only fires when icons is an array of length ≥ 2.',
+      },
+      _icon3: {
+        source: 'Array.isArray(option.icons) ? option.icons[2] : undefined',
+        sourceProps: ['icons'],
+        description: 'Third icon position — drives Icon Left 3? BOOLEAN + ↳ Icon Left 3 SWAP. Only fires when icons is an array of length ≥ 3.',
+      },
     },
     silentProps: [
       'type', 'key', 'action',
@@ -1449,7 +1470,7 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     deferredProps: {
       children: 'Task 8.6 / 5.8 per-item array iteration. Walker emits a nested Menu Container as a secondary Figma frame when option.children?.length > 0 (submenu rendering).',
     },
-    notes: 'Per phase-05-audit/HDropdownOptionDefault.md (2026-05-26). Per-option render inside HDropdownOptions / HDropdown. Walker enriches _state and _hasChildren. Single-icon mapped via icons → Icon Left BOOLEAN + INSTANCE_SWAP. Multi-icon (positions 2-3) is Task 5.5.B work: walker extracts icons[1]/icons[2] into _icon2/_icon3 synthetics targeting Figma `Icon Left 2?`/`↳ Icon Left 2` + `Icon Left 3?`/`↳ Icon Left 3` cpd. Shortcut text content is threadable via nested HShortcut instance (same pattern as HSelectOption — `nested-text` on layerName="Shortcut" + figmaSlot="Shortcut"); Task 5.5.B propMap row addition. Figma exposes `Icon Right?` + `↳ Icon Right` swap cpd but DropdownOption interface has no iconRight field — designers toggle manually in Figma. tooltip is runtime-only hover affordance (silent).',
+    notes: 'Per-option render inside HDropdownOptions / HDropdown. cpd drilled via use_figma on COMPONENT_SET 12096:131134 (2026-05-26). Walker enriches _state, _hasChildren, and _icon1/_icon2/_icon3 (normalises the IconName | IconName[] union into three positions). Shortcut text threads through a nested HShortcut INSTANCE via `nested-text` on layerName="Shortcut". Figma exposes `Icon Right?` + `↳ Icon Right` swap cpd but DropdownOption interface has no iconRight field — designers toggle manually in Figma. tooltip is runtime-only hover affordance (silent).',
   },
 
   // TreeNode — Figma's "Tree" COMPONENT_SET is actually a single-row template
