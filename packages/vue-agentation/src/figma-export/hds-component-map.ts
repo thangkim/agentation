@@ -901,10 +901,19 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       //   icon: React.ReactNode | null    (INSTANCE_SWAP for left icon)
       //   icon1: boolean                  (BOOLEAN gate for left icon visibility)
       //   iconRight: React.ReactNode | null  (INSTANCE_SWAP for right icon)
-      //   hasIconRight: boolean           (BOOLEAN gate for right icon visibility)
-      // Track C should add icon-swap propMap rows once the exact figmaSlot
+      //   hasIconRight: boolean           (BOOLEAN gate; replaces the former
+      //                                    hasInfo? cpd that was folded into
+      //                                    the iconRight surface)
+      // Task 5.5.B should add icon-swap propMap rows once the exact figmaSlot
       // names (with '#NN:NN' suffixes) are pulled.
     ],
+    silentProps: ['withFocusStyles'],
+    deferredProps: {
+      icon: 'INSTANCE_SWAP exists per MCP refresh 2026-05-26 (Accordion header `icon: React.ReactNode | null` + `icon1: boolean` gate). Task 5.5.B propMap row addition needs exact figmaSlot suffix names.',
+      iconRight: 'INSTANCE_SWAP exists per MCP refresh 2026-05-26 (Accordion header `iconRight: React.ReactNode | null` + `hasIconRight: boolean` gate; the former hasInfo? cpd was folded into this surface). Task 5.5.B propMap row addition.',
+      'button.label': 'Object-form button label not threaded — same gap as HAlert / HBanner / HSplitButton. Task 5.5.B + 5.2 _buttonLabel object-unwrap synthetic.',
+    },
+    notes: 'Per phase-05-audit/HAccordion.md (2026-05-26). Comprehensive coverage with nested Badge + Switch instances. icon/iconRight INSTANCE_SWAP exists (MCP-verified) but propMap rows pending Task 5.5.B. Former hasInfo? cpd was consolidated into iconRight/hasIconRight in a recent HDS publish (audit-output 2026-05-24 still shows the old hasInfo? — needs refresh).',
   },
 
   {
@@ -931,9 +940,13 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'nested-boolean-presence', vueProp: 'labelHelper', nestedLayerName: '_Collapsible section: header', figmaSlot: 'Title helper text?' },
       // Real SLOT for body content (added 2026-05-24, HDS refactor).
       { kind: 'slot-content', vueProp: '_defaultSlot', slotIdentifier: 'Content Slot#34529:44' },
-      // Unmapped: buttons (Vue ButtonProps[] up to 3 — walker enrichment is
-      // future work; header cpd exposes Left button? + Right button? gates).
+      // Unmapped: buttons (Vue ButtonProps[] up to 3 — Task 5.8 per-item array
+      // iteration synthesis; header cpd exposes Left button? + Right button? gates).
     ],
+    deferredProps: {
+      buttons: 'Task 5.8 per-item array iteration. Header cpd exposes Left button? + Right button? BOOLEAN gates (and a third position). Vue passes up to 3 ButtonProps but walker does not yet thread per-button label/icon into the nested header instance.',
+    },
+    notes: 'Per phase-05-audit/HCollapsibleSection.md (2026-05-26). State variant grew 2→4 (Hovered states added 2026-05-24) — Vue drives Expanded/Collapsed only; Hovered are design-handoff. buttons array threading is Task 5.8 work.',
   },
 
   {
@@ -1058,9 +1071,17 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     mappingMode: 'full',
     propMap: [
       { kind: 'nested-variant', vueProp: 'size', nestedLayerName: 'Avatar', figmaProperty: 'Size', values: AVATAR_SIZE_VALUES },
+      // `shape` row is dead at wrapper-level: HAvatarGroupProps has only
+      // `size` + `avatars` (verified via .d.ts 2026-05-26). Shape lives
+      // per-item on AvatarInfo[i].shape — threading happens via Task 5.8
+      // per-item array iteration, not via a wrapper-level prop. Row pending
+      // Task 5.5.B cleanup (remove) once 5.8 lands the per-item path.
       { kind: 'nested-variant', vueProp: 'shape', nestedLayerName: 'Avatar', figmaProperty: 'Shape', values: ROUND_SQUARE_VALUES },
     ],
-    notes: 'Figma top variant `No. Avatar` caps at 4; we propagate size+shape to every nested Avatar.',
+    deferredProps: {
+      avatars: 'Task 5.8 per-item array iteration. Per-avatar image/initials/badge/shape requires per-position threading into the N nested Avatar instances using AvatarInfo[i] fields. HDS-side gaps for HAvatar (Image variant exists per MCP refresh; Initials TEXT cpd pending HDS follow-up) compound the deferral.',
+    },
+    notes: 'Per phase-05-audit/HAvatarGroup.md (2026-05-26). Figma top variant `No. Avatar` caps at 4 per registry comment — not in 2026-05-24 audit-output snapshot, needs refresh. Currently propagating size to every nested Avatar via nested-variant. Per-avatar shape lives on AvatarInfo[i].shape (not a wrapper prop); the propMap shape row is dead at wrapper-level. Per-avatar content threading (including per-item shape) is Task 5.8 work.',
   },
 
   // HBreadcrumb: two nested Button instances ("Up 1 Level Item", "Current
