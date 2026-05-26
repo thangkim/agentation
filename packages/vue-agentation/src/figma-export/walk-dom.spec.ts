@@ -930,6 +930,78 @@ describe('walkDom — Phase 5 Task 5.2 prop-derived synthetics', () => {
     expect(props._descriptionText).toBe('Get started with our platform')
   })
 
+  it('HCheckbox → _isIndeterminate=true when input.indeterminate is set', async () => {
+    const cb = document.createElement('div')
+    const input = document.createElement('input')
+    input.type = 'checkbox'
+    input.indeterminate = true
+    cb.appendChild(input)
+    document.body.appendChild(cb)
+    attachVueInstance(cb, 'HCheckbox', { modelValue: false })
+    expect((await walkAndGetProps(cb))._isIndeterminate).toBe(true)
+  })
+
+  it('HCheckbox → _isIndeterminate=false when input is in a regular checked/unchecked state', async () => {
+    const cb = document.createElement('div')
+    const input = document.createElement('input')
+    input.type = 'checkbox'
+    cb.appendChild(input)
+    document.body.appendChild(cb)
+    attachVueInstance(cb, 'HCheckbox', { modelValue: true })
+    expect((await walkAndGetProps(cb))._isIndeterminate).toBe(false)
+  })
+
+  it('HCheckbox → _isIndeterminate from aria-checked="mixed" on root', async () => {
+    const cb = document.createElement('div')
+    cb.setAttribute('aria-checked', 'mixed')
+    document.body.appendChild(cb)
+    attachVueInstance(cb, 'HCheckbox', {})
+    expect((await walkAndGetProps(cb))._isIndeterminate).toBe(true)
+  })
+
+  it('HRadio → _isChecked=true from data-state on root', async () => {
+    const r = document.createElement('div')
+    r.setAttribute('data-state', 'checked')
+    document.body.appendChild(r)
+    attachVueInstance(r, 'HRadio', { value: 'a' })
+    expect((await walkAndGetProps(r))._isChecked).toBe(true)
+  })
+
+  it('HRadio → _isChecked=false when nothing in the subtree signals checked', async () => {
+    const r = document.createElement('div')
+    document.body.appendChild(r)
+    attachVueInstance(r, 'HRadio', { value: 'a' })
+    expect((await walkAndGetProps(r))._isChecked).toBe(false)
+  })
+
+  it('HRadio → _isChecked from native input.checked', async () => {
+    const r = document.createElement('div')
+    const input = document.createElement('input')
+    input.type = 'radio'
+    input.checked = true
+    r.appendChild(input)
+    document.body.appendChild(r)
+    attachVueInstance(r, 'HRadio', { value: 'a' })
+    expect((await walkAndGetProps(r))._isChecked).toBe(true)
+  })
+
+  it('HAvatar → _imageFill captures the rendered <img> src', async () => {
+    const a = document.createElement('div')
+    const img = document.createElement('img')
+    img.setAttribute('src', 'https://example.com/avatars/huy.jpg')
+    a.appendChild(img)
+    document.body.appendChild(a)
+    attachVueInstance(a, 'HAvatar', { image: 'https://example.com/avatars/huy.jpg' })
+    expect((await walkAndGetProps(a))._imageFill).toBe('https://example.com/avatars/huy.jpg')
+  })
+
+  it('HAvatar → no _imageFill when there is no <img>', async () => {
+    const a = document.createElement('div')
+    document.body.appendChild(a)
+    attachVueInstance(a, 'HAvatar', { initials: 'HD' })
+    expect((await walkAndGetProps(a))._imageFill).toBeUndefined()
+  })
+
   it('HPopoverOnboarding → _leftButtonLabel / _rightButtonLabel handles both forms', async () => {
     const pop = document.createElement('div')
     document.body.appendChild(pop)

@@ -666,8 +666,73 @@ function enrichPropsWithSlotText(
   // DOM, or the resolved slot vnodes. Pure prop-derivation lives in this
   // function; DOM/slot/parent-propagation synthetics live alongside.
   applyPropDerivedSynthetics(entry.name, props)
+  applyDomDerivedSynthetics(entry.name, props, el)
 
   return props
+}
+
+/**
+ * Phase 5 Task 5.2 — synthetic props read from the rendered DOM. Used for
+ * runtime state that isn't on the Vue prop surface (input.indeterminate,
+ * aria-checked, image.src). The element is the component's resolved root.
+ */
+function applyDomDerivedSynthetics(
+  name: string,
+  props: Record<string, unknown>,
+  el?: Walkable,
+): void {
+  if (!el || typeof (el as Element).querySelector !== 'function') return
+
+  if (name === 'HCheckbox') {
+    // Indeterminate state lives on the DOM input, not on Vue props. Walker
+    // reads input.indeterminate (or [aria-checked=mixed] for non-native a11y).
+    if (props._isIndeterminate === undefined) {
+      const input = (el as Element).querySelector('input[type="checkbox"]')
+      if (input && (input as HTMLInputElement).indeterminate === true) {
+        props._isIndeterminate = true
+      } else {
+        const aria = (el as Element).getAttribute?.('aria-checked')
+        const innerAria = (el as Element).querySelector('[aria-checked="mixed"]')
+        if (aria === 'mixed' || innerAria) props._isIndeterminate = true
+        else props._isIndeterminate = false
+      }
+    }
+    return
+  }
+
+  if (name === 'HRadio') {
+    // Radio "checked" lives on the parent HRadioGroup (modelValue ===
+    // this.value), not on HRadio. Read the runtime DOM signal — Reka-UI
+    // exposes data-state="checked" on the visible button; bare native inputs
+    // expose aria-checked="true".
+    if (props._isChecked === undefined) {
+      const root = el as Element
+      const ds = root.getAttribute?.('data-state')
+      const inner = root.querySelector('[data-state="checked"], [aria-checked="true"]')
+      const input = root.querySelector('input[type="radio"]') as HTMLInputElement | null
+      const checked =
+        ds === 'checked' ||
+        root.getAttribute?.('aria-checked') === 'true' ||
+        Boolean(inner) ||
+        Boolean(input?.checked)
+      props._isChecked = checked
+    }
+    return
+  }
+
+  if (name === 'HAvatar') {
+    // HAvatar's Image variant ships a placeholder fill in Figma; the prototype's
+    // actual photo URL is on the <img> element rendered when the consumer
+    // passed an `image` prop. Capture currentSrc/src so the applier can write
+    // it as an ImagePaint after setProperties resolves Type=Image (applier
+    // hook lands in 5.2.G).
+    if (props._imageFill === undefined) {
+      const img = (el as Element).querySelector('img') as HTMLImageElement | null
+      const src = img?.currentSrc || img?.getAttribute('src') || undefined
+      if (src) props._imageFill = src
+    }
+    return
+  }
 }
 
 /**
