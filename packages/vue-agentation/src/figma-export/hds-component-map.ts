@@ -817,16 +817,24 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'text', vueProp: 'description', figmaSlot: '↳ Description' },
       { kind: 'boolean', vueProp: 'dismissible', figmaSlot: 'showCloseButton?' },
       { kind: 'boolean', vueProp: 'resizable', figmaSlot: 'Resizable?' },
+      // info is fully covered by boolean-presence — Figma exposes hasInfo?
+      // BOOLEAN to toggle the info-icon trigger. The Vue string content shows
+      // via runtime hover tooltip (not a Figma surface). MCP-verified
+      // 2026-05-26 on Drawer COMPONENT_SET 26796:61677.
       { kind: 'boolean-presence', vueProp: 'info', figmaSlot: 'hasInfo?' },
-      // info STRING content is intentionally not addressable in Figma — the
-      // `hasInfo?` boolean only renders an info-icon tooltip-trigger; the
-      // string content is shown via runtime hover tooltip, not in static
-      // design. Confirmed with design 2026-05-24.
       // Real SLOT (added 2026-05-24, HDS refactor from INSTANCE_SWAP).
       { kind: 'slot-content', vueProp: '_defaultSlot', slotIdentifier: 'Content Slot#34529:7' },
       // Unmapped Figma cpd (intentional, no Vue counterpart):
       //   show Resize tooltip?#28859:7 — design polish, default true; no Vue prop.
+      //   Type (Inline/Surface) — no Vue counterpart; locked to Inline via defaultVariant.
     ],
+    syntheticProps: {
+      _hasActions: {
+        source: 'named-slot presence: actions',
+        description: 'True when prototype passes content into the named `actions` slot. Drives the outer `hasActions?` BOOLEAN gate (Task 5.5.B propMap row addition pending). Slot content itself is intentionally lossy — the cpd only exposes a boolean gate, not addressable per-action labels/icons. Same pattern as HCopyBox `_hasAdditionalButtons`.',
+      },
+    },
+    notes: 'Per phase-05-audit/HDrawer.md (2026-05-26) + MCP refresh 2026-05-26 (Drawer COMPONENT_SET 26796:61677 drilled fresh). All Vue props resolve through the outer Drawer cpd via bubble-up keys — no nested-instance recursion needed. `info` is fully mapped via boolean-presence (Figma only gates icon visibility; string content is runtime tooltip). `Type` (Inline/Surface) and `show Resize tooltip?` Figma cpd have no Vue counterpart. _hasActions synthetic declared for Task 5.5.B propMap row addition.',
   },
 
   {
