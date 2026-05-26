@@ -850,6 +850,30 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       // `_contentSlot` from `<template #content>` children.
       { kind: 'slot-content', vueProp: '_contentSlot', slotIdentifier: 'Popover Slot#34529:21' },
     ],
+    syntheticProps: {
+      _contentSlot: {
+        source: 'named-slot vnodes: content',
+        description: 'Vue content-slot children captured as slot-content packet for the outer Popover Slot#34529:21 SLOT. The default slot is the trigger and lives outside the popover instance (Phase 8 territory).',
+      },
+    },
+    silentProps: [
+      // Runtime / floating-ui / portal / focus props inherited from
+      // PopperPropsPreTriggered. None have Figma surface.
+      'open', 'trigger', 'delay', 'disableHoverableContent',
+      'forceHoverProviderSafeAreas', 'disabled',
+      'floatingTeleportTo', 'floatingTeleportDisabled', 'floatingTeleportDefer',
+      'floatingClass', 'floatingStyle',
+      'contentAsChild', 'anchor', 'safeAreaDuration', 'transformOrigin',
+      'placement', 'strategy',
+      'autoFocusElement', 'autoFocus', 'disableOutsidePointerEvents', 'disableTransform',
+      'distance', 'skidding',
+      'allowCollisions', 'collisionBoundary', 'collisionPadding',
+      'noShift', 'noFlip', 'prioritizePlacement',
+      'arrowPadding', 'autoAvailableSize', 'matchAnchorSize',
+      'hideWhenDetached', 'updatePositionStrategy', 'trapFocus',
+      'floatingProps', 'contentProps', 'contentClass', 'contentStyle',
+    ],
+    notes: 'Per phase-05-audit/HPopover.md (2026-05-26). Outer cpd is intentionally tiny (Padding + has Caret? + SLOT). Vue surface is mostly inherited PopperPropsPreTriggered — runtime positioning/portal/focus props with no Figma counterpart. Default slot is the trigger (lives outside the popover instance; Phase 8); content slot fills the SLOT.',
   },
 
   {
