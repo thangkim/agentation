@@ -66,6 +66,41 @@ export type ComponentMapEntry = {
   defaultVariant?: Record<string, string>
   /** Empty for default-instance and fallback-only. */
   propMap: PropMapping[]
+  /**
+   * Vue props that carry no Figma visual signal — event handlers, model
+   * binders, runtime-only flags, routing tokens, CSS-only effects. Suppressed
+   * from `MappingHint.unmappedProps` so smart-mode coverage stops warning on
+   * them. The per-component audit doc under
+   * `plans/260523-1700-figma-pipeline-overhaul/phase-05-audit/` is the source
+   * of truth for each entry.
+   */
+  silentProps?: string[]
+  /**
+   * Walker-derived `_<prop>` keys this component consumes via PropMapping.
+   * Declarations only — compute functions live in `walk-dom.ts` (Task 5.2).
+   *
+   * - `source`: human description of how the walker computes the value
+   *   (e.g. "items.length, clamped to [2, 6]").
+   * - `sourceProps`: Vue prop names this synthetic consumes. Each gets
+   *   suppressed from `MappingHint.unmappedProps`. Empty/omitted for
+   *   DOM-only or named-slot-only synthetics (those values never appear on
+   *   the consumer's props object so nothing needs suppression).
+   * - `description`: short note for the walker author / future readers.
+   *
+   * Convention: keys start with `_`. The `_` does NOT encode the source
+   * prop name (audit reality: `_segmentCount` ← `items`, not `segmentCount`).
+   */
+  syntheticProps?: Record<
+    string,
+    { source: string; sourceProps?: string[]; description: string }
+  >
+  /**
+   * Vue props with no Figma cpd entry today; HDS-side design follow-up
+   * needed. Value is the rationale string. Suppressed from `unmappedProps`
+   * but kept distinct from `silent` so the future plugin "gap log" surface
+   * (Task 5.3) can split deferred-HDS-work from genuinely-silent props.
+   */
+  deferredProps?: Record<string, string>
   notes?: string
 }
 
@@ -926,17 +961,24 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
   },
 
   // HBreadcrumb: two nested Button instances ("Up 1 Level Item", "Current
-  // Level Item"). Figma top variant just sets visible item count.
+  // Level Item"). Figma top variant sets visible item count via the
+  // walker-synthetic _itemCount.
   {
     vueName: 'HBreadcrumb',
     figmaKey: '563b6f644b4706a4318f1919770b968e1cc6697a',
     mappingMode: 'full',
     propMap: [
-      // No Vue prop maps to top-level "No. items" — phase 3 / dom-as-truth
-      // emits one entry per visible crumb anyway. Top-level propMap is empty
-      // by design; child elements carry their own button mappings.
+      { kind: 'variant', vueProp: '_itemCount', figmaProperty: 'No. items', values: { '1': '1', '2': '2', '3': '3', '4': '4' } },
     ],
-    notes: 'Per-crumb rendering happens at the DOM emit level; Figma container is left in default state.',
+    silentProps: ['showRoot'],
+    syntheticProps: {
+      _itemCount: {
+        source: 'items.length (clamped to [1, 4])',
+        sourceProps: ['items'],
+        description: 'Visible crumb count, capped at the master variant ceiling. When showRoot=false, the root crumb is hidden — caller can either subtract before passing items, or the synthetic computes from rendered DOM count. Walker compute lands in Task 5.2.',
+      },
+    },
+    notes: 'Per phase-05-audit/HBreadcrumb.md (2026-05-26). Adds _itemCount synthetic → No. items variant; previously empty propMap meant smart-instance always rendered the 1-item master default. Per-crumb label/icon/disabled remain HDS design follow-ups (per-crumb cpd not yet exposed).',
   },
 
   // HTagList moved to FALLBACK_ONLY_ENTRIES (Phase 0 audit): wrapper around
@@ -1340,7 +1382,25 @@ export function findRegisteredMapping(
     }
   }
 
-  const unmappedProps = Object.keys(props).filter((p) => !handledVueProps.has(p))
+  // Suppress classified props so only true "gap" props raise warnings.
+  // - silentProps: no visual signal (events, refs, runtime flags).
+  // - deferredProps: no Figma cpd today; HDS follow-up tracked in the value.
+  // - syntheticProps: walker derives _<prop>; the synthetic record's
+  //   `sourceProps` lists which Vue props feed it (and get suppressed).
+  //   DOM/slot-only synthetics have empty sourceProps — nothing to suppress.
+  const silentSet = new Set(entry.silentProps ?? [])
+  const deferredSet = new Set(Object.keys(entry.deferredProps ?? {}))
+  const syntheticSourceSet = new Set<string>()
+  for (const synth of Object.values(entry.syntheticProps ?? {})) {
+    for (const p of synth.sourceProps ?? []) syntheticSourceSet.add(p)
+  }
+  const unmappedProps = Object.keys(props).filter(
+    (p) =>
+      !handledVueProps.has(p) &&
+      !silentSet.has(p) &&
+      !deferredSet.has(p) &&
+      !syntheticSourceSet.has(p),
+  )
   const coverage: 'full' | 'partial' = unmappedProps.length === 0 ? 'full' : 'partial'
 
   const nestedOverrides = [...nestedByLayer.values()].filter(

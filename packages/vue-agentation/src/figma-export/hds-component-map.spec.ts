@@ -640,3 +640,45 @@ describe('Registry shape', () => {
     }
   })
 })
+
+describe('findRegisteredMapping — Task 5.1 coverage classification', () => {
+  // HBreadcrumb landed silentProps + syntheticProps with the foundation
+  // commit as the test fixture (Tier 5 sneak-peek of the audit doc).
+
+  it('silentProps suppresses showRoot from unmappedProps', () => {
+    const hint = findRegisteredMapping('HBreadcrumb', { showRoot: false })
+    expect(hint).not.toBeNull()
+    expect(hint?.unmappedProps).toEqual([])
+    expect(hint?.coverage).toBe('full')
+  })
+
+  it('syntheticProps.sourceProps suppresses items from unmappedProps', () => {
+    const hint = findRegisteredMapping('HBreadcrumb', { items: [{ label: 'Home' }, { label: 'Reports' }] })
+    expect(hint).not.toBeNull()
+    expect(hint?.unmappedProps).toEqual([])
+    expect(hint?.coverage).toBe('full')
+  })
+
+  it('classified + unclassified props together: only the unclassified prop surfaces', () => {
+    const hint = findRegisteredMapping('HBreadcrumb', {
+      showRoot: false,                          // silent
+      items: [{ label: 'Home' }],               // synthetic source
+      somethingUnknown: 'foo',                  // genuine gap
+    })
+    expect(hint?.unmappedProps).toEqual(['somethingUnknown'])
+    expect(hint?.coverage).toBe('partial')
+  })
+
+  it('existing HButton "loading" still surfaces (gap-still-warns regression)', () => {
+    // Cross-check: the foundation commit must NOT silently widen suppression
+    // for entries without explicit silentProps/syntheticProps/deferredProps.
+    // HButton's audit does not silent-classify `loading` — it stays a gap.
+    const hint = findRegisteredMapping('HButton', {
+      type: 'primary-highlight',
+      label: 'Save',
+      loading: true,
+    })
+    expect(hint?.unmappedProps).toEqual(['loading'])
+    expect(hint?.coverage).toBe('partial')
+  })
+})
