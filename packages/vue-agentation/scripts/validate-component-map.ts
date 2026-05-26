@@ -76,12 +76,30 @@ export function collectComponentMapErrors(): string[] {
           report(`${label}: ${m.kind} mapping on '${m.vueProp}' has empty iconLibraryKeyByName`)
         }
       }
-      if (m.kind === 'nested-variant' || m.kind === 'nested-text' || m.kind === 'nested-icon-swap' || m.kind === 'nested-boolean-presence' || m.kind === 'nested-presence' || m.kind === 'nested-array-payload') {
+      if (m.kind === 'nested-variant' || m.kind === 'nested-text' || m.kind === 'nested-icon-swap' || m.kind === 'nested-boolean-presence' || m.kind === 'nested-presence') {
         if (typeof m.nestedLayerName !== 'string' || m.nestedLayerName.length === 0) {
           report(`${label}: ${m.kind} mapping on '${m.vueProp}' requires non-empty nestedLayerName`)
         }
       }
       if (m.kind === 'nested-array-payload') {
+        // nestedLayerName accepts string OR string[] (per-position unique names).
+        const n = m.nestedLayerName as unknown
+        if (typeof n === 'string') {
+          if (n.length === 0) {
+            report(`${label}: nested-array-payload mapping on '${m.vueProp}' requires non-empty nestedLayerName`)
+          }
+        } else if (Array.isArray(n)) {
+          if (n.length === 0) {
+            report(`${label}: nested-array-payload mapping on '${m.vueProp}' nestedLayerName[] must be non-empty`)
+          }
+          for (let i = 0; i < n.length; i++) {
+            if (typeof n[i] !== 'string' || (n[i] as string).length === 0) {
+              report(`${label}: nested-array-payload mapping on '${m.vueProp}' nestedLayerName[${i}] must be a non-empty string`)
+            }
+          }
+        } else {
+          report(`${label}: nested-array-payload mapping on '${m.vueProp}' nestedLayerName must be string or string[]`)
+        }
         if (typeof m.maxIndex !== 'number' || m.maxIndex <= 0 || !Number.isInteger(m.maxIndex)) {
           report(`${label}: nested-array-payload mapping on '${m.vueProp}' requires positive integer maxIndex`)
         }
@@ -215,8 +233,11 @@ function isValidMapping(m: PropMapping): boolean {
       return typeof m.figmaProperty === 'string' && m.figmaProperty.length > 0
     case 'nested-icon-swap':
       return typeof m.figmaSlot === 'string' && m.figmaSlot.length > 0 && typeof m.iconLibraryKeyByName === 'object'
-    case 'nested-array-payload':
-      return typeof m.nestedLayerName === 'string' && m.nestedLayerName.length > 0 && typeof m.maxIndex === 'number'
+    case 'nested-array-payload': {
+      const n = (m as { nestedLayerName?: unknown }).nestedLayerName
+      const nameOk = (typeof n === 'string' && n.length > 0) || (Array.isArray(n) && n.length > 0)
+      return nameOk && typeof m.maxIndex === 'number'
+    }
     case 'slot-content':
       return typeof m.slotIdentifier === 'string' && m.slotIdentifier.length > 0
     default:

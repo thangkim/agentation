@@ -753,6 +753,62 @@ describe('walkDom — Phase 5 Task 5.2 prop-derived synthetics', () => {
     expect((await walkAndGetProps(toolbar))._hasText).toBe(false)
   })
 
+  it('HFloatingToolbar → _toolbarActionSlots derives per-action Figma payload + visibility gates', async () => {
+    const toolbar = document.createElement('div')
+    document.body.appendChild(toolbar)
+    attachVueInstance(toolbar, 'HFloatingToolbar', {
+      actions: [
+        { type: 'primary-highlight', label: 'Save', icon: 'configuration' },
+        { type: 'tertiary-default', icon: 'pencil' },  // icon-only
+        { type: 'tertiary-default', label: 'Delete' },
+      ],
+    })
+    const props = await walkAndGetProps(toolbar)
+    expect(props._hasButton2).toBe(true)
+    expect(props._hasButton3).toBe(true)
+    expect(props._hasButton4).toBe(false)
+    expect(props._hasButton5).toBe(false)
+    expect(props._hasButton6).toBe(false)
+    const slots = props._toolbarActionSlots as Array<Record<string, unknown>>
+    expect(slots.length).toBe(3)
+    expect(slots[0]).toEqual({
+      variantOverrides: { Type: 'Primary/Highlight' },
+      slotOverrides: {
+        Label: { type: 'text', value: 'Save' },
+        'Icon Left': { type: 'boolean', value: true },
+        '↳ Icon': { type: 'instance-swap', figmaKey: 'e0cc2fa5bd13d697d8ef326f84c6532c41d49d48' },
+      },
+    })
+    expect(slots[1]).toEqual({
+      variantOverrides: { Type: 'Tertiary/Default', 'Icon Only': 'True' },
+      slotOverrides: {
+        'Icon Left': { type: 'boolean', value: true },
+        '↳ Icon': { type: 'instance-swap', figmaKey: '03be8dd38ee64bfbdefa73965d5c5106921b77ff' },
+      },
+    })
+  })
+
+  it('HFloatingToolbar → 7 actions still emit only 6 slots (overflow dropped)', async () => {
+    const toolbar = document.createElement('div')
+    document.body.appendChild(toolbar)
+    attachVueInstance(toolbar, 'HFloatingToolbar', {
+      actions: new Array(7).fill(0).map((_, i) => ({ type: 'tertiary-default', label: `A${i}` })),
+    })
+    const props = await walkAndGetProps(toolbar)
+    expect(props._hasButton6).toBe(true)
+    expect((props._toolbarActionSlots as unknown[]).length).toBe(6)
+  })
+
+  it('HFloatingToolbar → no actions leaves _toolbarActionSlots empty + all gates false', async () => {
+    const toolbar = document.createElement('div')
+    document.body.appendChild(toolbar)
+    attachVueInstance(toolbar, 'HFloatingToolbar', { actions: [] })
+    const props = await walkAndGetProps(toolbar)
+    expect(props._hasButton2).toBe(false)
+    expect(props._hasButton6).toBe(false)
+    expect((props._toolbarActionSlots as unknown[]).length).toBe(0)
+  })
+
   it('HSegmentedControl → _segmentCount clamps items.length to [2, 6]', async () => {
     const ctl = document.createElement('div')
     document.body.appendChild(ctl)

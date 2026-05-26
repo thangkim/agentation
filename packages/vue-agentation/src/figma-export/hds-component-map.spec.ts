@@ -438,6 +438,66 @@ describe('findRegisteredMapping — nested overrides', () => {
     })
   })
 
+  it('HFloatingToolbar threads per-action payload across Button 1..6 (array-of-names mode)', () => {
+    const hint = findRegisteredMapping('HFloatingToolbar', {
+      _hasText: true,
+      _hasButton2: true,
+      _hasButton3: true,
+      _hasButton4: false,
+      _hasButton5: false,
+      _hasButton6: false,
+      _toolbarActionSlots: [
+        { variantOverrides: { Type: 'Primary/Highlight' }, slotOverrides: { Label: { type: 'text', value: 'Save' } } },
+        { variantOverrides: { Type: 'Tertiary/Default' }, slotOverrides: { Label: { type: 'text', value: 'Edit' } } },
+        { variantOverrides: { Type: 'Tertiary/Default', 'Icon Only': 'True' }, slotOverrides: { 'Icon Left': { type: 'boolean', value: true } } },
+      ],
+    })
+    expect(hint?.mode).toBe('full')
+    const buttonEntries = hint!.nestedOverrides!.filter(
+      n => n.layerName.startsWith('Button '),
+    )
+    expect(buttonEntries.length).toBe(3)
+    // Array-of-names mode → no index field on the emitted overrides.
+    expect(buttonEntries[0]).toEqual({
+      layerName: 'Button 1',
+      variantOverrides: { Type: 'Primary/Highlight' },
+      slotOverrides: { Label: { type: 'text', value: 'Save' } },
+    })
+    expect(buttonEntries[1].layerName).toBe('Button 2')
+    expect(buttonEntries[2].layerName).toBe('Button 3')
+    expect(buttonEntries[2].variantOverrides).toEqual({ Type: 'Tertiary/Default', 'Icon Only': 'True' })
+
+    // Inner-group BOOLEAN gates wired into one merged override on the
+    // `_Floating toolbar / Button group` layer.
+    const groupGate = hint!.nestedOverrides!.find(
+      n => n.layerName === '_Floating toolbar / Button group',
+    )
+    expect(groupGate?.slotOverrides).toEqual({
+      'Button 2': { type: 'boolean', value: true },
+      'Button 3': { type: 'boolean', value: true },
+      'Button 4': { type: 'boolean', value: false },
+      'Button 5': { type: 'boolean', value: false },
+      'Button 6': { type: 'boolean', value: false },
+    })
+  })
+
+  it('HFloatingToolbar clamps _toolbarActionSlots at 6 (overflow dropped)', () => {
+    const slots = new Array(9).fill(0).map((_, i) => ({
+      variantOverrides: { Type: 'Tertiary/Default' },
+      slotOverrides: { Label: { type: 'text', value: `A${i}` } },
+    }))
+    const hint = findRegisteredMapping('HFloatingToolbar', {
+      _toolbarActionSlots: slots,
+    })
+    const buttonEntries = hint!.nestedOverrides!.filter(
+      n => n.layerName.startsWith('Button '),
+    )
+    expect(buttonEntries.length).toBe(6)
+    expect(buttonEntries.map(n => n.layerName)).toEqual([
+      'Button 1', 'Button 2', 'Button 3', 'Button 4', 'Button 5', 'Button 6',
+    ])
+  })
+
   it('HCollapsibleSection with no buttons leaves Button overrides empty', () => {
     const hint = findRegisteredMapping('HCollapsibleSection', {
       modelValue: true,

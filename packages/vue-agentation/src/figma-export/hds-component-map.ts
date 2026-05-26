@@ -244,18 +244,26 @@ type NestedIconSwapMapping = {
 }
 
 /**
- * Per-position fan-out into nested INSTANCEs that share a layer name. The
- * resolver reads `props[vueProp]` as an array of per-item payloads
+ * Per-position fan-out into nested INSTANCEs. The resolver reads
+ * `props[vueProp]` as an array of per-item payloads
  * `{ variantOverrides?, slotOverrides? }` (same shape as `NestedOverride`
  * minus `layerName` / `index`) and emits one `NestedOverride` per occupied
- * position with `index: i` so the plugin's 5.8.A primitive targets the N-th
- * descendant.
+ * position.
  *
- * Surplus array entries (beyond `maxIndex`) are dropped; empty payloads emit
- * nothing — the baked default at that position shows through. Used for
- * always-visible array components whose outer cpd doesn't expose per-position
- * controls (HAvatarGroup; future 5.8.C HFloatingToolbar / 5.8.D
- * HCollapsibleSection).
+ * Two layer-name modes:
+ *
+ * - `nestedLayerName: string` — All positions share the same layer name;
+ *   the resolver disambiguates via per-position `index: i` (Task 5.8.A
+ *   primitive). Used when the master repeats a single layer name N times
+ *   (HAvatarGroup `Avatar`, HCollapsibleSection `Button`).
+ *
+ * - `nestedLayerName: string[]` — One unique layer name per position; no
+ *   index is emitted (each name resolves to one instance via plain
+ *   `findAll(name === X)`). Used when the master gives each position a
+ *   distinct name (HFloatingToolbar `Button 1` … `Button 6`).
+ *
+ * Surplus array entries (beyond `maxIndex`) are dropped; empty payloads
+ * emit nothing — the baked default at that position shows through.
  *
  * Convention: `vueProp` is a walker synthetic (`_<name>`) so all
  * Vue → Figma value derivation lives in the walker; the registry only
@@ -264,7 +272,7 @@ type NestedIconSwapMapping = {
 type NestedArrayPayloadMapping = {
   kind: 'nested-array-payload'
   vueProp: string
-  nestedLayerName: string
+  nestedLayerName: string | string[]
   maxIndex: number
 }
 
@@ -1243,6 +1251,24 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'boolean', vueProp: 'closeable', figmaSlot: 'Closeable?' },
       // Walker-synthetic has Text? gate (Task 5.2.A — actions.some(a => a.label)).
       { kind: 'variant', vueProp: '_hasText', figmaProperty: 'has Text?', values: BOOL_VARIANT_VALUES },
+      // Per-action threading (Task 5.8.C). The first button group exposes 6
+      // baked Button INSTANCEs named 'Button 1' … 'Button 6' (verified
+      // 2026-05-26 via use_figma). Button 1 is always visible; Buttons 2-6
+      // are gated by BOOLEAN cpd on the inner '_Floating toolbar / Button
+      // group' instance. Walker emits per-position payloads in
+      // _toolbarActionSlots; nested-array-payload uses the array-of-names
+      // mode (no index since each layer name is unique).
+      { kind: 'nested-boolean-presence', vueProp: '_hasButton2', nestedLayerName: '_Floating toolbar / Button group', figmaSlot: 'Button 2' },
+      { kind: 'nested-boolean-presence', vueProp: '_hasButton3', nestedLayerName: '_Floating toolbar / Button group', figmaSlot: 'Button 3' },
+      { kind: 'nested-boolean-presence', vueProp: '_hasButton4', nestedLayerName: '_Floating toolbar / Button group', figmaSlot: 'Button 4' },
+      { kind: 'nested-boolean-presence', vueProp: '_hasButton5', nestedLayerName: '_Floating toolbar / Button group', figmaSlot: 'Button 5' },
+      { kind: 'nested-boolean-presence', vueProp: '_hasButton6', nestedLayerName: '_Floating toolbar / Button group', figmaSlot: 'Button 6' },
+      {
+        kind: 'nested-array-payload',
+        vueProp: '_toolbarActionSlots',
+        nestedLayerName: ['Button 1', 'Button 2', 'Button 3', 'Button 4', 'Button 5', 'Button 6'],
+        maxIndex: 6,
+      },
     ],
     syntheticProps: {
       _hasText: {
@@ -1250,12 +1276,22 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
         sourceProps: ['actions'],
         description: 'True iff any action in the actions array carries a non-empty label. Drives the outer `has Text?` VARIANT.',
       },
+      _hasButton2: { source: 'actions.filter(Boolean).length >= 2', sourceProps: [], description: 'Drives the Button group `Button 2` BOOLEAN gate.' },
+      _hasButton3: { source: 'actions.filter(Boolean).length >= 3', sourceProps: [], description: 'Drives the Button group `Button 3` BOOLEAN gate.' },
+      _hasButton4: { source: 'actions.filter(Boolean).length >= 4', sourceProps: [], description: 'Drives the Button group `Button 4` BOOLEAN gate.' },
+      _hasButton5: { source: 'actions.filter(Boolean).length >= 5', sourceProps: [], description: 'Drives the Button group `Button 5` BOOLEAN gate.' },
+      _hasButton6: { source: 'actions.filter(Boolean).length >= 6', sourceProps: [], description: 'Drives the Button group `Button 6` BOOLEAN gate.' },
+      _toolbarActionSlots: {
+        source: 'actions[i] → per-position { variantOverrides, slotOverrides } resolved to Figma cpd shape',
+        sourceProps: [],
+        description: 'Per-position payload for the 6 baked Button INSTANCEs (Button 1..Button 6). Walker resolves Type via BUTTON_TYPE_VALUES, icons via HDS_ICON_LIBRARY (+ HDS_ICON_NAME_ALIASES), and State from active/disabled. Clamped at 6 positions; the 2nd group (overflow) is not threaded.',
+      },
     },
     silentProps: ['position'],
     deferredProps: {
-      'actions[i].*': 'Task 5.8 per-item array iteration. Inner _Floating toolbar / Button group exposes button2..button6 BOOLEAN visibility on the group, plus each Button N is a nested HButton instance with its own Label/Icon cpd (data-node-id prefix `I...;...` confirms instance overrides). Per-action label/icon/state threadable via walker setProperties on each Button N once 5.8 lands.',
+      'actions[6+] (overflow)': 'Past the first 6 actions, Vue can pass more but the only render path is the secondary `_Floating toolbar / Button group` (2nd: Button 1, 2nd: Button 2 + Separator) — currently not threaded. Future work: surface the outer `2nd button group?#28339:44` BOOLEAN gate and add a separate _toolbarOverflowSlots payload targeting `2nd: Button 1` / `2nd: Button 2`.',
     },
-    notes: 'Per phase-05-audit/HFloatingToolbar.md (2026-05-26) + MCP refresh 2026-05-26 (FloatingToolbarButtonGroup drill on node 27358:75584). _hasText synthetic gates outer `has Text?` variant. `↖ Text has right icon?` and `2nd button group?` BOOLEANs have no Vue counterpart — left at defaults. Per-action threading is Task 5.8 work, not an HDS gap (inner Button N instances expose full HButton cpd).',
+    notes: 'Per phase-05-audit/HFloatingToolbar.md (refreshed 2026-05-26). Outer cpd verified via use_figma on COMPONENT_SET 27358:75831. First button group exposes per-button BOOLEAN visibility on the inner instance (cc1754f8dd5cd695601140d4d7e786648c50624a). Per-action threading uses nested-array-payload in array-of-names mode against `Button 1`..`Button 6`. `↖ Text has right icon?` BOOLEAN has no Vue counterpart — left at default. 2nd group (overflow) deferred.',
   },
 
   // ---- Navigation --------------------------------------------------------
@@ -2003,7 +2039,14 @@ export function findRegisteredMapping(
       }
       case 'nested-array-payload': {
         if (!Array.isArray(value)) break
-        const limit = Math.min(value.length, mapping.maxIndex)
+        const layerNames = mapping.nestedLayerName
+        const namesIsArray = Array.isArray(layerNames)
+        // In array-of-names mode, maxIndex is intersected with the names array
+        // length so a too-short names array can't blow past its end.
+        const effectiveMax = namesIsArray
+          ? Math.min(mapping.maxIndex, (layerNames as string[]).length)
+          : mapping.maxIndex
+        const limit = Math.min(value.length, effectiveMax)
         for (let i = 0; i < limit; i++) {
           const item = value[i] as
             | { variantOverrides?: Record<string, string>; slotOverrides?: Record<string, SlotOverride> }
@@ -2015,10 +2058,15 @@ export function findRegisteredMapping(
           const hasVariants = vo && Object.keys(vo).length > 0
           const hasSlots = so && Object.keys(so).length > 0
           if (!hasVariants && !hasSlots) continue
-          const entryOut: NestedOverride = {
-            layerName: mapping.nestedLayerName,
-            index: i,
-          }
+          const layerNameForI = namesIsArray
+            ? (layerNames as string[])[i]
+            : (layerNames as string)
+          // `effectiveMax` clamps `i` to `nestedLayerNames.length` in array
+          // mode, so indexing is safe — but TS's noUncheckedIndexedAccess
+          // can't see that. Guard explicitly.
+          if (typeof layerNameForI !== 'string' || layerNameForI.length === 0) continue
+          const entryOut: NestedOverride = { layerName: layerNameForI }
+          if (!namesIsArray) entryOut.index = i
           if (hasVariants) entryOut.variantOverrides = { ...vo }
           if (hasSlots) entryOut.slotOverrides = { ...so }
           nestedArrayEntries.push(entryOut)

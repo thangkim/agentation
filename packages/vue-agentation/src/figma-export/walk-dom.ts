@@ -951,6 +951,67 @@ function applyDomDerivedSynthetics(
 }
 
 /**
+ * Resolve a ButtonProps-shaped Vue object into a Figma-cpd payload for the
+ * `nested-array-payload` mapping kind. Shared by HCollapsibleSection's
+ * `_headerButtonSlots` (Task 5.8.D) and HFloatingToolbar's
+ * `_toolbarActionSlots` (Task 5.8.C) — both render baked HButton INSTANCEs
+ * whose cpd surface is the same Button componentSet.
+ *
+ * Returns a payload with pre-resolved Figma variant strings (Type via
+ * BUTTON_TYPE_VALUES, Theme via Light/Dark casing, State via
+ * active/disabled, Icon Only when label absent + icon present) and slot
+ * overrides with icon keys pre-resolved through HDS_ICON_LIBRARY (with
+ * HDS_ICON_NAME_ALIASES bridging).
+ */
+function resolveButtonPropsToFigmaPayload(
+  b: Record<string, unknown>,
+): { variantOverrides: Record<string, string>; slotOverrides: Record<string, unknown> } {
+  const variantOverrides: Record<string, string> = {}
+  const slotOverrides: Record<string, unknown> = {}
+
+  const labelStr = typeof b.label === 'string' ? (b.label as string) : ''
+  if (labelStr.length > 0) {
+    slotOverrides['Label'] = { type: 'text', value: labelStr }
+  }
+
+  const iconName = typeof b.icon === 'string' ? (b.icon as string) : ''
+  if (iconName.length > 0) {
+    slotOverrides['Icon Left'] = { type: 'boolean', value: true }
+    const resolved = HDS_ICON_NAME_ALIASES[iconName] ?? iconName
+    const iconKey = HDS_ICON_LIBRARY[resolved]
+    if (iconKey) slotOverrides['↳ Icon'] = { type: 'instance-swap', figmaKey: iconKey }
+  }
+
+  const iconRightName = typeof b.iconRight === 'string' ? (b.iconRight as string) : ''
+  if (iconRightName.length > 0) {
+    slotOverrides['Icon Right'] = { type: 'boolean', value: true }
+    const resolved = HDS_ICON_NAME_ALIASES[iconRightName] ?? iconRightName
+    const iconKey = HDS_ICON_LIBRARY[resolved]
+    if (iconKey) slotOverrides['↳ Icon Right'] = { type: 'instance-swap', figmaKey: iconKey }
+  }
+
+  if (typeof b.shortcut === 'string' && (b.shortcut as string).length > 0) {
+    slotOverrides['hasShortcut?'] = { type: 'boolean', value: true }
+  }
+
+  const typeStr = typeof b.type === 'string' ? (b.type as string) : null
+  if (typeStr) {
+    variantOverrides['Type'] = BUTTON_TYPE_VALUES[typeStr] ?? typeStr
+  }
+  if (typeof b.size === 'string') variantOverrides['Size'] = b.size as string
+  if (typeof b.theme === 'string') {
+    variantOverrides['Theme'] = b.theme === 'dark' ? 'Dark' : 'Light'
+  }
+  if (b.disabled === true) variantOverrides['State'] = 'Disabled'
+  else if (b.active === true) variantOverrides['State'] = 'Active'
+  if (labelStr.length === 0 && iconName.length > 0) {
+    variantOverrides['Icon Only'] = 'True'
+  }
+
+  return { variantOverrides, slotOverrides }
+}
+
+/**
  * Phase 5 Task 5.2 — synthetic props computed purely from `entry.props`.
  * Mutates `props` in place; emits `_<prop>` keys consumed by the registry.
  * Side-effect free re. DOM/parent/slot context (those live in their own
@@ -1009,11 +1070,38 @@ function applyPropDerivedSynthetics(
   }
 
   if (name === 'HFloatingToolbar') {
-    // _hasText: any action.label present → True. Drives outer `has Text?` VARIANT.
+    // First button group has 6 baked Button INSTANCEs named 'Button 1' …
+    // 'Button 6'. Button 1 is always visible; Buttons 2–6 are gated by
+    // BOOLEAN cpd on the inner '_Floating toolbar / Button group'
+    // instance (Button 2#28339:58 … Button 6#28339:25). Verified 2026-05-26
+    // via use_figma on COMPONENT_SET 27358:75831 + group set
+    // cc1754f8dd5cd695601140d4d7e786648c50624a.
+    //
+    // The 2nd group (2nd: Button 1, 2nd: Button 2 + Separator) is not
+    // threaded here — out of scope for 5.8.C; future overflow handler.
     const actions = props.actions
     props._hasText = Array.isArray(actions) && actions.some(
       a => a && typeof a === 'object' && Boolean((a as { label?: unknown }).label),
     )
+    if (Array.isArray(actions)) {
+      const occupied = actions.filter(
+        (a) => a != null && typeof a === 'object',
+      ) as Array<Record<string, unknown>>
+      const MAX_TOOLBAR_ACTIONS = 6
+      // Visibility gates for Buttons 2–6 (Button 1 always shows).
+      props._hasButton2 = occupied.length >= 2
+      props._hasButton3 = occupied.length >= 3
+      props._hasButton4 = occupied.length >= 4
+      props._hasButton5 = occupied.length >= 5
+      props._hasButton6 = occupied.length >= 6
+
+      const slots: Array<ReturnType<typeof resolveButtonPropsToFigmaPayload>> = []
+      const limit = Math.min(occupied.length, MAX_TOOLBAR_ACTIONS)
+      for (let i = 0; i < limit; i++) {
+        slots.push(resolveButtonPropsToFigmaPayload(occupied[i]))
+      }
+      props._toolbarActionSlots = slots
+    }
     return
   }
 
@@ -1104,59 +1192,10 @@ function applyPropDerivedSynthetics(
       props._hasRightButton = occupied.length >= 2
 
       const MAX_HEADER_BUTTONS = 2
-      const slots: Array<{
-        variantOverrides: Record<string, string>
-        slotOverrides: Record<string, unknown>
-      }> = []
+      const slots: Array<ReturnType<typeof resolveButtonPropsToFigmaPayload>> = []
       const limit = Math.min(occupied.length, MAX_HEADER_BUTTONS)
       for (let i = 0; i < limit; i++) {
-        const b = occupied[i]
-        const variantOverrides: Record<string, string> = {}
-        const slotOverrides: Record<string, unknown> = {}
-
-        const labelStr = typeof b.label === 'string' ? (b.label as string) : ''
-        if (labelStr.length > 0) {
-          slotOverrides['Label'] = { type: 'text', value: labelStr }
-        }
-
-        const iconName = typeof b.icon === 'string' ? (b.icon as string) : ''
-        if (iconName.length > 0) {
-          slotOverrides['Icon Left'] = { type: 'boolean', value: true }
-          const resolved = HDS_ICON_NAME_ALIASES[iconName] ?? iconName
-          const iconKey = HDS_ICON_LIBRARY[resolved]
-          if (iconKey) slotOverrides['↳ Icon'] = { type: 'instance-swap', figmaKey: iconKey }
-        }
-
-        const iconRightName = typeof b.iconRight === 'string' ? (b.iconRight as string) : ''
-        if (iconRightName.length > 0) {
-          slotOverrides['Icon Right'] = { type: 'boolean', value: true }
-          const resolved = HDS_ICON_NAME_ALIASES[iconRightName] ?? iconRightName
-          const iconKey = HDS_ICON_LIBRARY[resolved]
-          if (iconKey) slotOverrides['↳ Icon Right'] = { type: 'instance-swap', figmaKey: iconKey }
-        }
-
-        if (typeof b.shortcut === 'string' && (b.shortcut as string).length > 0) {
-          slotOverrides['hasShortcut?'] = { type: 'boolean', value: true }
-        }
-
-        const typeStr = typeof b.type === 'string' ? (b.type as string) : null
-        if (typeStr) {
-          variantOverrides['Type'] = BUTTON_TYPE_VALUES[typeStr] ?? typeStr
-        }
-        if (typeof b.size === 'string') variantOverrides['Size'] = b.size as string
-        if (typeof b.theme === 'string') {
-          variantOverrides['Theme'] = b.theme === 'dark' ? 'Dark' : 'Light'
-        }
-        if (b.disabled === true) variantOverrides['State'] = 'Disabled'
-        else if (b.active === true) variantOverrides['State'] = 'Active'
-        // Icon Only when label absent + icon present (matches HButton's
-        // `unified` semantics; Vue's `unified` prop is a hint, the visual
-        // contract is "no label").
-        if (labelStr.length === 0 && iconName.length > 0) {
-          variantOverrides['Icon Only'] = 'True'
-        }
-
-        slots.push({ variantOverrides, slotOverrides })
+        slots.push(resolveButtonPropsToFigmaPayload(occupied[i]))
       }
       props._headerButtonSlots = slots
     }
