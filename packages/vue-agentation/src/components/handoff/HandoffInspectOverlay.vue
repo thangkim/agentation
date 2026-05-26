@@ -168,13 +168,24 @@ const hoverStyle = computed(() => rectToStyle(hoverPreviewRect.value))
 
 // ---------------------------------------------------------------------------
 // Spec card positioning — viewport-aware placement via computeSpecCardPlacement.
-//   - cardEl: bound to the card div for ResizeObserver measurement
-//   - cardNaturalSize: tracked card width/height, drives flip + clamp math
-//   - viewportTick: bumped on window resize so cardStyle recomputes
+//
+// CRITICAL: width stays FIXED at CARD_WIDTH; the measured natural size is
+// used ONLY to decide placement (which side fits, whether to flip). We do
+// NOT apply the measured width/height back as inline styles — combined with
+// border-box + overflow-y:auto scrollbar that creates a feedback loop where
+// each ResizeObserver measurement is slightly smaller than the previously
+// set width, shrinking the card to zero over a few frames.
+//
+// We use offsetWidth/offsetHeight (border-box, no transform scaling) for
+// the natural-size measurement so the placement math sees the actual
+// rendered box, not the content-box (which would be smaller than the set
+// width when Tailwind's preflight applies border-box universally).
 // ---------------------------------------------------------------------------
 
+const CARD_WIDTH = 320
+
 const cardEl = ref<HTMLDivElement | null>(null)
-const cardNaturalSize = ref({ width: 320, height: 400 })
+const cardNaturalSize = ref({ width: CARD_WIDTH, height: 400 })
 const viewportTick = ref(0)
 
 let cardResizeObserver: ResizeObserver | null = null
@@ -182,10 +193,15 @@ let cardResizeObserver: ResizeObserver | null = null
 watch(cardEl, (el, _old, onCleanup) => {
   if (!el || typeof ResizeObserver === 'undefined') return
   cardResizeObserver?.disconnect()
-  cardResizeObserver = new ResizeObserver((entries) => {
-    for (const entry of entries) {
-      const { width, height } = entry.contentRect
-      cardNaturalSize.value = { width: Math.round(width), height: Math.round(height) }
+  cardResizeObserver = new ResizeObserver(() => {
+    // Read offsetWidth/offsetHeight (border-box) rather than entry.contentRect
+    // (content-box) so the measured natural size reflects the rendered outer
+    // box. The value drives placement decisions only — it is never written
+    // back to the card's inline style.
+    if (!el) return
+    cardNaturalSize.value = {
+      width: el.offsetWidth || CARD_WIDTH,
+      height: el.offsetHeight || 400,
     }
   })
   cardResizeObserver.observe(el)
@@ -218,12 +234,18 @@ const cardStyle = computed(() => {
     cardNaturalSize.value,
   )
 
+  // Cap maxHeight at viewport (not the measured natural height) so the card
+  // grows freely to fit its content up to that ceiling. Applying the
+  // measured height back as maxHeight would clamp the card to whatever it
+  // happened to be on the previous frame, preventing growth.
+  const viewportMaxHeight = Math.max(120, viewport.height - 16)
+
   return {
     position: 'fixed' as const,
     left: `${placement.left}px`,
     top: `${placement.top}px`,
-    width: `${placement.width}px`,
-    maxHeight: `${placement.maxHeight}px`,
+    width: `${CARD_WIDTH}px`,
+    maxHeight: `${viewportMaxHeight}px`,
     zIndex: '100001',
   }
 })
