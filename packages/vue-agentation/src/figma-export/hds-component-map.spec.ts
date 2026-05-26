@@ -868,6 +868,19 @@ describe('findRegisteredMapping — TreeNode (Task 5.5.B synthetics)', () => {
     const hint = findRegisteredMapping('TreeNode', { _showVerticalLine: true })
     expect(hint?.slotOverrides?.['show Vertical line']).toEqual({ type: 'boolean', value: true })
   })
+
+  it('_icon writes both ↳ Icon (Collapsed cpd) and ↳ Icon Expanded (Expanded cpd) for variant-aware swap', () => {
+    const hint = findRegisteredMapping('TreeNode', { _icon: 'add' })
+    // HDS_ICON_LIBRARY['add'] = '49e94b9c3387c7e393d2ca37062b36fb59127b7e'
+    expect(hint?.slotOverrides?.['↳ Icon']).toEqual({
+      type: 'instance-swap',
+      figmaKey: '49e94b9c3387c7e393d2ca37062b36fb59127b7e',
+    })
+    expect(hint?.slotOverrides?.['↳ Icon Expanded']).toEqual({
+      type: 'instance-swap',
+      figmaKey: '49e94b9c3387c7e393d2ca37062b36fb59127b7e',
+    })
+  })
 })
 
 describe('Registry shape', () => {

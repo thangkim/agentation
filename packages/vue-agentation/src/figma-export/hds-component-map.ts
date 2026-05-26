@@ -1643,13 +1643,17 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       // Leaf rows whose tree-manager siblings include a parent need the
       // empty 16px chevron slot for column alignment.
       { kind: 'boolean-presence', vueProp: '_hasEmptyGap', figmaSlot: 'has empty gap?' },
-      // Row label + icon (HDS update 2026-05-26): outer Tree cpd now exposes
-      // `Item name#34721:41` TEXT and `↳ Icon#34721:0` INSTANCE_SWAP. The
-      // previous Checkbox.Label nested-text wiring set hidden text (Checkbox
-      // sublayer is hidden by default; the visible row text is the bound
-      // "Tree item" TEXT node). MCP-verified.
+      // Row label + icon (HDS update 2026-05-26): outer Tree cpd exposes
+      // `Item name#34721:41` TEXT and a PAIR of INSTANCE_SWAPs — `↳ Icon`
+      // (bound to the Collapsed variant's `folder` sublayer) and
+      // `↳ Icon Expanded` (added 2026-05-27, bound to the Expanded variant's
+      // `folder-open` sublayer). Two cpd entries because each variant binds
+      // its own sublayer; emitting both is idempotent — the one whose
+      // sublayer exists in the resolved variant applies, the other no-ops
+      // gracefully (the plugin's "no nested instance bound" path).
       { kind: 'text', vueProp: '_label', figmaSlot: 'Item name' },
       { kind: 'icon-swap', vueProp: '_icon', figmaSlot: '↳ Icon', iconLibraryKeyByName: HDS_ICON_LIBRARY },
+      { kind: 'icon-swap', vueProp: '_icon', figmaSlot: '↳ Icon Expanded', iconLibraryKeyByName: HDS_ICON_LIBRARY },
       // Description has no outer cpd surface — stays on the nested Checkbox.
       // Only visible when show Checkbox=true; otherwise the override is a no-op.
       { kind: 'nested-text', vueProp: '_description', nestedLayerName: 'Checkbox', figmaSlot: 'Description' },
