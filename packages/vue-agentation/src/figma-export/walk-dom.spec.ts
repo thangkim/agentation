@@ -898,6 +898,38 @@ describe('walkDom — Phase 5 Task 5.2 prop-derived synthetics', () => {
     expect(props._secondaryButtonLabel).toBe('Learn more')
   })
 
+  it('HShortcut → _shortcutText pulls from default-slot text', async () => {
+    const sc = document.createElement('div')
+    document.body.appendChild(sc)
+    const instance: any = {
+      type: { __name: 'HShortcut', name: 'HShortcut' },
+      vnode: { props: { theme: 'Dark' }, el: sc },
+      slots: { default: () => [{ children: '⌘K' }] },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(sc as any).__vueParentComponent = instance
+    expect((await walkAndGetProps(sc))._shortcutText).toBe('⌘K')
+  })
+
+  it('HHeroBanner → _descriptionText pulls from default-slot text (NOT title)', async () => {
+    const hb = document.createElement('div')
+    document.body.appendChild(hb)
+    const instance: any = {
+      type: { __name: 'HHeroBanner', name: 'HHeroBanner' },
+      vnode: { props: { title: 'Welcome' }, el: hb },
+      slots: { default: () => [{ children: 'Get started with our platform' }] },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(hb as any).__vueParentComponent = instance
+    const props = await walkAndGetProps(hb)
+    expect(props.title).toBe('Welcome')
+    expect(props._descriptionText).toBe('Get started with our platform')
+  })
+
   it('HPopoverOnboarding → _leftButtonLabel / _rightButtonLabel handles both forms', async () => {
     const pop = document.createElement('div')
     document.body.appendChild(pop)

@@ -601,13 +601,24 @@ function enrichPropsWithSlotText(
   // Default-slot text fallback for components whose label is passed via slot
   // instead of a prop (e.g. `<HButton>Save</HButton>`).
   if (entry.slotText) {
-    const registryEntry = HDS_COMPONENT_MAP.find(
-      e => e.vueName === entry.name && e.mappingMode === 'full',
-    )
-    if (registryEntry) {
-      const textMapping = registryEntry.propMap.find(m => m.kind === 'text')
-      if (textMapping && props[textMapping.vueProp] === undefined) {
-        props[textMapping.vueProp] = entry.slotText
+    // Component-specific default-slot synthetics — capture before the generic
+    // "first text mapping" fallback so the right registry row gets the value.
+    // HShortcut emits _shortcutText for the outer Shortcut TEXT cpd.
+    // HHeroBanner has NO `description` Vue prop; default-slot text drives
+    // both hasDescription? gate and ↳ Description TEXT via _descriptionText.
+    if (entry.name === 'HShortcut') {
+      if (props._shortcutText === undefined) props._shortcutText = entry.slotText
+    } else if (entry.name === 'HHeroBanner') {
+      if (props._descriptionText === undefined) props._descriptionText = entry.slotText
+    } else {
+      const registryEntry = HDS_COMPONENT_MAP.find(
+        e => e.vueName === entry.name && e.mappingMode === 'full',
+      )
+      if (registryEntry) {
+        const textMapping = registryEntry.propMap.find(m => m.kind === 'text')
+        if (textMapping && props[textMapping.vueProp] === undefined) {
+          props[textMapping.vueProp] = entry.slotText
+        }
       }
     }
   }
