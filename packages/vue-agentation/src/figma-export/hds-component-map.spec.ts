@@ -167,6 +167,38 @@ describe('findRegisteredMapping — stretchPolicy (Phase 5 Task 5.6)', () => {
   })
 })
 
+describe('findRegisteredMapping — global silent props (dataTest* hooks)', () => {
+  it('does not flag dataTestcase as an unmapped gap on a full-mode component', () => {
+    const hint = findRegisteredMapping('HButton', {
+      type: 'primary-highlight',
+      label: 'Save',
+      dataTestcase: 'save-btn',
+    })
+    expect(hint?.unmappedProps ?? []).not.toContain('dataTestcase')
+    // type + label map; dataTestcase is globally silent → full coverage.
+    expect(hint?.coverage).toBe('full')
+  })
+
+  it('suppresses any dataTest* casing variant by prefix', () => {
+    const hint = findRegisteredMapping('HButton', {
+      type: 'primary-highlight',
+      label: 'Save',
+      dataTestId: 'x',
+      dataTestCase: 'y',
+    })
+    const unmapped = hint?.unmappedProps ?? []
+    expect(unmapped).not.toContain('dataTestId')
+    expect(unmapped).not.toContain('dataTestCase')
+  })
+
+  it('filters dataTest* from default-instance unmappedProps too', () => {
+    const hint = findRegisteredMapping('HCopyButton', { content: 'copy me', dataTestcase: 'cb' })
+    expect(hint?.mode).toBe('default-instance')
+    expect(hint?.unmappedProps ?? []).not.toContain('dataTestcase')
+    expect(hint?.unmappedProps ?? []).toContain('content')
+  })
+})
+
 describe('findRegisteredMapping — HSwitch/HCheckbox (boolean → variant)', () => {
   it('HSwitch maps modelValue=true to isChecked? = True', () => {
     const hint = findRegisteredMapping('HSwitch', { modelValue: true, label: 'Dark mode' })

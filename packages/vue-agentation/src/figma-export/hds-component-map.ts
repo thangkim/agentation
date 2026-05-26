@@ -1929,6 +1929,23 @@ const VUE_NAME_ALIASES: Record<string, string> = {
   Badge: 'HBadge',
 }
 
+// Props that carry no Figma visual signal on ANY component — test hooks and
+// tooling attributes present across the whole HDS surface. Filtered globally
+// so each of the ~45 registry entries doesn't have to re-declare them in its
+// own `silentProps`. Applied in addition to the per-entry silent / deferred /
+// synthetic sets when computing `unmappedProps`.
+const GLOBAL_SILENT_PROPS = new Set<string>([
+  // `dataTestcase` / `dataTestId` are testing hooks HDS exposes on virtually
+  // every component; they never map to a Figma property.
+])
+
+function isGloballySilent(prop: string): boolean {
+  // Any `dataTest*` variant (dataTestcase, dataTestId, dataTestCase) is a
+  // test hook with no visual role — match by prefix so we don't have to
+  // enumerate every casing.
+  return GLOBAL_SILENT_PROPS.has(prop) || /^dataTest/i.test(prop)
+}
+
 export function findRegisteredMapping(
   componentName: string,
   props: Record<string, unknown>,
@@ -1943,7 +1960,7 @@ export function findRegisteredMapping(
       figmaKey: entry.figmaKey,
       mode: 'default-instance',
       coverage: 'partial',
-      unmappedProps: Object.keys(props),
+      unmappedProps: Object.keys(props).filter((p) => !isGloballySilent(p)),
     }
     if (entry.stretchPolicy) hint.stretchPolicy = entry.stretchPolicy
     return hint
@@ -2148,7 +2165,8 @@ export function findRegisteredMapping(
       !handledVueProps.has(p) &&
       !silentSet.has(p) &&
       !deferredSet.has(p) &&
-      !syntheticSourceSet.has(p),
+      !syntheticSourceSet.has(p) &&
+      !isGloballySilent(p),
   )
   const coverage: 'full' | 'partial' = unmappedProps.length === 0 ? 'full' : 'partial'
 
