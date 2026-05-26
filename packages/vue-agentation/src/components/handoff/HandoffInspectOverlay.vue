@@ -17,10 +17,11 @@
 // use-live-element-tracking, so scrolling and layout shifts keep them aligned.
 // =============================================================================
 
-import { ref, computed, watch, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, onUnmounted } from 'vue'
 import type { InspectState } from '../../composables/use-inspect-mode'
 import { register } from '../../measurement/composables/use-live-element-tracking'
 import type { Rect } from '../../measurement/types'
+import { computeSpecCardPlacement } from '../../utils/spec-card-placement'
 import HandoffSpecCard from './HandoffSpecCard.vue'
 import HandoffBandsOverlay from './HandoffBandsOverlay.vue'
 import FloatingAnchoredMenu from '../FloatingAnchoredMenu.vue'
@@ -166,35 +167,63 @@ const lockedStyle = computed(() => rectToStyle(lockedRect.value))
 const hoverStyle = computed(() => rectToStyle(hoverPreviewRect.value))
 
 // ---------------------------------------------------------------------------
-// Spec card positioning — anchored next to the locked rect, with flip logic.
+// Spec card positioning — viewport-aware placement via computeSpecCardPlacement.
+//   - cardEl: bound to the card div for ResizeObserver measurement
+//   - cardNaturalSize: tracked card width/height, drives flip + clamp math
+//   - viewportTick: bumped on window resize so cardStyle recomputes
 // ---------------------------------------------------------------------------
 
-const CARD_WIDTH = 320
-const CARD_OFFSET = 12
+const cardEl = ref<HTMLDivElement | null>(null)
+const cardNaturalSize = ref({ width: 320, height: 400 })
+const viewportTick = ref(0)
+
+let cardResizeObserver: ResizeObserver | null = null
+
+watch(cardEl, (el, _old, onCleanup) => {
+  if (!el || typeof ResizeObserver === 'undefined') return
+  cardResizeObserver?.disconnect()
+  cardResizeObserver = new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      const { width, height } = entry.contentRect
+      cardNaturalSize.value = { width: Math.round(width), height: Math.round(height) }
+    }
+  })
+  cardResizeObserver.observe(el)
+  onCleanup(() => { cardResizeObserver?.disconnect(); cardResizeObserver = null })
+})
+
+function onViewportResize() { viewportTick.value++ }
+onMounted(() => {
+  if (typeof window !== 'undefined') window.addEventListener('resize', onViewportResize)
+})
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') window.removeEventListener('resize', onViewportResize)
+  cardResizeObserver?.disconnect()
+})
 
 const cardStyle = computed(() => {
+  // Touch viewportTick so resize listener re-triggers the computed.
+  void viewportTick.value
   const r = lockedRect.value
   if (!r) return { display: 'none' as const }
 
-  const vw = typeof window !== 'undefined' ? window.innerWidth : 1024
-  const vh = typeof window !== 'undefined' ? window.innerHeight : 768
-
-  // Prefer right of the element; flip to the left if overflowing
-  let left = r.left + r.width + CARD_OFFSET
-  if (left + CARD_WIDTH > vw - 8) {
-    left = r.left - CARD_WIDTH - CARD_OFFSET
+  const viewport = {
+    width: typeof window !== 'undefined' ? window.innerWidth : 1024,
+    height: typeof window !== 'undefined' ? window.innerHeight : 768,
   }
-  left = Math.max(8, left)
 
-  // Top-align to the element; clamp inside viewport
-  const top = Math.max(8, Math.min(r.top, vh - 80))
+  const placement = computeSpecCardPlacement(
+    { left: r.left, top: r.top, width: r.width, height: r.height },
+    viewport,
+    cardNaturalSize.value,
+  )
 
   return {
     position: 'fixed' as const,
-    left: `${left}px`,
-    top: `${top}px`,
-    width: `${CARD_WIDTH}px`,
-    maxHeight: `${vh - 16}px`,
+    left: `${placement.left}px`,
+    top: `${placement.top}px`,
+    width: `${placement.width}px`,
+    maxHeight: `${placement.maxHeight}px`,
     zIndex: '100001',
   }
 })
@@ -234,6 +263,7 @@ const cardStyle = computed(() => {
       <!-- Spec card popup -->
       <div
         v-if="context && lockedRect"
+        ref="cardEl"
         class="inspect-card"
         data-agentation-root
         :style="cardStyle"
