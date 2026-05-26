@@ -1255,7 +1255,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     propMap: [
       { kind: 'slot-content', vueProp: '_defaultSlot', slotIdentifier: 'Content Slot#34529:73' },
     ],
-    notes: 'Open-state wrapper around HSelectOption children — slot-fill via Figma Menu Container.',
+    silentProps: ['menuContext', 'menuHolder', 'inline'],
+    notes: 'Per phase-05-audit/HSelectOptions.md (2026-05-26). Open-state wrapper around HSelectOption children — slot-fill via Figma Menu Container. Single-SLOT cpd; all 3 Vue props are runtime/context-binding (silent). Shares figmaKey with HDropdownOptions and HDropdown (same Menu Container component); child-option type discriminates at walker level.',
   },
   {
     vueName: 'HDropdownOptions',
@@ -1264,7 +1265,11 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     propMap: [
       { kind: 'slot-content', vueProp: '_defaultSlot', slotIdentifier: 'Content Slot#34529:73' },
     ],
-    notes: 'Open-state wrapper around HDropdownOptionDefault children — slot-fill via Figma Menu Container.',
+    silentProps: ['maxHeight'],
+    deferredProps: {
+      options: 'Task 8.6 / 5.8 per-item array iteration synthesis. Walker emits HDropdownOptionDefault / Group / Divider / Render children from options[]. Mirrors HDropdown.options threading.',
+    },
+    notes: 'Per phase-05-audit/HDropdownOptions.md (2026-05-26). Open-state wrapper around HDropdownOptionDefault children — slot-fill via Figma Menu Container. Shared figmaKey with HSelectOptions and HDropdown.',
   },
 
   // HDropdown wrapper — Vue HDropdown takes `options: DropdownOption[]` as a
@@ -1283,7 +1288,26 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     propMap: [
       { kind: 'slot-content', vueProp: '_defaultSlot', slotIdentifier: 'Content Slot#34529:73' },
     ],
-    notes: 'Vue HDropdown options come from `options[]` prop, not DOM children. Walker (Phase 8 Task 8.6) synthesises HDropdownOptionDefault children from the options array. Until then, capturing a closed HDropdown produces an empty Menu Container; capturing an open one works via the separate HDropdownOptions Vue component already in the open popover DOM.',
+    silentProps: [
+      'keyField', 'labelField', 'maxHeight',
+      'open',
+      'trigger', 'delay', 'disableHoverableContent', 'forceHoverProviderSafeAreas', 'disabled',
+      'floatingTeleportTo', 'floatingTeleportDisabled', 'floatingTeleportDefer',
+      'floatingClass', 'floatingStyle',
+      'anchor', 'safeAreaDuration', 'transformOrigin',
+      'placement', 'strategy',
+      'autoFocusElement', 'autoFocus', 'disableOutsidePointerEvents', 'disableTransform',
+      'distance', 'skidding',
+      'allowCollisions', 'collisionBoundary', 'collisionPadding',
+      'noShift', 'noFlip', 'prioritizePlacement',
+      'arrow', 'arrowPadding', 'autoAvailableSize', 'matchAnchorSize',
+      'hideWhenDetached', 'updatePositionStrategy', 'trapFocus',
+      'floatingProps', 'contentProps', 'contentClass', 'contentStyle',
+    ],
+    deferredProps: {
+      options: 'Task 8.6 / 5.8 per-item array iteration. Walker synthesises HDropdownOptionDefault / Group / Divider / Render children from options[] based on option.type. Until then, capturing a closed HDropdown produces an empty Menu Container; open-state works via the separate HDropdownOptions Vue component in the live DOM.',
+    },
+    notes: 'Per phase-05-audit/HDropdown.md (2026-05-26). Maps to Menu Container (shared figmaKey with HSelectOptions and HDropdownOptions). Vue HDropdown takes options[] as a prop (not DOM children) — Phase 8 / Task 5.8 synthesises one Figma per-option instance per visible item. Default slot IS the trigger element — today the walker SEALS mapped components, so the trigger is lost (Phase 8 portal-handling captures trigger + menu as paired frames). Inherited PopperProps surface is all silent. audit-output.json 2026-05-24 snapshot mislabels per-option cpd as vueComponent="HDropdown"; correct dump lives under MenuContainer.',
   },
 
   // HSelectOption — per-option component rendered inside HSelectOptions when
