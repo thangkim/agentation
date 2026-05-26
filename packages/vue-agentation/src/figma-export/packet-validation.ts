@@ -139,8 +139,18 @@ function validateMapping(input: unknown, nodeId: string): ValidationResult {
     if (!isDict(input.instanceSize)) {
       return fail(`node ${nodeId}: mapping.instanceSize must be an object`)
     }
-    if (typeof input.instanceSize.w !== 'number' || typeof input.instanceSize.h !== 'number') {
-      return fail(`node ${nodeId}: mapping.instanceSize.{w,h} must be numbers`)
+    // Per-axis optional: omit an axis to keep the master's intrinsic size on
+    // that axis (Menu Container sets only `w`; HIcon sets both). When set,
+    // each axis must be a positive number — undefined means "skip this axis".
+    const { w, h } = input.instanceSize
+    if (w !== undefined && typeof w !== 'number') {
+      return fail(`node ${nodeId}: mapping.instanceSize.w must be a number when set`)
+    }
+    if (h !== undefined && typeof h !== 'number') {
+      return fail(`node ${nodeId}: mapping.instanceSize.h must be a number when set`)
+    }
+    if (w === undefined && h === undefined) {
+      return fail(`node ${nodeId}: mapping.instanceSize requires at least one of w/h`)
     }
   }
   if (input.nestedOverrides !== undefined) {

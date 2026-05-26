@@ -705,7 +705,7 @@ function enrichPropsWithSlotText(
   // it expects; the walker derives them here from `entry.props`, the captured
   // DOM, or the resolved slot vnodes. Pure prop-derivation lives in this
   // function; DOM/slot/parent-propagation synthetics live alongside.
-  applyPropDerivedSynthetics(entry.name, props)
+  applyPropDerivedSynthetics(entry.name, props, entry.instance)
   applyDomDerivedSynthetics(entry.name, props, el)
   applySlotDerivedSynthetics(entry.name, props, entry.instance)
   applyParentPropagationSynthetics(entry.name, props, entry.instance, el)
@@ -758,6 +758,15 @@ function applyParentPropagationSynthetics(
     if (props._state === undefined && el && typeof (el as Element).getAttribute === 'function') {
       const ds = (el as Element).getAttribute('data-state')
       if (typeof ds === 'string' && ds.length > 0) props._state = ds
+    }
+    // Fallback: HSelectOption emits its visual state as class names
+    // (`selected`, `focused`) and as Vue props (`selected`, `focused`), not
+    // via data-state. `disabled` is owned by a separate registry row, so we
+    // leave it alone here. SELECT_OPTION_STATE_VALUES maps:
+    //   selected → 'Selected', focused (keyboard nav highlight) → 'Hovered'.
+    if (props._state === undefined) {
+      if (props.selected === true) props._state = 'selected'
+      else if (props.focused === true) props._state = 'hovered'
     }
     const parent = findParentInstance(instance, HSELECT_PARENT_NAMES)
     if (!parent) return
@@ -1058,6 +1067,7 @@ function resolveButtonPropsToFigmaPayload(
 function applyPropDerivedSynthetics(
   name: string,
   props: Record<string, unknown>,
+  instance?: unknown,
 ): void {
   if (name === 'HTag') {
     // borderStyle='dashed' → _isDashed=true. Other styles (solid/dotted/double/
@@ -1381,7 +1391,16 @@ function applyPropDerivedSynthetics(
     // passed option lives in `node.rawNode`. Promote rawNode fields to top-
     // level for the registry's label/description/icon/shortcut/disabled rows,
     // and derive parent/submenu indicators.
-    const node = props.node
+    //
+    // The prop serializer in component-detection.ts strips class instances
+    // (proto !== Object.prototype), so `props.node` is undefined here for the
+    // common case where HSelect renders rows from its options[] (each option
+    // arrives wrapped in a SelectTmNode class instance). Read live from
+    // `instance.vnode.props.node` as a fallback — that's the same channel
+    // applyParentPropagationSynthetics already uses for `_isChecked`.
+    const vnodeNode = (instance as { vnode?: { props?: Record<string, unknown> } } | null)
+      ?.vnode?.props?.node
+    const node = props.node ?? vnodeNode
     const rawOption = (() => {
       if (!node || typeof node !== 'object') return undefined
       const raw = (node as { rawNode?: unknown }).rawNode
@@ -2038,6 +2057,15 @@ async function walkNode(
   // but a real swap in Figma. Master owns the chrome; drop the tokens here.
   if (tokens && mapping?.figmaKey === MENU_CONTAINER_FIGMA_KEY) {
     tokens = undefined
+  }
+  // The Menu Container's master is authored at a fixed default width, but
+  // the live popper sizes itself to its anchor (Select trigger / Dropdown
+  // trigger width). Carry the captured WIDTH through `instanceSize` so the
+  // plugin calls `inst.resize(...)` after creation. Height intentionally
+  // omitted — it must keep HUG so the slot's row stack drives it; setting
+  // `h` here would lock the container short or tall regardless of content.
+  if (mapping?.figmaKey === MENU_CONTAINER_FIGMA_KEY && !mapping.instanceSize) {
+    mapping.instanceSize = { w: nodeRect.w }
   }
   // Build the mapped-instances set we pass to children. Only seed it from the
   // parent set if a mapping was actually attached here (no need to extend

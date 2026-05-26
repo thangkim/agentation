@@ -255,8 +255,13 @@ export type MappingHint = {
  * component has no Figma `Size` variant but the source-side Vue prop
  * controls visual dimensions (HIcon `size="md"` → 16×16, `size="lg"` → 20×20).
  * The plugin calls `inst.resize(w, h)` after the instance is created.
+ *
+ * Per-axis optionality: omit an axis to keep the master's intrinsic
+ * dimension on that axis. Menu Container (HSelectOptions / HDropdownOptions /
+ * HDropdown) overrides only `w` — its height is driven by the row stack
+ * inside the slot and must remain HUG.
  */
-export type InstanceSize = { w: number; h: number }
+export type InstanceSize = { w?: number; h?: number }
 
 export type NestedOverride = {
   /**
