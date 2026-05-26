@@ -437,7 +437,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     figmaKey: '__icon_by_name__',
     mappingMode: 'full',
     propMap: [],
-    notes: 'Sentinel figmaKey — `name` prop drives icon import via HDS_ICON_LIBRARY (444 entries).',
+    silentProps: ['spin', 'border'],
+    notes: 'Sentinel figmaKey — `name` prop drives icon import via HDS_ICON_LIBRARY (444 entries). spin/border are CSS-only effects. Per phase-05-audit/HIcon.md (2026-05-26).',
   },
 
   // ---- Feedback ----------------------------------------------------------
@@ -500,7 +501,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'boolean-presence', vueProp: 'iconRight', figmaSlot: 'Right icon?' },
       { kind: 'presence', vueProp: 'disabled', figmaProperty: 'State', trueValue: 'Disabled', falseValue: 'Default' },
     ],
-    notes: '"Primar/Warning" preserves the Figma source typo.',
+    silentProps: ['size', 'as', 'asDiv', 'to', 'href', 'target', 'rel'],
+    notes: '"Primar/Warning" preserves the Figma source typo. Per phase-05-audit/HBadge.md (2026-05-26): size silent (no Size variant on master); as/asDiv/to/href/target/rel are HTML render-as / routing tokens.',
   },
 
   {
@@ -518,7 +520,19 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'presence', vueProp: 'rootTag', figmaProperty: 'Nested tag?', trueValue: 'True', falseValue: 'False' },
       { kind: 'text', vueProp: 'rootTag', figmaSlot: 'Nested group' },
     ],
-    notes: 'Hex `theme` values (e.g. "#8B5CF6") fall through the translator and trip partial coverage.',
+    silentProps: ['maxWidthInRem'],
+    syntheticProps: {
+      _isDashed: {
+        source: 'borderStyle',
+        sourceProps: ['borderStyle'],
+        description: "True iff borderStyle === 'dashed'. Drives the Dashed border? variant.",
+      },
+    },
+    deferredProps: {
+      rootIcon: 'HDS: no cpd surface for nested-tag left icon.',
+      rootIconRight: 'HDS: no cpd surface for nested-tag right icon.',
+    },
+    notes: 'Hex `theme` values (e.g. "#8B5CF6") fall through the translator and trip partial coverage. Per phase-05-audit/HTag.md (2026-05-26): _isDashed walker synthetic drives the new Dashed border? variant (compute lands in Task 5.2); maxWidthInRem is CSS-only; rootIcon/rootIconRight need HDS cpd.',
   },
 
   {
@@ -534,7 +548,11 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       // Vue components pass `image` for photo (no Figma variant for that).
       { kind: 'presence', vueProp: 'initials', figmaProperty: 'Type', trueValue: 'Text', falseValue: 'Text' },
     ],
-    notes: 'Image-backed avatars (`image` prop) have no Figma variant counterpart — fall through to partial coverage.',
+    silentProps: ['name', 'tag', 'href', 'target', 'to', 'replace'],
+    deferredProps: {
+      image: 'HDS: no Image variant on Type axis — only Text and Icon. Image-backed avatars fall through to partial coverage.',
+    },
+    notes: 'Image-backed avatars (`image` prop) have no Figma variant counterpart — fall through to partial coverage. Per phase-05-audit/HAvatar.md (2026-05-26): name/tag/href/target/to/replace are HTML render-as / routing tokens. `initials` falseValue bug fix and TEXT-cpd gap deferred to Track C / 5.5.B (overlap with existing propMap row).',
   },
 
   // ---- Input & control ---------------------------------------------------
