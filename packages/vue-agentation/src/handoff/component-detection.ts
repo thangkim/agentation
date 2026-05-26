@@ -246,6 +246,14 @@ export function detectComponent(
   const instance = getInstance(element)
   if (!instance) return undefined
 
+  // Only claim an instance when `element` is one of its rendered roots — i.e.
+  // not interior to the component's template. Without this, every clickable
+  // descendant resolves to its owner component (Vue sets __vueParentComponent
+  // on every rendered element), so the breadcrumb's "fall back to DOM
+  // identity" branch is dead code and child-vs-parent clicks both show the
+  // parent name.
+  if (!isInstanceRenderedRootOf(instance, element)) return undefined
+
   // Prefer the chain's user-meaningful name (filtered via getVueComponentChain's
   // skip lists). Fall back to the instance's own name ONLY if it's not a
   // framework internal — otherwise we'd surface BaseTransition / Teleport /
@@ -446,23 +454,21 @@ function collectVnodeRoots(vnode: any, out: Set<Element>): void {
     return
   }
   // A real DOM element terminates this branch as far as RAW DOM descent goes —
-  // we add it to the root set and do NOT recurse into raw element children
+  // we add it to the root set. We do NOT add raw element CHILDREN to the set
   // (template-internal divs like HModal's header band / body wrapper / footer
   // band; recursing into them would re-attach the parent component to every
   // descendant, the failure mode the walk-dom.spec.ts:366 test guards
-  // against). However, we DO recurse into any *component* vnode that sits
-  // among this element's vnode children, because nested components own
-  // their own DOM rect and count as separate rendered roots of this same
-  // instance (e.g. HModal's overlay div WRAPS Modal.Content — the panel
-  // is a Component nested inside the overlay's children, not a Teleport
-  // sibling, but it's still one of HModal's outermost rendered rects).
+  // against). But we DO drill THROUGH raw element children looking for
+  // nested component vnodes — without that, HDS templates that wrap their
+  // main content in plain DOM before nesting a child component (TreeNode →
+  // div → div → TreeNodeContent; HSelect → div → trigger; many more) stop
+  // discovering the inner component's rendered root, which breaks the chain
+  // walk and reverts to fallback-clone rendering in Figma.
   if (vnode.el instanceof Element) {
     out.add(vnode.el)
     if (Array.isArray(vnode.children)) {
       for (const c of vnode.children) {
-        if (c && (c.component || (c.type && (c.type as any).__isTeleport === true))) {
-          collectVnodeRoots(c, out)
-        }
+        collectNestedComponentRoots(c, out)
       }
     }
     return
@@ -480,5 +486,42 @@ function collectVnodeRoots(vnode: any, out: Set<Element>): void {
   // root semantics as Teleport — pick them all up, don't stop at the first.
   if (Array.isArray(vnode.children)) {
     for (const c of vnode.children) collectVnodeRoots(c, out)
+  }
+}
+
+// Walks vnode descendants looking for COMPONENT-rooted DOM elements only.
+// Intermediate plain-DOM children are traversed but NOT added to `out`, so
+// the parent's rendered-roots set stays {own outer DOM ∪ nested-component
+// roots} — template-internal wrapper divs do NOT enter the set, preserving
+// the HModal-bleed guard. Stops a branch at the first component root added,
+// so deeply-nested grandchildren inside a child component's own subtree are
+// not re-claimed by the outer parent.
+function collectNestedComponentRoots(vnode: any, out: Set<Element>): void {
+  if (!vnode) return
+  // Found a component — capture its rendered root(s) via the same predicate
+  // and STOP this branch (do not recurse into its template-internal DOM).
+  if (vnode.component) {
+    if (vnode.component.subTree) {
+      collectVnodeRoots(vnode.component.subTree, out)
+    }
+    return
+  }
+  // Teleport — its children render at the target; descend looking for
+  // components without claiming the source anchor.
+  if (vnode.type && (vnode.type as any).__isTeleport === true) {
+    const kids = Array.isArray(vnode.children) ? vnode.children : []
+    for (const c of kids) collectNestedComponentRoots(c, out)
+    return
+  }
+  // Plain DOM element — DO NOT add to `out`; traverse its children only.
+  if (vnode.el instanceof Element) {
+    if (Array.isArray(vnode.children)) {
+      for (const c of vnode.children) collectNestedComponentRoots(c, out)
+    }
+    return
+  }
+  // Fragment / array children.
+  if (Array.isArray(vnode.children)) {
+    for (const c of vnode.children) collectNestedComponentRoots(c, out)
   }
 }
