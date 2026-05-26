@@ -941,9 +941,9 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     ],
     syntheticProps: {
       _hasFooter: {
-        source: 'noFooter (inverted: !noFooter)',
+        source: 'noFooter inverted (bare-attribute aware: noFooter === true || noFooter === "")',
         sourceProps: ['noFooter'],
-        description: 'Figma exposes Footer visibility as a BOOLEAN slot (Footer#23449:23, defaultValue=true). Vue inverts the sense via `noFooter`. Walker emits `_hasFooter = noFooter !== true` so the kind:boolean row sets the slot directly. MCP-verified 2026-05-26 against COMPONENT_SET 23449:72277.',
+        description: 'Figma exposes Footer visibility as a BOOLEAN slot (Footer#23449:23, defaultValue=true). Vue inverts the sense via `noFooter`. Walker emits `_hasFooter = !(noFooter === true || noFooter === "")` — the bare boolean attribute `<HModal noFooter>` serializes to "" and must read as no-footer, otherwise Figma renders its footer chrome on a footerless modal. MCP-verified 2026-05-26 against COMPONENT_SET 23449:72277.',
       },
       _hasDescription: {
         source: 'description (presence: non-empty string)',

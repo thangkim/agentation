@@ -1272,6 +1272,25 @@ describe('walkDom — Phase 5 Task 5.2 prop-derived synthetics', () => {
     expect((await walkAndGetProps(objForm))._buttonLabel).toBe('Edit')
   })
 
+  it('HModal → _hasFooter treats bare noFooter ("") and true as no-footer', async () => {
+    // <HModal noFooter> serializes noFooter as '' — must read as "no footer".
+    const bare = document.createElement('div')
+    document.body.appendChild(bare)
+    attachVueInstance(bare, 'HModal', { size: 'md', noFooter: '' })
+    expect((await walkAndGetProps(bare))._hasFooter).toBe(false)
+
+    const explicitTrue = document.createElement('div')
+    document.body.appendChild(explicitTrue)
+    attachVueInstance(explicitTrue, 'HModal', { size: 'md', noFooter: true })
+    expect((await walkAndGetProps(explicitTrue))._hasFooter).toBe(false)
+
+    // Default (prop absent) → footer shown.
+    const def = document.createElement('div')
+    document.body.appendChild(def)
+    attachVueInstance(def, 'HModal', { size: 'md' })
+    expect((await walkAndGetProps(def))._hasFooter).toBe(true)
+  })
+
   it('HShortcut → _shortcutText pulls from default-slot text', async () => {
     const sc = document.createElement('div')
     document.body.appendChild(sc)

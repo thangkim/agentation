@@ -1092,9 +1092,13 @@ function applyPropDerivedSynthetics(
   if (name === 'HModal') {
     // Figma's outer Modal cpd exposes Footer as a BOOLEAN slot
     // (Footer#23449:23, defaultValue=true). Vue inverts the sense via
-    // `noFooter`. Always emit a boolean so the slot resolves to the right
-    // value — including when noFooter is undefined (Vue default: footer shown).
-    props._hasFooter = props.noFooter !== true
+    // `noFooter`. `noFooter` is a boolean attribute, so Vue serializes a bare
+    // `<HModal noFooter>` as the empty string '' (meaning true) — treat both
+    // `true` and `''` as "no footer". A strict `!== true` check would read the
+    // bare-attribute '' as "footer shown" and render Figma's footer chrome on
+    // top of a footerless modal. Undefined → footer shown (Vue default).
+    const noFooter = props.noFooter === true || props.noFooter === ''
+    props._hasFooter = !noFooter
     // Nested Header has Description#23449:18 BOOLEAN with defaultValue=true.
     // When Vue omits the description prop, we must explicitly override the
     // slot to false — otherwise the Figma placeholder leaks through.
