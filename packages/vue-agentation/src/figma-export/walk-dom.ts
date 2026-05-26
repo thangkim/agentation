@@ -756,15 +756,23 @@ function applyParentPropagationSynthetics(
 
   if (name === 'TreeNode') {
     const parent = findParentInstance(instance, HTREE_PARENT_NAMES)
-    if (!parent) return
-    const parentProps = (parent.props ?? {}) as Record<string, unknown>
-    if (props._showCheckbox === undefined) {
-      props._showCheckbox = parentProps.checkable === true
+    if (parent) {
+      const parentProps = (parent.props ?? {}) as Record<string, unknown>
+      if (props._showCheckbox === undefined) {
+        props._showCheckbox = parentProps.checkable === true
+      }
+      if (props._showVerticalLine === undefined) {
+        const nestLevelStr = props._nestLevel
+        const nestLevel = typeof nestLevelStr === 'string' ? Number(nestLevelStr) : 0
+        props._showVerticalLine = parentProps.showLine === true && nestLevel > 0
+      }
     }
-    if (props._showVerticalLine === undefined) {
-      const nestLevelStr = props._nestLevel
-      const nestLevel = typeof nestLevelStr === 'string' ? Number(nestLevelStr) : 0
-      props._showVerticalLine = parentProps.showLine === true && nestLevel > 0
+    // _hasEmptyGap: alignment row needs an empty 16px chevron slot when this
+    // node has no children but at least one tree-manager sibling at the same
+    // parent does. Read the live tmNode from vnode.props (the serialized
+    // snapshot loses parent.children at MAX_DEPTH).
+    if (props._hasEmptyGap === undefined) {
+      props._hasEmptyGap = computeHasEmptyGap(props, instance, el)
     }
     return
   }
@@ -773,6 +781,48 @@ function applyParentPropagationSynthetics(
   // synthetic consumes it (e.g. HDropdownOptionDefault _state propagation
   // from parent state machine — currently DOM-derived is enough).
   void HDROPDOWN_PARENT_NAMES
+}
+
+/**
+ * TreeNode `_hasEmptyGap` (Task 5.2.F): emit `true` for a leaf row whose
+ * tree-manager siblings include at least one parent. The chevron column is
+ * 16px; without the gap, leaf labels would shift left and break the visual
+ * column alignment with sibling parent labels.
+ *
+ * Reads the LIVE vnode.props.node — the serialized snapshot loses
+ * tmNode.parent.children past MAX_DEPTH. Falls back to checking the
+ * `.hui-tree-node-content` descendant when the row vnode lacks the node
+ * prop (real HDS TreeNode bound via tree-manager context).
+ */
+function computeHasEmptyGap(
+  props: Record<string, unknown>,
+  instance: unknown,
+  el?: Walkable,
+): boolean {
+  // Self has children? Then no gap needed (the chevron itself takes the slot).
+  if (props._hasChild === true) return false
+
+  let liveNode: any = (instance as { vnode?: { props?: { node?: unknown } } } | null)?.vnode?.props?.node
+  if ((!liveNode || typeof liveNode !== 'object') && el && typeof (el as Element).querySelector === 'function') {
+    const contentEl = (el as Element).querySelector('.hui-tree-node-content') as Element | null
+    if (contentEl) {
+      const inst = (contentEl as unknown as { __vueParentComponent?: { vnode?: { props?: { node?: unknown } } } }).__vueParentComponent
+      liveNode = inst?.vnode?.props?.node
+    }
+  }
+  if (!liveNode || typeof liveNode !== 'object') return false
+
+  const tmNode = (liveNode as { tmNode?: { parent?: { children?: unknown[] } } }).tmNode
+  const parentChildren = tmNode?.parent?.children
+  if (!Array.isArray(parentChildren)) return false
+
+  return parentChildren.some(sib => {
+    if (!sib || typeof sib !== 'object') return false
+    const raw = (sib as { rawNode?: { isLeaf?: boolean; children?: unknown[] } }).rawNode
+    if (!raw) return false
+    if (raw.isLeaf === true) return false
+    return Array.isArray(raw.children) && raw.children.length > 0
+  })
 }
 
 /**
