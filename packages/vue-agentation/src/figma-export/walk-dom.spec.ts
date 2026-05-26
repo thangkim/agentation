@@ -835,6 +835,82 @@ describe('walkDom — Phase 5 Task 5.2 prop-derived synthetics', () => {
     expect((await walkAndGetProps(grp))._avatarSlots).toBeUndefined()
   })
 
+  it('HCollapsibleSection → _hasLeftButton / _hasRightButton + _headerButtonSlots from buttons tuple', async () => {
+    const section = document.createElement('div')
+    document.body.appendChild(section)
+    attachVueInstance(section, 'HCollapsibleSection', {
+      label: 'Section',
+      buttons: [
+        { type: 'primary-highlight', label: 'Save', icon: 'configuration' },
+        { type: 'tertiary-default', icon: 'pencil' }, // icon-only
+      ],
+    })
+    const props = await walkAndGetProps(section)
+    expect(props._hasLeftButton).toBe(true)
+    expect(props._hasRightButton).toBe(true)
+    const slots = props._headerButtonSlots as Array<Record<string, unknown>>
+    expect(slots.length).toBe(2)
+    expect(slots[0]).toEqual({
+      variantOverrides: { Type: 'Primary/Highlight' },
+      slotOverrides: {
+        Label: { type: 'text', value: 'Save' },
+        'Icon Left': { type: 'boolean', value: true },
+        '↳ Icon': { type: 'instance-swap', figmaKey: 'e0cc2fa5bd13d697d8ef326f84c6532c41d49d48' },
+      },
+    })
+    // Icon-only button: no label, so Icon Only=True; pencil icon resolves
+    expect(slots[1]).toEqual({
+      variantOverrides: { Type: 'Tertiary/Default', 'Icon Only': 'True' },
+      slotOverrides: {
+        'Icon Left': { type: 'boolean', value: true },
+        '↳ Icon': { type: 'instance-swap', figmaKey: '03be8dd38ee64bfbdefa73965d5c5106921b77ff' },
+      },
+    })
+  })
+
+  it('HCollapsibleSection → _hasRightButton=false with only one button + clamps tuple length 3 to 2', async () => {
+    const single = document.createElement('div')
+    document.body.appendChild(single)
+    attachVueInstance(single, 'HCollapsibleSection', {
+      buttons: [{ type: 'primary-highlight', label: 'Only' }],
+    })
+    const props1 = await walkAndGetProps(single)
+    expect(props1._hasLeftButton).toBe(true)
+    expect(props1._hasRightButton).toBe(false)
+    expect((props1._headerButtonSlots as unknown[]).length).toBe(1)
+
+    const three = document.createElement('div')
+    document.body.appendChild(three)
+    attachVueInstance(three, 'HCollapsibleSection', {
+      buttons: [
+        { type: 'primary-highlight', label: 'A' },
+        { type: 'tertiary-default', label: 'B' },
+        { type: 'tertiary-default', label: 'C' }, // dropped
+      ],
+    })
+    const props3 = await walkAndGetProps(three)
+    expect((props3._headerButtonSlots as unknown[]).length).toBe(2)
+  })
+
+  it('HCollapsibleSection → buttons absent leaves _headerButtonSlots undefined', async () => {
+    const section = document.createElement('div')
+    document.body.appendChild(section)
+    attachVueInstance(section, 'HCollapsibleSection', { label: 'No buttons' })
+    const props = await walkAndGetProps(section)
+    expect(props._headerButtonSlots).toBeUndefined()
+    expect(props._hasLeftButton).toBeUndefined()
+  })
+
+  it('HCollapsibleSection → empty buttons array sets both gates false', async () => {
+    const section = document.createElement('div')
+    document.body.appendChild(section)
+    attachVueInstance(section, 'HCollapsibleSection', { buttons: [] })
+    const props = await walkAndGetProps(section)
+    expect(props._hasLeftButton).toBe(false)
+    expect(props._hasRightButton).toBe(false)
+    expect((props._headerButtonSlots as unknown[]).length).toBe(0)
+  })
+
   it('HBreadcrumb → _itemCount clamps to [1, 4] and adjusts when showRoot=false', async () => {
     const bc = document.createElement('div')
     document.body.appendChild(bc)

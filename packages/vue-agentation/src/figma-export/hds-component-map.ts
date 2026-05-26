@@ -287,8 +287,11 @@ type SlotContentMapping = {
 
 const BOOL_VARIANT_VALUES: Record<string, string> = { true: 'True', false: 'False' }
 
-/** HButton + HSplitButton — kebab `tier-intent` → title-case `Tier/Intent`. */
-const BUTTON_TYPE_VALUES: Record<string, string> = {
+/** HButton + HSplitButton — kebab `tier-intent` → title-case `Tier/Intent`.
+ *  Exported so the walker can pre-resolve `type` on per-button payloads
+ *  (Task 5.8.D — HCollapsibleSection buttons[]; Task 5.8.C — HFloatingToolbar
+ *  actions[]) without re-implementing the translation table. */
+export const BUTTON_TYPE_VALUES: Record<string, string> = {
   'primary-highlight': 'Primary/Highlight',
   'primary-danger': 'Primary/Danger',
   'primary-warning': 'Primary/Warning',
@@ -1136,15 +1139,40 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       // text? BOOLEAN. Walker writes to the header instance via setProperties.
       { kind: 'nested-text', vueProp: 'labelHelper', nestedLayerName: '_Collapsible section: header', figmaSlot: '↳ Helper text' },
       { kind: 'nested-boolean-presence', vueProp: 'labelHelper', nestedLayerName: '_Collapsible section: header', figmaSlot: 'Title helper text?' },
+      // Header BOOLEAN gates for the 2 baked Button INSTANCEs (Task 5.8.D).
+      // Vue's `buttons` tuple has up to 3 slots; Figma's master only renders
+      // 2 — the 3rd is silently dropped. Walker synthesises _hasLeftButton /
+      // _hasRightButton from buttons.length to flip the cpd visibility gates.
+      { kind: 'nested-boolean-presence', vueProp: '_hasLeftButton', nestedLayerName: '_Collapsible section: header', figmaSlot: 'Left button?' },
+      { kind: 'nested-boolean-presence', vueProp: '_hasRightButton', nestedLayerName: '_Collapsible section: header', figmaSlot: 'Right button?' },
+      // Per-position threading into the 2 baked Button INSTANCEs in the
+      // header's `Button group` FRAME (layer name "Button"). Walker emits
+      // _headerButtonSlots with pre-resolved Figma cpd payloads
+      // (Type/Size/Theme/State variants + Label/Icon Left/Icon Right/Shortcut
+      // slot overrides). The 5.8.A index primitive targets index 0 = left,
+      // index 1 = right.
+      { kind: 'nested-array-payload', vueProp: '_headerButtonSlots', nestedLayerName: 'Button', maxIndex: 2 },
       // Real SLOT for body content (added 2026-05-24, HDS refactor).
       { kind: 'slot-content', vueProp: '_defaultSlot', slotIdentifier: 'Content Slot#34529:44' },
-      // Unmapped: buttons (Vue ButtonProps[] up to 3 — Task 5.8 per-item array
-      // iteration synthesis; header cpd exposes Left button? + Right button? gates).
     ],
-    deferredProps: {
-      buttons: 'Task 5.8 per-item array iteration. Header cpd exposes Left button? + Right button? BOOLEAN gates (and a third position). Vue passes up to 3 ButtonProps but walker does not yet thread per-button label/icon into the nested header instance.',
+    syntheticProps: {
+      _hasLeftButton: {
+        source: 'buttons.filter(Boolean).length >= 1',
+        sourceProps: ['buttons'],
+        description: 'True iff at least one button occupies the buttons tuple. Drives the header `Left button?` BOOLEAN gate.',
+      },
+      _hasRightButton: {
+        source: 'buttons.filter(Boolean).length >= 2',
+        sourceProps: [],
+        description: 'True iff at least two buttons occupy the buttons tuple. Drives the header `Right button?` BOOLEAN gate. (sourceProps reuses buttons via _hasLeftButton so the prop is suppressed once.)',
+      },
+      _headerButtonSlots: {
+        source: 'buttons[i] → per-position { variantOverrides, slotOverrides } resolved to Figma cpd shape',
+        sourceProps: [],
+        description: 'Per-position payload for the 2 baked Button INSTANCEs in the header. Walker resolves Type via BUTTON_TYPE_VALUES, icons via HDS_ICON_LIBRARY (+ HDS_ICON_NAME_ALIASES), and State from active/disabled. Clamped at 2 positions to match the master variant layout; Vue allows 3 but the 3rd is dropped.',
+      },
     },
-    notes: 'Per phase-05-audit/HCollapsibleSection.md (2026-05-26). State variant grew 2→4 (Hovered states added 2026-05-24) — Vue drives Expanded/Collapsed only; Hovered are design-handoff. buttons array threading is Task 5.8 work.',
+    notes: 'Per phase-05-audit/HCollapsibleSection.md (refreshed 2026-05-26). Header cpd verified via use_figma on COMPONENT_SET 33131:11480 + header set d41baa12761b4d73baf54ae451903661871fea2a: 2 button gates (Left button?#31439:5 + Right button?#31439:8) — NOT 3 as the prior comment said. Per-button threading uses the 5.8.A index primitive against `nestedLayerName: "Button"`. State variant grew 2→4 (Hovered states added 2026-05-24) — Vue drives Expanded/Collapsed only.',
   },
 
   {

@@ -393,6 +393,60 @@ describe('findRegisteredMapping — nested overrides', () => {
     expect(indexed.map(n => n.index)).toEqual([0, 1, 2, 3, 4])
   })
 
+  it('HCollapsibleSection threads per-button payload into Button[i] + flips header gates', () => {
+    const hint = findRegisteredMapping('HCollapsibleSection', {
+      modelValue: true,
+      label: 'Pinned',
+      // Pretend the walker already ran:
+      _hasLeftButton: true,
+      _hasRightButton: true,
+      _headerButtonSlots: [
+        {
+          variantOverrides: { Type: 'Primary/Highlight' },
+          slotOverrides: {
+            Label: { type: 'text', value: 'Save' },
+          },
+        },
+        {
+          variantOverrides: { Type: 'Tertiary/Default', 'Icon Only': 'True' },
+          slotOverrides: {
+            'Icon Left': { type: 'boolean', value: true },
+          },
+        },
+      ],
+    })
+    expect(hint?.mode).toBe('full')
+    const headerEntry = hint!.nestedOverrides!.find(
+      n => n.layerName === '_Collapsible section: header',
+    )
+    expect(headerEntry?.slotOverrides?.['Left button?']).toEqual({ type: 'boolean', value: true })
+    expect(headerEntry?.slotOverrides?.['Right button?']).toEqual({ type: 'boolean', value: true })
+
+    const buttons = hint!.nestedOverrides!.filter(n => n.layerName === 'Button')
+    expect(buttons.length).toBe(2)
+    expect(buttons[0]).toEqual({
+      layerName: 'Button',
+      index: 0,
+      variantOverrides: { Type: 'Primary/Highlight' },
+      slotOverrides: { Label: { type: 'text', value: 'Save' } },
+    })
+    expect(buttons[1]).toEqual({
+      layerName: 'Button',
+      index: 1,
+      variantOverrides: { Type: 'Tertiary/Default', 'Icon Only': 'True' },
+      slotOverrides: { 'Icon Left': { type: 'boolean', value: true } },
+    })
+  })
+
+  it('HCollapsibleSection with no buttons leaves Button overrides empty', () => {
+    const hint = findRegisteredMapping('HCollapsibleSection', {
+      modelValue: true,
+      label: 'Pinned',
+    })
+    const buttonEntries = hint?.nestedOverrides?.filter(n => n.layerName === 'Button') ?? []
+    expect(buttonEntries.length).toBe(0)
+  })
+
   it('omits nestedOverrides when no nested PropMapping fires', () => {
     // HButton has no nested mappings — nestedOverrides should be absent.
     const hint = findRegisteredMapping('HButton', { type: 'primary-highlight' })

@@ -14,7 +14,9 @@
 
 import type { FigmaExportNode, ComputedStyles, BoxSides, TokenRef, MappingHint, TextSegment, TextLine, TextLineItem } from './types'
 import { FIGMA_EXPORT_LIMITS } from './limits'
-import { findRegisteredMapping, findSlotContentMappings, HDS_COMPONENT_MAP } from './hds-component-map'
+import { findRegisteredMapping, findSlotContentMappings, HDS_COMPONENT_MAP, BUTTON_TYPE_VALUES } from './hds-component-map'
+import { HDS_ICON_LIBRARY } from './hds-icon-library'
+import { HDS_ICON_NAME_ALIASES } from './hds-icon-name-aliases'
 import { detectComponentChain, type ComponentChainEntry } from '../handoff/component-detection'
 import { recognizeSemanticTokens, recognizeDivideTokens } from '../handoff/design-system-context'
 import { TAILWIND_TO_FIGMA_TOKEN_NAME } from './tailwind-to-figma-token-name'
@@ -1082,6 +1084,81 @@ function applyPropDerivedSynthetics(
       const adjusted = items.length - (props.showRoot === false ? 1 : 0)
       const n = Math.max(1, Math.min(4, adjusted))
       props._itemCount = n.toString()
+    }
+    return
+  }
+
+  if (name === 'HCollapsibleSection') {
+    // Header has 2 baked Button INSTANCEs gated by BOOLEAN cpd
+    // (Left button?#31439:5 + Right button?#31439:8) on the nested
+    // `_Collapsible section: header` instance. Vue ships a tuple of up to 3
+    // ButtonPropsWithOnClick but only the first 2 occupied positions render;
+    // the third is silently dropped to match the master variant layout
+    // (verified 2026-05-26 via use_figma against COMPONENT_SET 33131:11480).
+    const buttons = props.buttons
+    if (Array.isArray(buttons)) {
+      const occupied = buttons.filter(
+        (b) => b != null && typeof b === 'object',
+      ) as Array<Record<string, unknown>>
+      props._hasLeftButton = occupied.length >= 1
+      props._hasRightButton = occupied.length >= 2
+
+      const MAX_HEADER_BUTTONS = 2
+      const slots: Array<{
+        variantOverrides: Record<string, string>
+        slotOverrides: Record<string, unknown>
+      }> = []
+      const limit = Math.min(occupied.length, MAX_HEADER_BUTTONS)
+      for (let i = 0; i < limit; i++) {
+        const b = occupied[i]
+        const variantOverrides: Record<string, string> = {}
+        const slotOverrides: Record<string, unknown> = {}
+
+        const labelStr = typeof b.label === 'string' ? (b.label as string) : ''
+        if (labelStr.length > 0) {
+          slotOverrides['Label'] = { type: 'text', value: labelStr }
+        }
+
+        const iconName = typeof b.icon === 'string' ? (b.icon as string) : ''
+        if (iconName.length > 0) {
+          slotOverrides['Icon Left'] = { type: 'boolean', value: true }
+          const resolved = HDS_ICON_NAME_ALIASES[iconName] ?? iconName
+          const iconKey = HDS_ICON_LIBRARY[resolved]
+          if (iconKey) slotOverrides['↳ Icon'] = { type: 'instance-swap', figmaKey: iconKey }
+        }
+
+        const iconRightName = typeof b.iconRight === 'string' ? (b.iconRight as string) : ''
+        if (iconRightName.length > 0) {
+          slotOverrides['Icon Right'] = { type: 'boolean', value: true }
+          const resolved = HDS_ICON_NAME_ALIASES[iconRightName] ?? iconRightName
+          const iconKey = HDS_ICON_LIBRARY[resolved]
+          if (iconKey) slotOverrides['↳ Icon Right'] = { type: 'instance-swap', figmaKey: iconKey }
+        }
+
+        if (typeof b.shortcut === 'string' && (b.shortcut as string).length > 0) {
+          slotOverrides['hasShortcut?'] = { type: 'boolean', value: true }
+        }
+
+        const typeStr = typeof b.type === 'string' ? (b.type as string) : null
+        if (typeStr) {
+          variantOverrides['Type'] = BUTTON_TYPE_VALUES[typeStr] ?? typeStr
+        }
+        if (typeof b.size === 'string') variantOverrides['Size'] = b.size as string
+        if (typeof b.theme === 'string') {
+          variantOverrides['Theme'] = b.theme === 'dark' ? 'Dark' : 'Light'
+        }
+        if (b.disabled === true) variantOverrides['State'] = 'Disabled'
+        else if (b.active === true) variantOverrides['State'] = 'Active'
+        // Icon Only when label absent + icon present (matches HButton's
+        // `unified` semantics; Vue's `unified` prop is a hint, the visual
+        // contract is "no label").
+        if (labelStr.length === 0 && iconName.length > 0) {
+          variantOverrides['Icon Only'] = 'True'
+        }
+
+        slots.push({ variantOverrides, slotOverrides })
+      }
+      props._headerButtonSlots = slots
     }
     return
   }
