@@ -569,7 +569,14 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'boolean-presence', vueProp: 'description', figmaSlot: 'hasDescription?' },
       { kind: 'text', vueProp: 'description', figmaSlot: 'Description' },
     ],
-    notes: 'Indeterminate state is DOM-only on Vue HCheckbox — phase 3 must derive _isIndeterminate from the input element if needed.',
+    syntheticProps: {
+      _isIndeterminate: {
+        source: 'DOM input.indeterminate (or [aria-checked=mixed])',
+        description: 'Indeterminate state lives on the input DOM, not on Vue props. Walker reads it at capture time (Task 5.2). Drives the isIndeterminate? variant when the propMap row lands in Track C.',
+      },
+    },
+    silentProps: ['name', 'value', 'required'],
+    notes: 'Indeterminate state is DOM-only on Vue HCheckbox — walker synthesises _isIndeterminate from input.indeterminate / aria-checked. Per phase-05-audit/HCheckbox.md (2026-05-26).',
   },
 
   {
@@ -586,6 +593,14 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'boolean-presence', vueProp: 'label', figmaSlot: 'hasLabel?' },
       { kind: 'text', vueProp: 'label', figmaSlot: 'Label' },
     ],
+    syntheticProps: {
+      _isChecked: {
+        source: 'DOM [data-state=checked] / [aria-checked=true]',
+        description: 'Radio "checked" lives on the parent HRadioGroup (modelValue === this.value), not on HRadio. Walker reads the DOM attribute at capture time (Task 5.2).',
+      },
+    },
+    silentProps: ['value'],
+    notes: 'Per phase-05-audit/HRadio.md (2026-05-26). `_isChecked` is a Task 5.2 walker synthetic — until it lands, smart-instanced radios all render as unchecked.',
   },
 
   {
@@ -600,6 +615,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'boolean-presence', vueProp: 'label', figmaSlot: 'hasLabel?' },
       { kind: 'text', vueProp: 'label', figmaSlot: 'Label' },
     ],
+    silentProps: ['name', 'value', 'required'],
+    notes: 'Per phase-05-audit/HSwitch.md (2026-05-26). Bottom Helper Text + hasInfo? Figma cpds have no Vue counterpart — defaults are False, matching Vue render.',
   },
 
   {
@@ -620,6 +637,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'presence', vueProp: 'isInvalid', figmaProperty: 'State', trueValue: 'Error', falseValue: 'Default' },
       { kind: 'presence', vueProp: 'disabled', figmaProperty: 'State', trueValue: 'Disabled', falseValue: 'Default' },
     ],
+    silentProps: ['id', 'containerClass'],
+    notes: 'Per phase-05-audit/HTextInput.md (2026-05-26). Reference-shape full coverage. hasTag?=True is driven by the HTagInput alias entry; HTextInput itself locks at False.',
   },
 
   {
@@ -640,6 +659,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'presence', vueProp: 'isInvalid', figmaProperty: 'State', trueValue: 'Error', falseValue: 'Default' },
       { kind: 'presence', vueProp: 'disabled', figmaProperty: 'State', trueValue: 'Disabled', falseValue: 'Default' },
     ],
+    silentProps: ['id', 'containerClass'],
+    notes: 'Per phase-05-audit/HTextArea.md (2026-05-26). Identical Vue surface + Figma cpd to HTextInput — see that audit for full breakdown. Only difference is the rendered HTML element (`<textarea>` vs `<input>`).',
   },
 
   // HField — form-field layout wrapper. Promoted from fallback-only per
