@@ -526,6 +526,76 @@ describe('findRegisteredMapping — nested overrides', () => {
     const hint = findRegisteredMapping('HButton', { type: 'primary-highlight' })
     expect(hint?.nestedOverrides).toBeUndefined()
   })
+
+  it('HTagList resolves to the Tag List componentKey with full mapping (5.8.G)', () => {
+    const hint = findRegisteredMapping('HTagList', {})
+    expect(hint?.figmaKey).toBe('0718b90cbb8f703b4813e2b177c284ebb3c7a5c8')
+    expect(hint?.mode).toBe('full')
+  })
+
+  it('HTagList threads per-tag payload across #1 Tag..#5 Tag (array-of-names mode)', () => {
+    const hint = findRegisteredMapping('HTagList', {
+      _noTags: '3',
+      _showRemainingCount: false,
+      _tagSlots: [
+        {
+          variantOverrides: { Theme: 'Blue' },
+          slotOverrides: {
+            Text: { type: 'text', value: 'First' },
+            'Closable?': { type: 'boolean', value: true },
+          },
+        },
+        {
+          variantOverrides: { Theme: 'Blue' },
+          slotOverrides: {
+            Text: { type: 'text', value: 'Second' },
+            'Closable?': { type: 'boolean', value: true },
+          },
+        },
+        {
+          variantOverrides: { Theme: 'Blue' },
+          slotOverrides: {
+            Text: { type: 'text', value: 'Third' },
+            'Closable?': { type: 'boolean', value: true },
+          },
+        },
+      ],
+    })
+    expect(hint?.mode).toBe('full')
+    expect(hint?.variantOverrides).toMatchObject({ 'No. Tags': '3' })
+    expect(hint?.slotOverrides?.['showRemainingCount?']).toEqual({ type: 'boolean', value: false })
+    const tagEntries = hint!.nestedOverrides!.filter(n => n.layerName.endsWith(' Tag'))
+    expect(tagEntries.length).toBe(3)
+    // Array-of-names mode → no index field on the emitted overrides.
+    expect(tagEntries[0]).toEqual({
+      layerName: '#1 Tag',
+      variantOverrides: { Theme: 'Blue' },
+      slotOverrides: {
+        Text: { type: 'text', value: 'First' },
+        'Closable?': { type: 'boolean', value: true },
+      },
+    })
+    expect(tagEntries[1].layerName).toBe('#2 Tag')
+    expect(tagEntries[2].layerName).toBe('#3 Tag')
+  })
+
+  it('HTagList clamps _tagSlots at 5 (overflow handled by counter chip)', () => {
+    const slots = new Array(7).fill(0).map((_, i) => ({
+      variantOverrides: { Theme: 'Red' },
+      slotOverrides: { Text: { type: 'text', value: `tag-${i}` } },
+    }))
+    const hint = findRegisteredMapping('HTagList', {
+      _noTags: '5',
+      _showRemainingCount: true,
+      _tagSlots: slots,
+    })
+    const tagEntries = hint!.nestedOverrides!.filter(n => n.layerName.endsWith(' Tag'))
+    expect(tagEntries.length).toBe(5)
+    expect(tagEntries.map(n => n.layerName)).toEqual([
+      '#1 Tag', '#2 Tag', '#3 Tag', '#4 Tag', '#5 Tag',
+    ])
+    expect(hint?.slotOverrides?.['showRemainingCount?']).toEqual({ type: 'boolean', value: true })
+  })
 })
 
 describe('findRegisteredMapping — slot-content (Phase 0 round-2 SLOT refactor)', () => {

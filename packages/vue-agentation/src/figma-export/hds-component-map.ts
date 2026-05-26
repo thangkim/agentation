@@ -337,7 +337,7 @@ const ALERT_TYPE_VALUES: Record<string, string> = {
 
 const LIGHT_DARK_VALUES: Record<string, string> = { light: 'Light', dark: 'Dark' }
 
-const TAG_THEME_VALUES: Record<string, string> = {
+export const TAG_THEME_VALUES: Record<string, string> = {
   green: 'Green', blue: 'Blue', orange: 'Orange', red: 'Red',
   purple: 'Purple', gray: 'Gray', white: 'White',
 }
@@ -1398,11 +1398,6 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     notes: 'Per phase-05-audit/HBreadcrumb.md (2026-05-26). Adds _itemCount synthetic → No. items variant; previously empty propMap meant smart-instance always rendered the 1-item master default. Per-crumb label/icon/disabled remain HDS design follow-ups (per-crumb cpd not yet exposed).',
   },
 
-  // HTagList moved to FALLBACK_ONLY_ENTRIES (Phase 0 audit): wrapper around
-  // child HTag instances. Walker recurses into the DOM children, each child
-  // HTag maps through its own registry entry. No Figma TagList template
-  // captures arbitrary tag-list data faithfully.
-
   // ---- Open-state menu wrappers (HSelect / HDropdown popover bodies) ------
   // Both HSelectOptions and HDropdownOptions map to the SAME Figma "Menu
   // Container" component — a SLOT-bearing wrapper that hosts N option
@@ -1834,8 +1829,40 @@ const DEFAULT_INSTANCE_ENTRIES: ComponentMapEntry[] = [
     notes: 'Per phase-05-audit/HCopyButton.md (2026-05-26). Stays default-instance — outer cpd is `State` VARIANT (Default/Copied) runtime-derived; smart-instance always lands Default. Inner HButton receives type/icon/disabled/btnSize via walker DOM recursion through its own registry entry.',
   },
 
-  // HTable, HTree, HTagList moved to FALLBACK_ONLY_ENTRIES (Phase 0 audit).
-  // HTree's per-row template maps via the new TreeNode entry above.
+  // HTagList: N baked Tag INSTANCEs (`#1 Tag`..`#N Tag`) per `No. Tags` variant
+  // (1-5). Per-position label/theme/closeable thread via _tagSlots walker
+  // synthetic + nested-array-payload (5.8.G). Counter chip text ("+N") is baked
+  // per-variant — no TEXT cpd; deferred HDS follow-up. Outer cpd verified via
+  // use_figma on COMPONENT_SET 26575:227633 (2026-05-27).
+  {
+    vueName: 'HTagList',
+    figmaKey: '0718b90cbb8f703b4813e2b177c284ebb3c7a5c8',
+    mappingMode: 'full',
+    propMap: [
+      { kind: 'variant', vueProp: '_noTags', figmaProperty: 'No. Tags', values: { '1': '1', '2': '2', '3': '3', '4': '4', '5': '5' } },
+      { kind: 'boolean-presence', vueProp: '_showRemainingCount', figmaSlot: 'showRemainingCount?' },
+      { kind: 'nested-array-payload', vueProp: '_tagSlots', nestedLayerName: ['#1 Tag', '#2 Tag', '#3 Tag', '#4 Tag', '#5 Tag'], maxIndex: 5 },
+    ],
+    silentProps: ['getLabel', 'gap', 'minTagSize', 'counterTagSize', 'popover'],
+    syntheticProps: {
+      _noTags: {
+        source: 'modelValue.length clamped to [1,5]',
+        sourceProps: ['modelValue'],
+        description: 'Visible chip slot count, capped at the master variant range. Empty modelValue falls through to master default "1".',
+      },
+      _showRemainingCount: {
+        source: 'modelValue.length > 5',
+        sourceProps: [],
+        description: 'Toggles the trailing "+N" counter chip. True when modelValue overflows the 5-slot visible range. Counter chip text is baked per-variant — see notes.',
+      },
+      _tagSlots: {
+        source: 'modelValue[i] → per-position { variantOverrides: { Theme }, slotOverrides: { Text, Closable? } }',
+        sourceProps: ['closeable', 'theme'],
+        description: 'Per-position payload for the N baked nested Tag instances. Resolves Text from string items in modelValue, Theme from HTagList.theme (TAG_THEME_VALUES), Closable? from HTagList.closeable. Object items leak the master default label until a future synthesizer can invoke user getLabel functions.',
+      },
+    },
+    notes: 'Per phase-05-audit/HTagList.md (refreshed 2026-05-27 with Option B index-primitive resolution). Outer cpd verified via use_figma on COMPONENT_SET 26575:227633: `No. Tags` VARIANT (1-5) + `showRemainingCount?` BOOLEAN. Each variant bakes N nested Tag INSTANCEs with unique layer names `#1 Tag`..`#N Tag`; per-position threading uses `_tagSlots` + nested-array-payload (array-of-names form). Per-chip label threads only for string `modelValue` items — object items with user `getLabel` leak the master default. Counter-chip text ("+N") is baked per-variant (no TEXT cpd) — designers pick the right variant manually until HDS adds a TEXT cpd.',
+  },
 ]
 
 // =============================================================================
@@ -1861,7 +1888,7 @@ const FALLBACK_ONLY_ENTRIES: ComponentMapEntry[] = [
   // their own registry entries (TreeNode, HTag, HDS components in cells).
   { vueName: 'HTree', figmaKey: '', mappingMode: 'fallback-only', propMap: [], notes: 'Wrapper around TreeNode children — TreeNode (no H prefix) maps per-row to the Figma "Tree" component.' },
   { vueName: 'HTable', figmaKey: '', mappingMode: 'fallback-only', propMap: [], notes: 'Fixed-shape Figma template cannot capture arbitrary data; clone the DOM and let each cell\'s HDS components map individually.' },
-  { vueName: 'HTagList', figmaKey: '', mappingMode: 'fallback-only', propMap: [], notes: 'Wrapper around child HTag instances — each HTag maps through its own entry.' },
+  // HTagList promoted to FULL_ENTRIES per phase-05-audit/HTagList.md (5.8.G).
 ]
 
 // =============================================================================

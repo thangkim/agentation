@@ -14,7 +14,7 @@
 
 import type { FigmaExportNode, ComputedStyles, BoxSides, TokenRef, MappingHint, TextSegment, TextLine, TextLineItem } from './types'
 import { FIGMA_EXPORT_LIMITS } from './limits'
-import { findRegisteredMapping, findSlotContentMappings, HDS_COMPONENT_MAP, BUTTON_TYPE_VALUES } from './hds-component-map'
+import { findRegisteredMapping, findSlotContentMappings, HDS_COMPONENT_MAP, BUTTON_TYPE_VALUES, TAG_THEME_VALUES } from './hds-component-map'
 import { HDS_ICON_LIBRARY } from './hds-icon-library'
 import { HDS_ICON_NAME_ALIASES } from './hds-icon-name-aliases'
 import { detectComponentChain, type ComponentChainEntry } from '../handoff/component-detection'
@@ -1172,6 +1172,52 @@ function applyPropDerivedSynthetics(
       const adjusted = items.length - (props.showRoot === false ? 1 : 0)
       const n = Math.max(1, Math.min(4, adjusted))
       props._itemCount = n.toString()
+    }
+    return
+  }
+
+  if (name === 'HTagList') {
+    // Tag List master (COMPONENT_SET 26575:227633) has cpd:
+    //   - `No. Tags` VARIANT: 1..5 (visible chip slot count)
+    //   - `showRemainingCount?` BOOLEAN: gates the trailing "+N" counter chip
+    // Each variant bakes N nested Tag INSTANCEs with unique layer names
+    // `#1 Tag`..`#N Tag` (verified via use_figma 2026-05-27). Each baked Tag
+    // exposes `Text`, `Closable?`, `Theme` cpd so per-position label/theme/
+    // closeable propagate via nested-array-payload (5.8.A index primitive).
+    // Counter chip text ("+N") is baked per-variant — no TEXT cpd; deferred
+    // HDS follow-up.
+    const modelValue = props.modelValue
+    if (Array.isArray(modelValue)) {
+      const MAX_TAG_SLOTS = 5
+      const total = modelValue.length
+      const visible = Math.min(total, MAX_TAG_SLOTS)
+      // Clamp visible to [1,5] for the variant. Empty arrays fall through to
+      // master default '1' rather than emitting an invalid '0'.
+      if (visible >= 1) props._noTags = visible.toString()
+      props._showRemainingCount = total > visible
+
+      const closeable = props.closeable === true
+      const themeKey = typeof props.theme === 'string' ? (props.theme as string) : undefined
+      const themeResolved = themeKey ? TAG_THEME_VALUES[themeKey] : undefined
+
+      const slots: Array<{ variantOverrides: Record<string, string>; slotOverrides: Record<string, unknown> }> = []
+      for (let i = 0; i < visible; i++) {
+        const item = modelValue[i]
+        const variantOverrides: Record<string, string> = {}
+        const slotOverrides: Record<string, unknown> = {}
+        // Per-chip label: only string items are threadable. Object items
+        // (custom T with `getLabel`) leak the master default until a future
+        // synthesizer can safely invoke user functions.
+        if (typeof item === 'string' && item.length > 0) {
+          slotOverrides['Text'] = { type: 'text', value: item }
+        }
+        // Closable? master default across variants is true; always emit so
+        // the slot reflects the Vue prop (default Vue HTagList → false).
+        slotOverrides['Closable?'] = { type: 'boolean', value: closeable }
+        if (themeResolved) variantOverrides['Theme'] = themeResolved
+        slots.push({ variantOverrides, slotOverrides })
+      }
+      props._tagSlots = slots
     }
     return
   }

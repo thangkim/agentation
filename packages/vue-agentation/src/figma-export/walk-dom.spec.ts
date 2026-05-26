@@ -982,6 +982,80 @@ describe('walkDom — Phase 5 Task 5.2 prop-derived synthetics', () => {
     expect((await walkAndGetProps(hidden))._itemCount).toBe('2')
   })
 
+  it('HTagList → _noTags + _tagSlots derives Text/Theme/Closable from props (5.8.G)', async () => {
+    const list = document.createElement('div')
+    document.body.appendChild(list)
+    attachVueInstance(list, 'HTagList', {
+      modelValue: ['First', 'Second', 'Third'],
+      closeable: true,
+      theme: 'blue',
+    })
+    const props = await walkAndGetProps(list)
+    expect(props._noTags).toBe('3')
+    expect(props._showRemainingCount).toBe(false)
+    const slots = props._tagSlots as Array<Record<string, unknown>>
+    expect(slots.length).toBe(3)
+    expect(slots[0]).toEqual({
+      variantOverrides: { Theme: 'Blue' },
+      slotOverrides: {
+        Text: { type: 'text', value: 'First' },
+        'Closable?': { type: 'boolean', value: true },
+      },
+    })
+    expect(slots[1]).toEqual({
+      variantOverrides: { Theme: 'Blue' },
+      slotOverrides: {
+        Text: { type: 'text', value: 'Second' },
+        'Closable?': { type: 'boolean', value: true },
+      },
+    })
+  })
+
+  it('HTagList → clamps _noTags at 5 and flips _showRemainingCount when modelValue overflows', async () => {
+    const list = document.createElement('div')
+    document.body.appendChild(list)
+    attachVueInstance(list, 'HTagList', {
+      modelValue: ['a', 'b', 'c', 'd', 'e', 'f', 'g'],
+      closeable: false,
+      theme: 'red',
+    })
+    const props = await walkAndGetProps(list)
+    expect(props._noTags).toBe('5')
+    expect(props._showRemainingCount).toBe(true)
+    const slots = props._tagSlots as unknown[]
+    expect(slots.length).toBe(5)
+    // First slot reflects closeable=false (must emit explicit override, not
+    // drift to the master default `true`).
+    const first = slots[0] as { slotOverrides: Record<string, { value: unknown }> }
+    expect(first.slotOverrides['Closable?']).toEqual({ type: 'boolean', value: false })
+    expect((first.slotOverrides['Text'] as { value: unknown }).value).toBe('a')
+  })
+
+  it('HTagList → empty modelValue: no _noTags emitted, _showRemainingCount=false', async () => {
+    const list = document.createElement('div')
+    document.body.appendChild(list)
+    attachVueInstance(list, 'HTagList', { modelValue: [] })
+    const props = await walkAndGetProps(list)
+    expect(props._noTags).toBeUndefined()
+    expect(props._showRemainingCount).toBe(false)
+    expect((props._tagSlots as unknown[]).length).toBe(0)
+  })
+
+  it('HTagList → object items omit Text override but still emit Closable? + Theme', async () => {
+    const list = document.createElement('div')
+    document.body.appendChild(list)
+    attachVueInstance(list, 'HTagList', {
+      modelValue: [{ id: 1, name: 'Alpha' }, { id: 2, name: 'Beta' }],
+      closeable: true,
+      theme: 'green',
+    })
+    const props = await walkAndGetProps(list)
+    const slots = props._tagSlots as Array<{ variantOverrides: Record<string, string>; slotOverrides: Record<string, unknown> }>
+    expect(slots[0].variantOverrides).toEqual({ Theme: 'Green' })
+    expect(slots[0].slotOverrides['Text']).toBeUndefined()
+    expect(slots[0].slotOverrides['Closable?']).toEqual({ type: 'boolean', value: true })
+  })
+
   it('HDropdownOptionGroup → _groupLabel pulled from option.label', async () => {
     const grp = document.createElement('div')
     document.body.appendChild(grp)
