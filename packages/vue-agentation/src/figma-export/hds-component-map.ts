@@ -1044,9 +1044,24 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       },
     },
     deferredProps: {
-      'items[i].label': 'HDS: no per-crumb TEXT cpd; per-crumb labels are master-baked placeholders.',
-      'items[i].icon': 'HDS: no per-crumb icon-swap cpd.',
-      'items[i].disabled': 'HDS: no per-crumb State cpd.',
+      // Verified via MCP 2026-05-26 — outer Breadcrumb master has no per-crumb cpd
+      // (variants only expose `No. items`), and the crumbs inside each variant are
+      // baked Frames named "Up 3/2/1 Level Item"/"Current Level Item", not INSTANCE
+      // nodes — so `setProperties` from outside can't reach them.
+      //
+      // The separate published `Breadcrumb / Item` component (key 17878:304002 in
+      // the design file; not yet in our registry) does expose `label: TEXT`,
+      // `iconLeft/iconLeft1` BOOLEAN+INSTANCE_SWAP, `iconRight/iconRight1`,
+      // `iconOnly`, and `state` (Default/Hovered/Selected/Disabled).
+      //
+      // Two paths to resolve, decision pending: (a) HDS adds per-crumb cpd to the
+      // outer master (HDS-side), or (b) walker emits one Breadcrumb/Item instance
+      // per items[i] + Breadcrumb/Separator between (code-side, Task 5.8 in
+      // phase-05-nested-instance-threading.md). Path (b) is verified viable via
+      // MCP — Breadcrumb/Item exposes label/iconLeft/iconLeft1/iconRight/state cpd.
+      'items[i].label': 'Outer Breadcrumb master has no per-crumb TEXT cpd. Resolution: (a) HDS adds per-crumb cpd, or (b) walker emits Breadcrumb/Item instances per items[i] (Task 5.8 — per-item array iteration synthesis).',
+      'items[i].icon': 'Same shape as items[i].label — outer master has no per-crumb icon-swap; Breadcrumb/Item exposes iconLeft/iconLeft1. Resolution via Task 5.8.',
+      'items[i].disabled': 'Same shape — outer master has no per-crumb State; Breadcrumb/Item exposes state variant (Default/Disabled). Resolution via Task 5.8.',
     },
     notes: 'Per phase-05-audit/HBreadcrumb.md (2026-05-26). Adds _itemCount synthetic → No. items variant; previously empty propMap meant smart-instance always rendered the 1-item master default. Per-crumb label/icon/disabled remain HDS design follow-ups (per-crumb cpd not yet exposed).',
   },
