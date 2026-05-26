@@ -1326,7 +1326,26 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'boolean-presence', vueProp: '_isAccordionParent', figmaSlot: 'isParent?' },
       { kind: 'boolean-presence', vueProp: '_hasSubmenu', figmaSlot: 'hasSubmenu?' },
     ],
-    notes: 'Per-option render inside HSelectOptions. Walker enriches _state, _isChecked, _checkable, _isAccordionParent, _hasSubmenu.',
+    syntheticProps: {
+      _state: { source: 'DOM data-state (default/hovered/active/selected)', description: 'Per-option runtime state → State VARIANT.' },
+      _isChecked: { source: 'DOM aria-selected or [data-state=checked]', description: 'Checkbox checked state → hasCheck? BOOLEAN.' },
+      _checkable: { source: 'parent HSelect.checkable prop (propagated by walker)', description: 'Propagated from parent HSelect → hasCheckbox? VARIANT.' },
+      _isAccordionParent: { source: 'option.children?.length > 0 && childrenAsSubmenu !== true', description: 'Drives isParent? BOOLEAN.' },
+      _hasSubmenu: { source: 'option.children?.length > 0 && childrenAsSubmenu === true', description: 'Drives hasSubmenu? BOOLEAN.' },
+    },
+    silentProps: [
+      'value', 'checkDisabled', 'class', 'style',
+      'stickyTop', 'stickyBottom', 'action', 'creating',
+      'childrenAsSubmenu', 'childrenSubmenuProps', 'initialExpanded',
+      'slot', 'slotToggle', 'slotPrepend', 'slotContent',
+      'slotAppend', 'slotDescription',
+      'props', 'toggleProps', 'contentProps', 'descriptionProps',
+      'tooltip',
+    ],
+    deferredProps: {
+      withDivider: 'SelectOption field (Select/types.d.ts: `withDivider?: boolean — render a divider at the top of this option`). Resolution: walker injects a sibling HDivider before the option when true (Task 5.5.B sibling emission), OR HDS adds `withDivider?` cpd on Option master.',
+    },
+    notes: 'Per phase-05-audit/HSelectOption.md (2026-05-26). Per-option render inside HSelectOptions. Walker enriches _state/_isChecked/_checkable/_isAccordionParent/_hasSubmenu (Task 5.2 compute). Shortcut threading uses nested-text on layerName="Shortcut" (HShortcut INSTANCE at depth 1+). withDivider is a SelectOption field awaiting walker work. tooltip is a runtime-only hover affordance (silent). Figma exposes `Icon Right?` + `↳ Icon Right` swap cpd but SelectOption interface has no `iconRight` field (Figma-side cpd with no Vue counterpart — designers toggle manually in Figma).',
   },
 
   // HDropdownOptionDefault — per-option HDropdown row rendered inside
