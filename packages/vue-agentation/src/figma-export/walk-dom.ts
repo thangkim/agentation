@@ -302,6 +302,11 @@ function extractComputedStylesFromDeclaration(styles: CSSStyleDeclaration): Comp
     // reconciliation and should trigger CSS-driven flex fallback.
     ...(parseFloat(styles.flexGrow) > 0 && { flexGrow: parseFloat(styles.flexGrow) }),
     ...(parseFloat(styles.flexShrink) !== 1 && { flexShrink: parseFloat(styles.flexShrink) }),
+    // align-self override on this element (relevant when an ancestor is
+    // flex). Captured only when non-default; the plugin's instance
+    // layout-fit heuristic consumes `'stretch'` to flip the counter axis
+    // to FILL.
+    ...(styles.alignSelf && styles.alignSelf !== 'auto' && { alignSelf: styles.alignSelf }),
     padding: sides4(styles, 'padding-top', 'padding-right', 'padding-bottom', 'padding-left'),
     margin: sides4(styles, 'margin-top', 'margin-right', 'margin-bottom', 'margin-left'),
     border: {
@@ -592,6 +597,39 @@ function findFirstEl(vn: unknown): Element | null {
     }
   }
   return null
+}
+
+// Shared Figma component key for the Menu Container (HSelectOptions /
+// HDropdownOptions / HDropdown all map to the same master). Used for two
+// targeted fixes:
+//   1. Token suppression — the HDS internal template carries `border-gray-300`
+//      / `shadow-md` on this wrapper; the Figma master already provides them
+//      via semantic bindings, so emitting them as overrides only swaps a
+//      semantic for a primitive of the same color.
+//   2. Slot-content fallback — these components render their rows from a Vue
+//      prop (`options[]`), not from user-authored default-slot vnodes, so the
+//      ctx-filtered slot walk in `getDefaultSlotEls` returns empty. We
+//      instead collect rendered per-row components from the walked subtree.
+const MENU_CONTAINER_FIGMA_KEY = '4afd955772a2b5c5bdc01026d3fa8dc61b8f92ce'
+
+const MENU_ROW_VUE_NAMES = new Set([
+  'HSelectOption',
+  'HDropdownOptionDefault',
+  'HDropdownOptionGroup',
+  'HDropdownOptionDivider',
+])
+
+function collectMenuRowDescendants(
+  parent: FigmaExportNode,
+  out: FigmaExportNode[],
+): void {
+  for (const child of parent.children) {
+    if (child.vueComponent && MENU_ROW_VUE_NAMES.has(child.vueComponent.name)) {
+      out.push(child)
+      continue
+    }
+    collectMenuRowDescendants(child, out)
+  }
 }
 
 function enrichPropsWithSlotText(
@@ -1986,12 +2024,21 @@ async function walkNode(
     h: Math.round(rect.height),
   }
 
-  const tokens = extractTokens(el, styles, opts._varIndex)
+  let tokens = extractTokens(el, styles, opts._varIndex)
   const resolved = resolveComponent(el, ancestorMappedInstances)
   const vueComponent = resolved
     ? { name: resolved.name, props: resolved.props }
     : undefined
   const mapping = resolved?.mapping
+  // Menu Container (shared by HSelectOptions / HDropdownOptions / HDropdown)
+  // carries its border + shadow on the HDS-internal template (`border-gray-300`,
+  // `shadow-md`). Those resolve to primitive tokens (`Light/Gray/300`,
+  // `shadow-md`) and would otherwise be applied as overrides on the mapped
+  // instance — visually identical to the master's semantic `border/default`
+  // but a real swap in Figma. Master owns the chrome; drop the tokens here.
+  if (tokens && mapping?.figmaKey === MENU_CONTAINER_FIGMA_KEY) {
+    tokens = undefined
+  }
   // Build the mapped-instances set we pass to children. Only seed it from the
   // parent set if a mapping was actually attached here (no need to extend
   // the closure otherwise) — this keeps the common case allocation-free.
@@ -2261,6 +2308,17 @@ async function walkNode(
       for (const slotEl of slotEls) {
         const slotNode = opts._elNodeMap?.get(slotEl)
         if (slotNode) slotChildren.push(slotNode)
+      }
+      // Menu Container (HSelectOptions / HDropdownOptions / HDropdown) renders
+      // its rows internally from `options[]` (a prop, not a user-authored
+      // slot), so the ctx-filtered slot walk above returns empty. The
+      // per-option components (HSelectOption / HDropdownOptionDefault /
+      // HDropdownOptionGroup / HDropdownOptionDivider) are still present in
+      // the walked subtree — collect them as the slot content. Stop
+      // descending into a row once matched so its inner subtree stays
+      // attached to the row, not promoted alongside its siblings.
+      if (slotChildren.length === 0 && mapping.figmaKey === MENU_CONTAINER_FIGMA_KEY) {
+        collectMenuRowDescendants(node, slotChildren)
       }
       for (const sc of slotContentMappings) {
         const existing = mapping.slotOverrides[sc.slotIdentifier]

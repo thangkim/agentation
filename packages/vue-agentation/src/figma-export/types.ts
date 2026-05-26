@@ -129,6 +129,16 @@ export type ComputedStyles = {
   flexGrow?: number
   /** flex-shrink value on this element (child of a flex container). */
   flexShrink?: number
+  /**
+   * Per-child counter-axis alignment override. Captured only when
+   * non-default (computed value is not `auto`). The plugin's instance
+   * layout-fit heuristic reads this to decide whether a smart-mode
+   * instance should `FILL` its parent's counter axis. CSS default
+   * `auto` means "inherit from the parent's `align-items`"; we don't
+   * capture that case because the heuristic can't observe parent CSS
+   * at apply time and falls back to its own block-in-column rule.
+   */
+  alignSelf?: string
   padding: BoxSides<number>
   margin: BoxSides<number>
   border: { width: BoxSides<number>; color: string; style: string }
@@ -230,6 +240,14 @@ export type MappingHint = {
    * image-shaped variant; absent otherwise.
    */
   imageFill?: string
+  /**
+   * Phase 5 Task 5.6 — instance layout-fit policy carried through from the
+   * registry's `ComponentMapEntry.stretchPolicy`. `'never'` short-circuits
+   * the plugin's `applyInstanceLayoutFit` heuristic for intrinsically-sized
+   * leaves (HIcon / HBadge / HTag); omitted means `'auto'` (heuristic
+   * applies normally).
+   */
+  stretchPolicy?: 'auto' | 'never'
 }
 
 /**

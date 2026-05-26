@@ -101,6 +101,18 @@ export type ComponentMapEntry = {
    * (Task 5.3) can split deferred-HDS-work from genuinely-silent props.
    */
   deferredProps?: Record<string, string>
+  /**
+   * Instance layout-fit policy for smart mode (Phase 5 Task 5.6).
+   * - `'auto'` (default when omitted): the plugin's `applyInstanceLayoutFit`
+   *   heuristic may set `layoutSizing*` to `FILL` on this instance when the
+   *   captured CSS signals stretch / grow against the parent's autolayout.
+   * - `'never'`: short-circuit the heuristic. Reserved for intrinsically
+   *   sized leaves (icons, badges, tags) whose Figma masters were authored
+   *   at a specific size and must never be stretched by the parent
+   *   autolayout — stretching them produces visible distortion (the icon's
+   *   aspect lock + tag's pill radius both break under FILL).
+   */
+  stretchPolicy?: 'auto' | 'never'
   notes?: string
 }
 
@@ -481,7 +493,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     mappingMode: 'full',
     propMap: [],
     silentProps: ['spin', 'border'],
-    notes: 'Sentinel figmaKey — `name` prop drives icon import via HDS_ICON_LIBRARY (444 entries). spin/border are CSS-only effects. Per phase-05-audit/HIcon.md (2026-05-26).',
+    stretchPolicy: 'never',
+    notes: 'Sentinel figmaKey — `name` prop drives icon import via HDS_ICON_LIBRARY (444 entries). spin/border are CSS-only effects. `stretchPolicy: never` because the icon master is aspect-locked at the size resolved from `size` prop — letting the parent autolayout FILL would visibly distort the glyph. Per phase-05-audit/HIcon.md (2026-05-26).',
   },
 
   // ---- Feedback ----------------------------------------------------------
@@ -555,7 +568,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'presence', vueProp: 'disabled', figmaProperty: 'State', trueValue: 'Disabled', falseValue: 'Default' },
     ],
     silentProps: ['size', 'as', 'asDiv', 'to', 'href', 'target', 'rel'],
-    notes: '"Primar/Warning" preserves the Figma source typo. Per phase-05-audit/HBadge.md (2026-05-26): size silent (no Size variant on master); as/asDiv/to/href/target/rel are HTML render-as / routing tokens.',
+    stretchPolicy: 'never',
+    notes: '"Primar/Warning" preserves the Figma source typo. Per phase-05-audit/HBadge.md (2026-05-26): size silent (no Size variant on master); as/asDiv/to/href/target/rel are HTML render-as / routing tokens. `stretchPolicy: never` because the badge master has fixed corner radius + intrinsic chrome — FILL on the parent autolayout flattens the pill shape (Phase 5 Task 5.6).',
   },
 
   {
@@ -578,6 +592,7 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'variant', vueProp: '_isDashed', figmaProperty: 'Dashed border?', values: BOOL_VARIANT_VALUES },
     ],
     silentProps: ['maxWidthInRem'],
+    stretchPolicy: 'never',
     syntheticProps: {
       _isDashed: {
         source: 'borderStyle',
@@ -585,7 +600,7 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
         description: "True iff borderStyle === 'dashed'. Drives the Dashed border? variant.",
       },
     },
-    notes: 'Hex `theme` values (e.g. "#8B5CF6") fall through the translator and trip partial coverage. _isDashed walker synthetic drives Dashed border? variant (compute lands in Task 5.2). maxWidthInRem is CSS-only. Icon-swap rows are variant-conditional in Figma (leftIcon1 / rightIcon1 INSTANCE_SWAP cpd exist only on the Nested tag?=False branch); when rootTag is true the Nested group TEXT path takes over instead.',
+    notes: 'Hex `theme` values (e.g. "#8B5CF6") fall through the translator and trip partial coverage. _isDashed walker synthetic drives Dashed border? variant (compute lands in Task 5.2). maxWidthInRem is CSS-only. Icon-swap rows are variant-conditional in Figma (leftIcon1 / rightIcon1 INSTANCE_SWAP cpd exist only on the Nested tag?=False branch); when rootTag is true the Nested group TEXT path takes over instead. `stretchPolicy: never` (Phase 5 Task 5.6) — tag chrome (pill radius + 1px border) breaks under FILL.',
   },
 
   {
@@ -1924,12 +1939,14 @@ export function findRegisteredMapping(
   if (entry.mappingMode === 'fallback-only') return null
 
   if (entry.mappingMode === 'default-instance') {
-    return {
+    const hint: MappingHint = {
       figmaKey: entry.figmaKey,
       mode: 'default-instance',
       coverage: 'partial',
       unmappedProps: Object.keys(props),
     }
+    if (entry.stretchPolicy) hint.stretchPolicy = entry.stretchPolicy
+    return hint
   }
 
   // HIcon sentinel — figmaKey resolved per-name via HDS_ICON_LIBRARY.
@@ -1949,12 +1966,14 @@ export function findRegisteredMapping(
     if (!iconKey) return null
     const sizeValue = typeof props.size === 'string' ? props.size : 'md'
     const px = HDS_ICON_SIZE_PX[sizeValue] ?? 16
-    return {
+    const hint: MappingHint = {
       figmaKey: iconKey,
       mode: 'full',
       coverage: 'full',
       instanceSize: { w: px, h: px },
     }
+    if (entry.stretchPolicy) hint.stretchPolicy = entry.stretchPolicy
+    return hint
   }
 
   // Standard `full` resolution.
@@ -2156,6 +2175,7 @@ export function findRegisteredMapping(
   if (entry.vueName === 'HAvatar' && typeof props._imageFill === 'string' && props._imageFill.length > 0) {
     hint.imageFill = props._imageFill
   }
+  if (entry.stretchPolicy) hint.stretchPolicy = entry.stretchPolicy
   return hint
 }
 

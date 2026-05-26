@@ -76,6 +76,7 @@ describe('findRegisteredMapping — HIcon (sentinel)', () => {
       mode: 'full',
       coverage: 'full',
       instanceSize: { w: 16, h: 16 },
+      stretchPolicy: 'never',
     })
   })
 
@@ -141,6 +142,28 @@ describe('findRegisteredMapping — HBadge (Intent/Tier drift)', () => {
   it('preserves the Primar/Warning typo in the Figma source', () => {
     const hint = findRegisteredMapping('HBadge', { type: 'warning-primary', label: 'Hold' })
     expect(hint?.variantOverrides?.Type).toBe('Primar/Warning')
+  })
+})
+
+describe('findRegisteredMapping — stretchPolicy (Phase 5 Task 5.6)', () => {
+  it('threads stretchPolicy=never from HIcon registry entry', () => {
+    const hint = findRegisteredMapping('HIcon', { name: 'cancel' })
+    expect(hint?.stretchPolicy).toBe('never')
+  })
+
+  it('threads stretchPolicy=never from HBadge registry entry', () => {
+    const hint = findRegisteredMapping('HBadge', { type: 'info-primary', label: 'New' })
+    expect(hint?.stretchPolicy).toBe('never')
+  })
+
+  it('threads stretchPolicy=never from HTag registry entry', () => {
+    const hint = findRegisteredMapping('HTag', { theme: 'gray', tag: 'beta' })
+    expect(hint?.stretchPolicy).toBe('never')
+  })
+
+  it('omits stretchPolicy for entries that leave it default (HButton stays auto)', () => {
+    const hint = findRegisteredMapping('HButton', { type: 'primary-highlight', label: 'Save' })
+    expect(hint?.stretchPolicy).toBeUndefined()
   })
 })
 

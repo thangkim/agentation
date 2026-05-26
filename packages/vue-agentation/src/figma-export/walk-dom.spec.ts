@@ -2858,3 +2858,29 @@ describe('walkDom — richText children array structure', () => {
     expect(Array.isArray(liNode?.children)).toBe(true)
   })
 })
+
+describe('walkDom — align-self capture (Phase 5 Task 5.6)', () => {
+  it('captures align-self when set to a non-auto value', async () => {
+    const child = document.createElement('div')
+    child.style.alignSelf = 'stretch'
+    const parent = el('div', { children: [child] })
+    parent.style.display = 'flex'
+    parent.style.flexDirection = 'column'
+
+    const result = await walkDom(parent)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.children[0]?.computed.alignSelf).toBe('stretch')
+  })
+
+  it('omits align-self when computed value is auto', async () => {
+    const child = document.createElement('div')
+    const parent = el('div', { children: [child] })
+    parent.style.display = 'flex'
+
+    const result = await walkDom(parent)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.children[0]?.computed.alignSelf).toBeUndefined()
+  })
+})
