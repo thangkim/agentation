@@ -1945,6 +1945,13 @@ export function findRegisteredMapping(
     unmappedProps,
   }
   if (nestedOverrides.length > 0) hint.nestedOverrides = nestedOverrides
+  // HAvatar non-cpd payload: walker captures the rendered <img>.src into
+  // props._imageFill (Task 5.2.C). Surface it on the MappingHint so the
+  // Figma plugin can write it as an ImagePaint after setProperties resolves
+  // Type=Image (applier hook lands in Task 5.2.G).
+  if (entry.vueName === 'HAvatar' && typeof props._imageFill === 'string' && props._imageFill.length > 0) {
+    hint.imageFill = props._imageFill
+  }
   return hint
 }
 

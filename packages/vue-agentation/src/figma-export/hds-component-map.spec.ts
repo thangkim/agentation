@@ -179,6 +179,20 @@ describe('findRegisteredMapping — HAvatar (size token drift)', () => {
     const hint = findRegisteredMapping('HAvatar', { size: 'lg', badge: 'sm' })
     expect(hint?.variantOverrides?.Badge).toBe('Small')
   })
+
+  it('surfaces _imageFill as mapping.imageFill for the applier hook (Task 5.2.G)', () => {
+    const hint = findRegisteredMapping('HAvatar', {
+      size: 'md',
+      shape: 'round',
+      _imageFill: 'https://example.com/avatars/huy.jpg',
+    })
+    expect(hint?.imageFill).toBe('https://example.com/avatars/huy.jpg')
+  })
+
+  it('omits mapping.imageFill when _imageFill is missing or empty', () => {
+    expect(findRegisteredMapping('HAvatar', { size: 'md' })?.imageFill).toBeUndefined()
+    expect(findRegisteredMapping('HAvatar', { size: 'md', _imageFill: '' })?.imageFill).toBeUndefined()
+  })
 })
 
 describe('findRegisteredMapping — HModal/HDrawer (size pixel/rem suffix)', () => {

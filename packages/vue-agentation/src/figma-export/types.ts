@@ -222,6 +222,14 @@ export type MappingHint = {
    * and applies via `setProperties`.
    */
   nestedOverrides?: NestedOverride[]
+  /**
+   * Non-cpd payload — the captured URL of an `<img>` rendered inside an
+   * HAvatar root. The Figma plugin writes this as an ImagePaint on the
+   * Avatar's image-bearing descendant AFTER `setProperties` resolves
+   * `Type=Image` (Phase 5 Task 5.2.G). Only set for HAvatar with an
+   * image-shaped variant; absent otherwise.
+   */
+  imageFill?: string
 }
 
 /**
