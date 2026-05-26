@@ -976,9 +976,9 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     },
     silentProps: ['position'],
     deferredProps: {
-      'actions[i].*': 'HDS: no per-action cpd on outer master. Per-action label/icon/state threading would require nested-instance mapping into each rendered toolbar button.',
+      'actions[i].*': 'Task 5.8 per-item array iteration. Inner _Floating toolbar / Button group exposes button2..button6 BOOLEAN visibility on the group, plus each Button N is a nested HButton instance with its own Label/Icon cpd (data-node-id prefix `I...;...` confirms instance overrides). Per-action label/icon/state threadable via walker setProperties on each Button N once 5.8 lands.',
     },
-    notes: 'Per phase-05-audit/HFloatingToolbar.md (2026-05-26). Adds _hasText synthetic. `↖ Text has right icon?` and `2nd button group?` BOOLEANs have no Vue counterpart — left at defaults.',
+    notes: 'Per phase-05-audit/HFloatingToolbar.md (2026-05-26) + MCP refresh 2026-05-26 (FloatingToolbarButtonGroup drill on node 27358:75584). _hasText synthetic gates outer `has Text?` variant. `↖ Text has right icon?` and `2nd button group?` BOOLEANs have no Vue counterpart — left at defaults. Per-action threading is Task 5.8 work, not an HDS gap (inner Button N instances expose full HButton cpd).',
   },
 
   // ---- Navigation --------------------------------------------------------
