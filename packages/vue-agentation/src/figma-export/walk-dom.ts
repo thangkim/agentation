@@ -612,6 +612,17 @@ function findFirstEl(vn: unknown): Element | null {
 //      instead collect rendered per-row components from the walked subtree.
 const MENU_CONTAINER_FIGMA_KEY = '4afd955772a2b5c5bdc01026d3fa8dc61b8f92ce'
 
+// Popper-like masters whose authored width is a placeholder — the live
+// instance sizes to its anchor or content (HPopover matches `anchor` /
+// `matchAnchorSize`; Menu Container matches the Select/Dropdown trigger).
+// For these, emit `instanceSize.w` from the captured rect AND drop leaked
+// chrome tokens, so the Figma master's semantic border / shadow bindings
+// stay intact instead of being painted over with primitive equivalents.
+const POPPER_FIGMA_KEYS: ReadonlySet<string> = new Set([
+  MENU_CONTAINER_FIGMA_KEY,
+  '6dca7afb107a75ba4563dd24e4f0e56d0ab1133e', // HPopover
+])
+
 const MENU_ROW_VUE_NAMES = new Set([
   'HSelectOption',
   'HDropdownOptionDefault',
@@ -2049,22 +2060,22 @@ async function walkNode(
     ? { name: resolved.name, props: resolved.props }
     : undefined
   const mapping = resolved?.mapping
-  // Menu Container (shared by HSelectOptions / HDropdownOptions / HDropdown)
-  // carries its border + shadow on the HDS-internal template (`border-gray-300`,
-  // `shadow-md`). Those resolve to primitive tokens (`Light/Gray/300`,
-  // `shadow-md`) and would otherwise be applied as overrides on the mapped
-  // instance — visually identical to the master's semantic `border/default`
-  // but a real swap in Figma. Master owns the chrome; drop the tokens here.
-  if (tokens && mapping?.figmaKey === MENU_CONTAINER_FIGMA_KEY) {
+  // Popper masters (Menu Container, HPopover) carry their border + shadow on
+  // the HDS-internal template (`border-gray-300` / `shadow-md`). Those
+  // resolve to primitive tokens (`Light/Gray/300`, `shadow-md`) and would
+  // otherwise be applied as overrides on the mapped instance — visually
+  // identical to the master's semantic `border/default` but a real swap in
+  // Figma. Master owns the chrome; drop the tokens here.
+  if (tokens && mapping && POPPER_FIGMA_KEYS.has(mapping.figmaKey)) {
     tokens = undefined
   }
-  // The Menu Container's master is authored at a fixed default width, but
-  // the live popper sizes itself to its anchor (Select trigger / Dropdown
-  // trigger width). Carry the captured WIDTH through `instanceSize` so the
-  // plugin calls `inst.resize(...)` after creation. Height intentionally
-  // omitted — it must keep HUG so the slot's row stack drives it; setting
-  // `h` here would lock the container short or tall regardless of content.
-  if (mapping?.figmaKey === MENU_CONTAINER_FIGMA_KEY && !mapping.instanceSize) {
+  // Popper masters are authored at a fixed placeholder width, but the live
+  // instance sizes to its anchor / content (Menu Container → Select/Dropdown
+  // trigger width; HPopover → anchor / content). Carry the captured WIDTH
+  // through `instanceSize` so the plugin calls `inst.resize(...)` after
+  // creation. Height intentionally omitted — it must keep HUG so the slot
+  // content drives it; setting `h` would lock the popper regardless of body.
+  if (mapping && POPPER_FIGMA_KEYS.has(mapping.figmaKey) && !mapping.instanceSize) {
     mapping.instanceSize = { w: nodeRect.w }
   }
   // Build the mapped-instances set we pass to children. Only seed it from the
