@@ -1738,6 +1738,10 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     mappingMode: 'full',
     propMap: [
       { kind: 'variant', vueProp: '_segmentCount', figmaProperty: 'No. Segments', values: { '2': '2', '3': '3', '4': '4', '5': '5', '6': '6' } },
+      // Per-segment label/icon/active-state thread into the baked nested
+      // segment instances `#1 Item` … `#6 Item` (position-from-start, names
+      // verified consistent via use_figma 2026-05-27).
+      { kind: 'nested-array-payload', vueProp: '_segmentItems', nestedLayerName: ['#1 Item', '#2 Item', '#3 Item', '#4 Item', '#5 Item', '#6 Item'], maxIndex: 6 },
     ],
     syntheticProps: {
       _segmentCount: {
@@ -1745,12 +1749,13 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
         sourceProps: ['items'],
         description: 'Visible segment count, clamped to [2, 6] to match the master variant ceiling. Task 5.2 walker compute.',
       },
+      _segmentItems: {
+        source: 'items[i] → per-position { variantOverrides: { State, Size }, slotOverrides: { Label, hasLeftIcon?, ↳ Icon } }',
+        sourceProps: ['items', 'modelValue', 'size'],
+        description: 'Per-segment payload for the `#N Item` nested instances. Label from items[i].label; hasLeftIcon? + ↳ Icon from items[i].icon (via HDS_ICON_LIBRARY); State = Selected when items[i].value === modelValue, else Default; Size from the parent `size` prop ("sm"/"md") applied to every segment.',
+      },
     },
-    deferredProps: {
-      modelValue: 'Task 5.8 + 5.2. Active-segment styling: walker matches items[i].value against modelValue to identify the selected segment, then sets that nested segment instance to its Selected state variant.',
-      size: 'Task 5.5.B if HDS adds a Size variant to the master; today the master has no Size cpd, but the inner segment instances may.',
-    },
-    notes: 'Per phase-05-audit/HSegmentedControl.md (2026-05-26) + MCP refresh 2026-05-26 (variant 26725:183605 drilled fresh — cpd is just `noSegments` VARIANT). Promoted from default-instance to drive No. Segments via _segmentCount synthetic. Per-segment items are nested INSTANCEs (NOT baked text) — each `_Segmented Item` / `#N Item` is addressable via setProperties on the nested instance Label TEXT cpd. Per-item label/icon/active-state threading is Task 5.8 per-item array iteration work (items[].label/icon/disabled threaded into matching nested instance). The Figma source has a typo "No. Segments6" duplicate at the 6 slot; value translator filters it.',
+    notes: 'Per phase-05-audit/HSegmentedControl.md (2026-05-26); per-segment threading re-drilled 2026-05-27 on COMPONENT_SET 26725:183604. Outer cpd is just `No. Segments` VARIANT. Per-segment items are nested INSTANCEs `#1 Item` … `#6 Item` (position-from-start, now consistently named), each exposing Label/hasLeftIcon?/↳ Icon/State/Size — threaded via `_segmentItems` + nested-array-payload. Active segment = items[i].value === modelValue → State=Selected. Parent `size` ("sm"/"md") propagates to every segment Size variant. The Figma source has a stray "No. Segments6" duplicate at the 6 slot; the value translator only emits canonical "2".."6".',
   },
 
   // HTabs (Horizontal) — tabs.length drives No. Tabs via _tabCount synthetic.

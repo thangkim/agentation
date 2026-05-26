@@ -167,6 +167,45 @@ describe('findRegisteredMapping — stretchPolicy (Phase 5 Task 5.6)', () => {
   })
 })
 
+describe('findRegisteredMapping — HSegmentedControl per-segment threading', () => {
+  // Walker-synthesized _segmentItems (one payload per visible segment).
+  const segmentItems = [
+    {
+      variantOverrides: { State: 'Selected', Size: 'sm' },
+      slotOverrides: {
+        Label: { type: 'text', value: 'Recents' },
+        'hasLeftIcon?': { type: 'boolean', value: true },
+        '↳ Icon': { type: 'instance-swap', figmaKey: HDS_ICON_LIBRARY.clock },
+      },
+    },
+    {
+      variantOverrides: { State: 'Default', Size: 'sm' },
+      slotOverrides: {
+        Label: { type: 'text', value: 'Favorites' },
+        'hasLeftIcon?': { type: 'boolean', value: true },
+        '↳ Icon': { type: 'instance-swap', figmaKey: HDS_ICON_LIBRARY.favorite },
+      },
+    },
+  ]
+
+  it('threads each segment into the #N Item nested instances by position', () => {
+    const hint = findRegisteredMapping('HSegmentedControl', {
+      _segmentCount: '2',
+      _segmentItems: segmentItems,
+    })
+    expect(hint?.variantOverrides?.['No. Segments']).toBe('2')
+    // Array-of-names form: each position matched by its unique layer name
+    // (`#N Item`), so `index` is intentionally omitted.
+    const item1 = hint?.nestedOverrides?.find(n => n.layerName === '#1 Item')
+    const item2 = hint?.nestedOverrides?.find(n => n.layerName === '#2 Item')
+    expect(item1?.slotOverrides?.Label).toEqual({ type: 'text', value: 'Recents' })
+    expect(item1?.variantOverrides?.State).toBe('Selected')
+    expect(item1?.variantOverrides?.Size).toBe('sm')
+    expect(item2?.slotOverrides?.Label).toEqual({ type: 'text', value: 'Favorites' })
+    expect(item2?.variantOverrides?.State).toBe('Default')
+  })
+})
+
 describe('findRegisteredMapping — HAccordion right-button threading', () => {
   it('threads a string button into the nested Button instance label', () => {
     const hint = findRegisteredMapping('HAccordion', {

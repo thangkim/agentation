@@ -1230,6 +1230,33 @@ describe('walkDom — Phase 5 Task 5.2 prop-derived synthetics', () => {
     expect(props._secondaryButtonLabel).toBe('Learn more')
   })
 
+  it('HSegmentedControl → _segmentItems threads label/icon/state/size per segment', async () => {
+    const el = document.createElement('div')
+    document.body.appendChild(el)
+    attachVueInstance(el, 'HSegmentedControl', {
+      modelValue: 'recents',
+      size: 'sm',
+      items: [
+        { label: 'Recents', value: 'recents', icon: 'clock' },
+        { label: 'Favorites', value: 'favorites', icon: 'favorite' },
+      ],
+    })
+    const props = await walkAndGetProps(el)
+    expect(props._segmentCount).toBe('2')
+    const slots = props._segmentItems as Array<Record<string, any>>
+    expect(slots).toHaveLength(2)
+    // Selected segment matches modelValue.
+    expect(slots[0].variantOverrides.State).toBe('Selected')
+    expect(slots[1].variantOverrides.State).toBe('Default')
+    // Parent size propagates to every segment.
+    expect(slots[0].variantOverrides.Size).toBe('sm')
+    expect(slots[1].variantOverrides.Size).toBe('sm')
+    // Label + icon presence threaded.
+    expect(slots[0].slotOverrides.Label).toEqual({ type: 'text', value: 'Recents' })
+    expect(slots[0].slotOverrides['hasLeftIcon?']).toEqual({ type: 'boolean', value: true })
+    expect(slots[0].slotOverrides['↳ Icon']?.type).toBe('instance-swap')
+  })
+
   it('HAccordion → _buttonLabel handles string and object form', async () => {
     const stringForm = document.createElement('div')
     document.body.appendChild(stringForm)

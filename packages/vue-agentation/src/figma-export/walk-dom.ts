@@ -1165,11 +1165,53 @@ function applyPropDerivedSynthetics(
   }
 
   if (name === 'HSegmentedControl') {
-    // _segmentCount: items.length clamped to the master variant range [2, 6].
+    // Segmented Control master (COMPONENT_SET 26725:183604) bakes N nested
+    // segment INSTANCEs named `#1 Item` … `#6 Item` (position-from-start,
+    // verified consistent via use_figma 2026-05-27). Each item exposes
+    // `Label` (TEXT), `hasLeftIcon?` (BOOLEAN), `↳ Icon` (INSTANCE_SWAP),
+    // `State` (VARIANT: Default / Selected). The outer cpd is only the
+    // `No. Segments` count — per-segment content threads through these
+    // nested instances.
     const items = props.items
     if (Array.isArray(items)) {
-      const n = Math.max(2, Math.min(6, items.length))
-      props._segmentCount = n.toString()
+      const MAX_SEGMENTS = 6
+      props._segmentCount = Math.max(2, Math.min(MAX_SEGMENTS, items.length)).toString()
+
+      const modelValue = props.modelValue
+      // Vue `size` is parent-level ("sm" | "md") but Figma exposes Size on each
+      // nested segment instance — apply it uniformly across every segment.
+      const size = props.size === 'sm' || props.size === 'md' ? (props.size as string) : undefined
+      const slots: Array<Record<string, unknown>> = []
+      for (let i = 0; i < Math.min(items.length, MAX_SEGMENTS); i++) {
+        const item = items[i] as Record<string, unknown> | undefined
+        if (!item || typeof item !== 'object') {
+          slots.push({})
+          continue
+        }
+        const variantOverrides: Record<string, string> = {}
+        const slotOverrides: Record<string, unknown> = {}
+
+        const label = typeof item.label === 'string' ? (item.label as string) : ''
+        if (label.length > 0) slotOverrides['Label'] = { type: 'text', value: label }
+
+        const iconName = typeof item.icon === 'string' ? (item.icon as string) : ''
+        if (iconName.length > 0) {
+          slotOverrides['hasLeftIcon?'] = { type: 'boolean', value: true }
+          const resolved = HDS_ICON_NAME_ALIASES[iconName] ?? iconName
+          const iconKey = HDS_ICON_LIBRARY[resolved]
+          if (iconKey) slotOverrides['↳ Icon'] = { type: 'instance-swap', figmaKey: iconKey }
+        }
+
+        // Active segment: items[i].value === modelValue → Selected, else Default.
+        variantOverrides['State'] =
+          modelValue !== undefined && item.value === modelValue ? 'Selected' : 'Default'
+
+        // Parent size propagates to every segment's own Size variant.
+        if (size) variantOverrides['Size'] = size
+
+        slots.push({ variantOverrides, slotOverrides })
+      }
+      props._segmentItems = slots
     }
     return
   }
