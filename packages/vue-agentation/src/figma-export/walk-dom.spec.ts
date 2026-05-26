@@ -1230,6 +1230,21 @@ describe('walkDom — Phase 5 Task 5.2 prop-derived synthetics', () => {
     expect(props._secondaryButtonLabel).toBe('Learn more')
   })
 
+  it('HAccordion → _buttonLabel handles string and object form', async () => {
+    const stringForm = document.createElement('div')
+    document.body.appendChild(stringForm)
+    attachVueInstance(stringForm, 'HAccordion', { label: 'Settings', button: 'Manage' })
+    expect((await walkAndGetProps(stringForm))._buttonLabel).toBe('Manage')
+
+    const objForm = document.createElement('div')
+    document.body.appendChild(objForm)
+    attachVueInstance(objForm, 'HAccordion', {
+      label: 'Settings',
+      button: { label: 'Edit', icon: 'pencil', type: 'tertiary-default' },
+    })
+    expect((await walkAndGetProps(objForm))._buttonLabel).toBe('Edit')
+  })
+
   it('HShortcut → _shortcutText pulls from default-slot text', async () => {
     const sc = document.createElement('div')
     document.body.appendChild(sc)

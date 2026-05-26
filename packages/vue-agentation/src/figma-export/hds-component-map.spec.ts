@@ -167,6 +167,66 @@ describe('findRegisteredMapping — stretchPolicy (Phase 5 Task 5.6)', () => {
   })
 })
 
+describe('findRegisteredMapping — HAccordion right-button threading', () => {
+  it('threads a string button into the nested Button instance label', () => {
+    const hint = findRegisteredMapping('HAccordion', {
+      label: 'Settings',
+      button: 'Manage',
+      _buttonLabel: 'Manage', // walker-synthesized (string passthrough)
+    })
+    expect(hint?.variantOverrides?.['hasRightButton?']).toBe('True')
+    const nested = hint?.nestedOverrides?.find(n => n.layerName === 'Button')
+    expect(nested?.slotOverrides?.Label).toEqual({ type: 'text', value: 'Manage' })
+  })
+
+  it('threads object-form button label (walker unwraps button.label)', () => {
+    const hint = findRegisteredMapping('HAccordion', {
+      label: 'Settings',
+      button: { label: 'Edit', icon: 'pencil', type: 'tertiary-default' },
+      _buttonLabel: 'Edit', // walker-synthesized (object-unwrap)
+    })
+    const nested = hint?.nestedOverrides?.find(n => n.layerName === 'Button')
+    expect(nested?.slotOverrides?.Label).toEqual({ type: 'text', value: 'Edit' })
+  })
+})
+
+describe('findRegisteredMapping — bare boolean attribute coercion', () => {
+  it('HAccordion hasSwitch passed bare ("") resolves to the True variant, not ""', () => {
+    // <HAccordion hasSwitch> serializes the prop as '' in Vue; '' means present/true.
+    const hint = findRegisteredMapping('HAccordion', {
+      defaultExpanded: true,
+      label: 'Notification preferences',
+      hasSwitch: '',
+      switchLabel: 'Enabled',
+      switchChecked: false,
+    })
+    expect(hint?.variantOverrides?.['hasSwitch?']).toBe('True')
+    // Regression guard: never emit an empty string (Figma setProperties rejects it).
+    expect(hint?.variantOverrides?.['hasSwitch?']).not.toBe('')
+  })
+
+  it('explicit boolean values still map correctly', () => {
+    const on = findRegisteredMapping('HAccordion', { hasSwitch: true })
+    expect(on?.variantOverrides?.['hasSwitch?']).toBe('True')
+    const off = findRegisteredMapping('HAccordion', { hasSwitch: false })
+    expect(off?.variantOverrides?.['hasSwitch?']).toBe('False')
+  })
+
+  it('coercion also covers custom boolean maps (HCollapsibleSection bare defaultExpanded)', () => {
+    // <HCollapsibleSection defaultExpanded> → '' → must resolve to 'Expanded',
+    // never pass '' through to the State variant.
+    const hint = findRegisteredMapping('HCollapsibleSection', { defaultExpanded: '' })
+    expect(hint?.variantOverrides?.State).toBe('Expanded')
+  })
+
+  it('does not coerce non-boolean variants given an empty string', () => {
+    // A non-boolean enum variant has no `true` key — '' passes through as-is
+    // (still wrong input, but we must not invent 'true').
+    const hint = findRegisteredMapping('HButton', { type: 'primary-highlight', size: '' })
+    expect(hint?.variantOverrides?.Size).toBe('')
+  })
+})
+
 describe('findRegisteredMapping — global silent props (dataTest* hooks)', () => {
   it('does not flag dataTestcase as an unmapped gap on a full-mode component', () => {
     const hint = findRegisteredMapping('HButton', {

@@ -307,6 +307,21 @@ type SlotContentMapping = {
 
 const BOOL_VARIANT_VALUES: Record<string, string> = { true: 'True', false: 'False' }
 
+/**
+ * Resolve a Vue prop value to a Figma VARIANT value through an optional
+ * `values` lookup, with one coercion: Vue serializes a *bare* boolean
+ * attribute (`<HAccordion hasSwitch>`) as the empty string `''`, which means
+ * the prop is present/true. For boolean variants (the `values` map carries a
+ * `true` key) we treat `''` as `'true'` before the lookup — otherwise the
+ * empty string would pass straight to Figma's `setProperties`, which rejects
+ * it and drops the whole instance to fallback. Non-boolean variants (no
+ * `true` key) are unaffected.
+ */
+function resolveVariantValue(value: unknown, values?: Record<string, string>): string {
+  const lookupKey = value === '' && values?.true !== undefined ? 'true' : String(value)
+  return values?.[lookupKey] ?? lookupKey
+}
+
 /** HButton + HSplitButton — kebab `tier-intent` → title-case `Tier/Intent`.
  *  Exported so the walker can pre-resolve `type` on per-button payloads
  *  (Task 5.8.D — HCollapsibleSection buttons[]; Task 5.8.C — HFloatingToolbar
@@ -1112,6 +1127,12 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'nested-icon-swap', vueProp: 'pillIcon', nestedLayerName: 'Badge', figmaSlot: '↳ Badge Icon', iconLibraryKeyByName: HDS_ICON_LIBRARY },
       // hasRightButton? is the only VARIANT in HAccordion's boolean-ish surface.
       { kind: 'presence', vueProp: 'button', figmaProperty: 'hasRightButton?', trueValue: 'True', falseValue: 'False' },
+      // Right-button content lives entirely on a nested HButton INSTANCE
+      // (layerName 'Button', drilled fresh 2026-05-27 on COMPONENT_SET
+      // 16959:273362 — sole 'Button' layer, no disambiguation needed). Vue
+      // `button` is string | ButtonPropsPreTyped; walker normalises to the
+      // _buttonLabel synthetic (object-unwrap), same pattern as HHeroBanner.
+      { kind: 'nested-text', vueProp: '_buttonLabel', nestedLayerName: 'Button', figmaSlot: 'Label' },
       { kind: 'variant', vueProp: 'hasSwitch', figmaProperty: 'hasSwitch?', values: BOOL_VARIANT_VALUES },
       // Header label (added to outer cpd 2026-05-24).
       { kind: 'text', vueProp: 'label', figmaSlot: 'Label' },
@@ -1138,10 +1159,14 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'icon-swap', vueProp: 'iconRight', figmaSlot: '↳ Icon Right?', iconLibraryKeyByName: HDS_ICON_LIBRARY },
     ],
     silentProps: ['withFocusStyles'],
-    deferredProps: {
-      'button.label': 'Object-form button label not threaded — same gap as HAlert / HBanner / HSplitButton. Task 5.5.B + 5.2 _buttonLabel object-unwrap synthetic.',
+    syntheticProps: {
+      _buttonLabel: {
+        source: 'button (object-unwrap: typeof button === "string" ? button : button?.label)',
+        sourceProps: ['button'],
+        description: "Label string for the nested right-Button instance. Vue `button` is string | ButtonPropsPreTyped; walker unwraps to the label.",
+      },
     },
-    notes: 'Per phase-05-audit/HAccordion.md (2026-05-26). Comprehensive coverage with nested Badge + Switch instances. icon/iconRight INSTANCE_SWAP exists (MCP-verified) but propMap rows pending Task 5.5.B. Former hasInfo? cpd was consolidated into iconRight/hasIconRight in a recent HDS publish (audit-output 2026-05-24 still shows the old hasInfo? — needs refresh).',
+    notes: 'Per phase-05-audit/HAccordion.md (2026-05-26); button mapping re-drilled 2026-05-27. Right-button content threads via _buttonLabel → nested HButton (layerName "Button"). Comprehensive coverage with nested Badge + Switch instances. icon/iconRight INSTANCE_SWAP exists (MCP-verified) but propMap rows pending. Former hasInfo? cpd was consolidated into iconRight/hasIconRight in a recent HDS publish.',
   },
 
   {
@@ -2019,9 +2044,7 @@ export function findRegisteredMapping(
     switch (mapping.kind) {
       case 'variant': {
         if (value === undefined) break
-        const lookupKey = String(value)
-        const resolved = mapping.values?.[lookupKey] ?? lookupKey
-        variantOverrides[mapping.figmaProperty] = resolved
+        variantOverrides[mapping.figmaProperty] = resolveVariantValue(value, mapping.values)
         break
       }
       case 'text': {
@@ -2062,10 +2085,8 @@ export function findRegisteredMapping(
       }
       case 'nested-variant': {
         if (value === undefined) break
-        const lookupKey = String(value)
-        const resolved = mapping.values?.[lookupKey] ?? lookupKey
         const nested = getOrCreateNested(mapping.nestedLayerName)
-        nested.variantOverrides![mapping.figmaProperty] = resolved
+        nested.variantOverrides![mapping.figmaProperty] = resolveVariantValue(value, mapping.values)
         break
       }
       case 'nested-text': {

@@ -1449,6 +1449,13 @@ function applyPropDerivedSynthetics(
     return
   }
 
+  if (name === 'HAccordion') {
+    // `button` is string | ButtonPropsPreTyped — unwrap to the label for the
+    // nested right-Button instance (layerName 'Button').
+    props._buttonLabel = unwrapButtonLabel(props.button)
+    return
+  }
+
   if (name === 'HPopoverOnboarding') {
     props._leftButtonLabel = unwrapButtonLabel(props.leftButton)
     props._rightButtonLabel = unwrapButtonLabel(props.rightButton)
