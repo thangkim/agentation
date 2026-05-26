@@ -556,15 +556,24 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'variant', vueProp: 'size', figmaProperty: 'Size', values: AVATAR_SIZE_VALUES },
       { kind: 'variant', vueProp: 'shape', figmaProperty: 'Shape', values: ROUND_SQUARE_VALUES },
       { kind: 'variant', vueProp: 'badge', figmaProperty: 'Badge', values: AVATAR_BADGE_VALUES },
-      // Avatar Type variant flips between "Text" (initials) and "Icon".
-      // Vue components pass `image` for photo (no Figma variant for that).
+      // Avatar Type variant has three states: Text (initials), Icon, Image.
+      // initials row fires first (no-op trueValue/falseValue both Text — kept
+      // for historical compatibility, will be cleaned up alongside the Icon
+      // falseValue fix once 5.7 smoke confirms no regression). image row
+      // overrides Type to Image when the photo prop is passed.
       { kind: 'presence', vueProp: 'initials', figmaProperty: 'Type', trueValue: 'Text', falseValue: 'Text' },
+      { kind: 'presence', vueProp: 'image', figmaProperty: 'Type', trueValue: 'Image', falseValue: 'Text' },
     ],
     silentProps: ['name', 'tag', 'href', 'target', 'to', 'replace'],
-    deferredProps: {
-      image: 'Type=Image variant exists on the Avatar master (MCP-verified 2026-05-26, post-cache 2026-05-24 snapshot). Track C should add `{ kind: presence, vueProp: image, figmaProperty: Type, trueValue: Image, falseValue: Text }`. Image content itself is baked per variant — no INSTANCE_SWAP cpd to override the rendered <img> src. Real prototype-image rendering needs image-paint override (separate from registry classification).',
+    syntheticProps: {
+      _imageFill: {
+        source: 'DOM <img>.src on the Avatar root (or [data-image-src]).',
+        description: 'Captures the prototype\'s actual photo URL so the Image variant\'s placeholder fill can be swapped at apply time. Walker reads img.currentSrc / src; the Figma applier writes it as an ImagePaint on the variant\'s fill after setProperties resolves Type=Image. Wiring in Task 5.2 (walker-synthetics module + applier hook).',
+        sourceProps: ['image'],
+      },
     },
-    notes: 'Image-backed avatars (`image` prop): MCP-verified 2026-05-26 that Type=Image variant exists alongside Text/Icon (cached audit-output 2026-05-24 missed it). Per phase-05-audit/HAvatar.md needs refresh. `initials` falseValue bug fix and TEXT-cpd gap deferred to Track C / 5.5.B (overlap with existing propMap row).',
+    deferredProps: {},
+    notes: 'Type variant has three states (Text/Icon/Image) — image presence flips Type=Image. _imageFill walker synthetic (Task 5.2) carries the actual <img> src so the Image variant\'s placeholder fill can be overridden as ImagePaint at apply time.',
   },
 
   // ---- Input & control ---------------------------------------------------
