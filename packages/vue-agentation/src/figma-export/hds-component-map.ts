@@ -530,7 +530,9 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'text', vueProp: 'tag', figmaSlot: 'Text' },
       { kind: 'variant', vueProp: 'theme', figmaProperty: 'Theme', values: TAG_THEME_VALUES },
       { kind: 'boolean-presence', vueProp: 'icon', figmaSlot: 'Left icon?' },
+      { kind: 'icon-swap', vueProp: 'icon', figmaSlot: '↳ Left icon', iconLibraryKeyByName: HDS_ICON_LIBRARY },
       { kind: 'boolean-presence', vueProp: 'iconRight', figmaSlot: 'Right icon?' },
+      { kind: 'icon-swap', vueProp: 'iconRight', figmaSlot: '↳ Right icon', iconLibraryKeyByName: HDS_ICON_LIBRARY },
       { kind: 'boolean-presence', vueProp: 'closeable', figmaSlot: 'Closable?' },
       { kind: 'presence', vueProp: 'disabled', figmaProperty: 'State', trueValue: 'Disabled', falseValue: 'Default' },
       { kind: 'presence', vueProp: 'rootTag', figmaProperty: 'Nested tag?', trueValue: 'True', falseValue: 'False' },
@@ -544,7 +546,7 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
         description: "True iff borderStyle === 'dashed'. Drives the Dashed border? variant.",
       },
     },
-    notes: 'Hex `theme` values (e.g. "#8B5CF6") fall through the translator and trip partial coverage. Per phase-05-audit/HTag.md (2026-05-26) + MCP refresh 2026-05-26: outer Tag now exposes leftIcon1/rightIcon1 INSTANCE_SWAP cpd — Track C should add icon-swap propMap rows for icon/iconRight. _isDashed walker synthetic drives Dashed border? variant (compute lands in Task 5.2). maxWidthInRem is CSS-only. Audit doc had duplicate `rootIcon`/`rootIconRight` defer entries — those are the SAME Vue props as icon/iconRight (used in nested-tag mode), not separate props; entries removed.',
+    notes: 'Hex `theme` values (e.g. "#8B5CF6") fall through the translator and trip partial coverage. _isDashed walker synthetic drives Dashed border? variant (compute lands in Task 5.2). maxWidthInRem is CSS-only. Icon-swap rows are variant-conditional in Figma (leftIcon1 / rightIcon1 INSTANCE_SWAP cpd exist only on the Nested tag?=False branch); when rootTag is true the Nested group TEXT path takes over instead.',
   },
 
   {
