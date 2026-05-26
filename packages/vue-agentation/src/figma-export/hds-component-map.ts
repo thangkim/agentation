@@ -537,6 +537,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'presence', vueProp: 'disabled', figmaProperty: 'State', trueValue: 'Disabled', falseValue: 'Default' },
       { kind: 'presence', vueProp: 'rootTag', figmaProperty: 'Nested tag?', trueValue: 'True', falseValue: 'False' },
       { kind: 'text', vueProp: 'rootTag', figmaSlot: 'Nested group' },
+      // Walker-synthetic Dashed border? gate (Task 5.2.A).
+      { kind: 'variant', vueProp: '_isDashed', figmaProperty: 'Dashed border?', values: BOOL_VARIANT_VALUES },
     ],
     silentProps: ['maxWidthInRem'],
     syntheticProps: {
@@ -591,6 +593,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'text', vueProp: 'label', figmaSlot: 'Label' },
       { kind: 'boolean-presence', vueProp: 'description', figmaSlot: 'hasDescription?' },
       { kind: 'text', vueProp: 'description', figmaSlot: 'Description' },
+      // Walker-synthetic isIndeterminate? gate (Task 5.2.C — DOM input.indeterminate).
+      { kind: 'variant', vueProp: '_isIndeterminate', figmaProperty: 'isIndeterminate?', values: BOOL_VARIANT_VALUES },
     ],
     syntheticProps: {
       _isIndeterminate: {
@@ -881,6 +885,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'boolean-presence', vueProp: 'info', figmaSlot: 'hasInfo?' },
       // Real SLOT (added 2026-05-24, HDS refactor from INSTANCE_SWAP).
       { kind: 'slot-content', vueProp: '_defaultSlot', slotIdentifier: 'Content Slot#34529:7' },
+      // Walker-synthetic hasActions? gate (Task 5.2.D — named-slot presence).
+      { kind: 'boolean-presence', vueProp: '_hasActions', figmaSlot: 'hasActions?' },
       // Unmapped Figma cpd (intentional, no Vue counterpart):
       //   show Resize tooltip?#28859:7 — design polish, default true; no Vue prop.
       //   Type (Inline/Surface) — no Vue counterpart; locked to Inline via defaultVariant.
@@ -1157,6 +1163,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'variant', vueProp: 'theme', figmaProperty: 'Theme', values: LIGHT_DARK_VALUES },
       { kind: 'boolean', vueProp: 'draggable', figmaSlot: 'Draggable?' },
       { kind: 'boolean', vueProp: 'closeable', figmaSlot: 'Closeable?' },
+      // Walker-synthetic has Text? gate (Task 5.2.A — actions.some(a => a.label)).
+      { kind: 'variant', vueProp: '_hasText', figmaProperty: 'has Text?', values: BOOL_VARIANT_VALUES },
     ],
     syntheticProps: {
       _hasText: {
@@ -1193,6 +1201,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     defaultVariant: { Type: 'Single-line TextInput' },
     propMap: [
       { kind: 'variant', vueProp: 'multiline', figmaProperty: 'Type', values: COPYBOX_TYPE_VALUES },
+      // Walker-synthetic 2nd button? gate (Task 5.2.D — named-slot presence).
+      { kind: 'boolean-presence', vueProp: '_hasAdditionalButtons', figmaSlot: '2nd button?' },
     ],
     syntheticProps: {
       _hasAdditionalButtons: {
@@ -1512,6 +1522,10 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       // compute (Task 5.2) — level-0 rows leave the line off.
       { kind: 'boolean-presence', vueProp: '_showCheckbox', figmaSlot: 'show Checkbox' },
       { kind: 'boolean-presence', vueProp: '_showVerticalLine', figmaSlot: 'show Vertical line' },
+      // Walker-synthetic has empty gap? gate (Task 5.2.F — sibling-aware).
+      // Leaf rows whose tree-manager siblings include a parent need the
+      // empty 16px chevron slot for column alignment.
+      { kind: 'boolean-presence', vueProp: '_hasEmptyGap', figmaSlot: 'has empty gap?' },
       // Label + Description live on a nested "Checkbox" instance (verified
       // Phase 0 audit). Mapped via nested-text so the plugin's existing
       // nested-instance setProperties path applies.
