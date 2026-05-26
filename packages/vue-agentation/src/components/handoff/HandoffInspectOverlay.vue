@@ -17,10 +17,11 @@
 // use-live-element-tracking, so scrolling and layout shifts keep them aligned.
 // =============================================================================
 
-import { ref, computed, watch, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, onUnmounted } from 'vue'
 import type { InspectState } from '../../composables/use-inspect-mode'
 import { register } from '../../measurement/composables/use-live-element-tracking'
 import type { Rect } from '../../measurement/types'
+import { computeSpecCardPlacement } from '../../utils/spec-card-placement'
 import HandoffSpecCard from './HandoffSpecCard.vue'
 import HandoffBandsOverlay from './HandoffBandsOverlay.vue'
 import FloatingAnchoredMenu from '../FloatingAnchoredMenu.vue'
@@ -166,35 +167,85 @@ const lockedStyle = computed(() => rectToStyle(lockedRect.value))
 const hoverStyle = computed(() => rectToStyle(hoverPreviewRect.value))
 
 // ---------------------------------------------------------------------------
-// Spec card positioning — anchored next to the locked rect, with flip logic.
+// Spec card positioning — viewport-aware placement via computeSpecCardPlacement.
+//
+// CRITICAL: width stays FIXED at CARD_WIDTH; the measured natural size is
+// used ONLY to decide placement (which side fits, whether to flip). We do
+// NOT apply the measured width/height back as inline styles — combined with
+// border-box + overflow-y:auto scrollbar that creates a feedback loop where
+// each ResizeObserver measurement is slightly smaller than the previously
+// set width, shrinking the card to zero over a few frames.
+//
+// We use offsetWidth/offsetHeight (border-box, no transform scaling) for
+// the natural-size measurement so the placement math sees the actual
+// rendered box, not the content-box (which would be smaller than the set
+// width when Tailwind's preflight applies border-box universally).
 // ---------------------------------------------------------------------------
 
 const CARD_WIDTH = 320
-const CARD_OFFSET = 12
+
+const cardEl = ref<HTMLDivElement | null>(null)
+const cardNaturalSize = ref({ width: CARD_WIDTH, height: 400 })
+const viewportTick = ref(0)
+
+let cardResizeObserver: ResizeObserver | null = null
+
+watch(cardEl, (el, _old, onCleanup) => {
+  if (!el || typeof ResizeObserver === 'undefined') return
+  cardResizeObserver?.disconnect()
+  cardResizeObserver = new ResizeObserver(() => {
+    // Read offsetWidth/offsetHeight (border-box) rather than entry.contentRect
+    // (content-box) so the measured natural size reflects the rendered outer
+    // box. The value drives placement decisions only — it is never written
+    // back to the card's inline style.
+    if (!el) return
+    cardNaturalSize.value = {
+      width: el.offsetWidth || CARD_WIDTH,
+      height: el.offsetHeight || 400,
+    }
+  })
+  cardResizeObserver.observe(el)
+  onCleanup(() => { cardResizeObserver?.disconnect(); cardResizeObserver = null })
+})
+
+function onViewportResize() { viewportTick.value++ }
+onMounted(() => {
+  if (typeof window !== 'undefined') window.addEventListener('resize', onViewportResize)
+})
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') window.removeEventListener('resize', onViewportResize)
+  cardResizeObserver?.disconnect()
+})
 
 const cardStyle = computed(() => {
+  // Touch viewportTick so resize listener re-triggers the computed.
+  void viewportTick.value
   const r = lockedRect.value
   if (!r) return { display: 'none' as const }
 
-  const vw = typeof window !== 'undefined' ? window.innerWidth : 1024
-  const vh = typeof window !== 'undefined' ? window.innerHeight : 768
-
-  // Prefer right of the element; flip to the left if overflowing
-  let left = r.left + r.width + CARD_OFFSET
-  if (left + CARD_WIDTH > vw - 8) {
-    left = r.left - CARD_WIDTH - CARD_OFFSET
+  const viewport = {
+    width: typeof window !== 'undefined' ? window.innerWidth : 1024,
+    height: typeof window !== 'undefined' ? window.innerHeight : 768,
   }
-  left = Math.max(8, left)
 
-  // Top-align to the element; clamp inside viewport
-  const top = Math.max(8, Math.min(r.top, vh - 80))
+  const placement = computeSpecCardPlacement(
+    { left: r.left, top: r.top, width: r.width, height: r.height },
+    viewport,
+    cardNaturalSize.value,
+  )
+
+  // Cap maxHeight at viewport (not the measured natural height) so the card
+  // grows freely to fit its content up to that ceiling. Applying the
+  // measured height back as maxHeight would clamp the card to whatever it
+  // happened to be on the previous frame, preventing growth.
+  const viewportMaxHeight = Math.max(120, viewport.height - 16)
 
   return {
     position: 'fixed' as const,
-    left: `${left}px`,
-    top: `${top}px`,
+    left: `${placement.left}px`,
+    top: `${placement.top}px`,
     width: `${CARD_WIDTH}px`,
-    maxHeight: `${vh - 16}px`,
+    maxHeight: `${viewportMaxHeight}px`,
     zIndex: '100001',
   }
 })
@@ -234,6 +285,7 @@ const cardStyle = computed(() => {
       <!-- Spec card popup -->
       <div
         v-if="context && lockedRect"
+        ref="cardEl"
         class="inspect-card"
         data-agentation-root
         :style="cardStyle"

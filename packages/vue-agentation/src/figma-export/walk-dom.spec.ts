@@ -154,46 +154,51 @@ describe('walkDom — visibility filter', () => {
     expect(collectTags(result.root)).not.toContain('span')
   })
 
-  it('skips a visibility:hidden element and its entire subtree', async () => {
+  it('emits a visibility:hidden element with paintSuppressed (preserves layout box)', async () => {
+    // CSS spec: `visibility: hidden` keeps the box in layout — it must be
+    // emitted so the renderer can preserve the spacer for auto-layout
+    // reconciliation (HTreeNode leaf indent canary). The flag instructs the
+    // renderer to apply opacity:0 so the box stays invisible.
     const hidden = document.createElement('p')
-    hidden.setAttribute('style', 'visibility:hidden')
+    hidden.setAttribute('style', 'visibility:hidden;width:16px;height:24px')
     hidden.appendChild(document.createTextNode('invisible'))
-    const child = document.createElement('em')
-    hidden.appendChild(child)
     const parent = el('section', { children: [hidden] })
 
     const result = await walkDom(parent, { includeTextContent: true })
     expect(result.ok).toBe(true)
     if (!result.ok) return
 
-    function collectTags(node: FigmaExportNode): string[] {
-      return [node.tag, ...node.children.flatMap(collectTags)]
-    }
-    // p is the hidden element — must be absent
-    expect(result.root.children.map(c => c.tag)).not.toContain('p')
-    // em is inside the hidden p — must be absent too
-    expect(collectTags(result.root)).not.toContain('em')
+    const pNode = result.root.children.find((c) => c.tag === 'p')
+    expect(pNode).toBeDefined()
+    expect(pNode?.paintSuppressed).toBe(true)
   })
 
-  it('skips an opacity:0 element and its entire subtree', async () => {
-    const hidden = document.createElement('span')
-    hidden.setAttribute('style', 'opacity:0')
+  it('emits an opacity:0 element with paintSuppressed (preserves layout box)', async () => {
+    const hidden = document.createElement('div')
+    hidden.setAttribute('style', 'opacity:0;width:24px;height:24px')
     hidden.appendChild(document.createTextNode('ghost'))
-    const child = document.createElement('strong')
-    hidden.appendChild(child)
     const parent = el('section', { children: [hidden] })
 
     const result = await walkDom(parent, { includeTextContent: true })
     expect(result.ok).toBe(true)
     if (!result.ok) return
 
-    function collectTags(node: FigmaExportNode): string[] {
-      return [node.tag, ...node.children.flatMap(collectTags)]
-    }
-    // span is the opacity:0 element — must be absent
-    expect(result.root.children.map(c => c.tag)).not.toContain('span')
-    // strong is inside the hidden span — must be absent too
-    expect(collectTags(result.root)).not.toContain('strong')
+    const divNode = result.root.children.find((c) => c.tag === 'div')
+    expect(divNode).toBeDefined()
+    expect(divNode?.paintSuppressed).toBe(true)
+  })
+
+  it('does NOT mark plain (visible) elements with paintSuppressed', async () => {
+    const visible = document.createElement('div')
+    visible.setAttribute('style', 'width:24px;height:24px')
+    const parent = el('section', { children: [visible] })
+
+    const result = await walkDom(parent)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const divNode = result.root.children.find((c) => c.tag === 'div')
+    expect(divNode).toBeDefined()
+    expect(divNode?.paintSuppressed).toBeUndefined()
   })
 
   it('skips an element with a 0×0 bounding rect', async () => {
@@ -280,7 +285,7 @@ describe('walkDom — unseal mapped nodes (Phase 1.2)', () => {
   function attachVueInstance(el: HTMLElement, name: string, props: Record<string, unknown>): void {
     const instance: any = {
       type: { __name: name, name },
-      vnode: { props: { ...props } },
+      vnode: { props: { ...props }, el },
       parent: null,
       root: null,
       appContext: undefined,
@@ -307,6 +312,1413 @@ describe('walkDom — unseal mapped nodes (Phase 1.2)', () => {
     // mapped nodes and returned early before recursing.
     expect(result.root.children.length).toBeGreaterThan(0)
     expect(result.root.children[0].tag).toBe('span')
+  })
+})
+
+describe('walkDom — Phase 4 slot-content emission', () => {
+  /**
+   * Attach a realistic Vue 3.5 instance shape to `el` for slot-content tests.
+   *
+   * The walker identifies slot content by walking `instance.subTree` and
+   * checking each vnode's `ctx`: vnodes authored by HDS-internal components
+   * have ctx === one of the internal instances, vnodes authored by the
+   * consumer have ctx === some EXTERNAL instance (the user's page). This
+   * helper builds a faithful subTree mirroring the rendered DOM where:
+   *   - vnodes for elements NOT in `slotEls` have ctx === instance
+   *     (treated as HDS-internal chrome)
+   *   - vnodes for elements IN `slotEls` have ctx === a synthesised
+   *     "consumer" instance NOT reachable from instance.subTree
+   *     (the user's page component)
+   */
+  function attachVueInstance(
+    el: HTMLElement,
+    name: string,
+    props: Record<string, unknown>,
+    slotEls?: Element[],
+  ): void {
+    const consumer: any = { type: { __name: '_test_consumer' } }
+    const instance: any = {
+      type: { __name: name, name },
+      vnode: { props: { ...props }, el },
+      parent: consumer,
+      root: null,
+      appContext: undefined,
+    }
+    const slotSet = new Set<Element>(slotEls ?? [])
+
+    function build(domEl: Element): any {
+      const ctx = slotSet.has(domEl) ? consumer : instance
+      const childVnodes: any[] = []
+      for (const child of Array.from(domEl.children)) {
+        childVnodes.push(build(child))
+      }
+      return { el: domEl, ctx, children: childVnodes }
+    }
+    instance.subTree = build(el)
+    ;(el as any).__vueParentComponent = instance
+  }
+
+  it('captures ONLY default-slot vnodes into slotOverride.nodes (not chrome)', async () => {
+    // Real HModal DOM shape: header band + body content + footer band as
+    // sibling children of the modal root. Only the body content is the
+    // user's payload — phase 4's original walker cloned all three bands
+    // into the slot, producing a duplicated modal in Figma.
+    const headerBand = document.createElement('div')
+    headerBand.appendChild(document.createTextNode('Header'))
+    const bodyChildA = document.createElement('p')
+    bodyChildA.appendChild(document.createTextNode('Body line A'))
+    const bodyChildB = document.createElement('p')
+    bodyChildB.appendChild(document.createTextNode('Body line B'))
+    const footerBand = document.createElement('div')
+    footerBand.appendChild(document.createTextNode('Footer'))
+    const modal = el('div', {
+      children: [headerBand, bodyChildA, bodyChildB, footerBand],
+    })
+    attachVueInstance(modal, 'HModal', { size: 'md', title: 'Confirm delete' }, [
+      bodyChildA,
+      bodyChildB,
+    ])
+
+    const result = await walkDom(modal, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const slotOverride = result.root.mapping?.slotOverrides?.['Slot#33638:5']
+    expect(slotOverride).toBeDefined()
+    if (!slotOverride || slotOverride.type !== 'slot-content') return
+    expect(slotOverride.slotIdentifier).toBe('Slot#33638:5')
+    // Only the two body <p> elements — header/footer divs excluded.
+    expect(slotOverride.nodes).toHaveLength(2)
+    expect(slotOverride.nodes[0].tag).toBe('p')
+    expect(slotOverride.nodes[1].tag).toBe('p')
+    // Direct children of the modal node still include all 4 (the chrome
+    // remains walked so default-mode/fallback can clone the full subtree).
+    expect(result.root.children).toHaveLength(4)
+  })
+
+  it('drills through component vnodes whose .el is a Comment anchor', async () => {
+    // Slot content is a fragment-rooted component (`<HCard>…</HCard>` whose
+    // template emits a fragment). Vue parks the component vnode's `.el` on
+    // a Comment anchor; the real rendered root sits at vnode.component
+    // .subTree.el. The walker must drill into subTree.
+    const cardRoot = document.createElement('section')
+    cardRoot.appendChild(document.createTextNode('card'))
+    const modal = el('div', { children: [cardRoot] })
+    // Manually patch the subTree so the slot vnode is a component vnode
+    // with `.el = null` and the rendered element lives at component.subTree.
+    attachVueInstance(modal, 'HModal', { size: 'md' }, [cardRoot])
+    const inst: any = (modal as any).__vueParentComponent
+    const consumer = inst.parent
+    // Replace the cardRoot vnode with a component-vnode shape.
+    inst.subTree.children = [{
+      el: null,
+      ctx: consumer,
+      component: { subTree: { el: cardRoot, ctx: consumer, children: [] } },
+    }]
+
+    const result = await walkDom(modal, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const slotOverride = result.root.mapping?.slotOverrides?.['Slot#33638:5']
+    if (!slotOverride || slotOverride.type !== 'slot-content') {
+      throw new Error('expected slot-content override')
+    }
+    expect(slotOverride.nodes).toHaveLength(1)
+    expect(slotOverride.nodes[0].tag).toBe('section')
+  })
+
+  it('captures slot vnodes that sit DEEP inside the rendered chrome', async () => {
+    // HDS HModal/HDrawer/HCollapsible all wrap the default slot inside a
+    // body-wrapper element that sits between the component root and the
+    // user's slot content. The walker must find slot vnodes anywhere in
+    // the subtree, not just at the top level.
+    const bodyChildA = document.createElement('p')
+    bodyChildA.appendChild(document.createTextNode('Body line A'))
+    const bodyChildB = document.createElement('p')
+    bodyChildB.appendChild(document.createTextNode('Body line B'))
+    const bodyWrapper = document.createElement('div')
+    bodyWrapper.appendChild(bodyChildA)
+    bodyWrapper.appendChild(bodyChildB)
+    const headerBand = document.createElement('div')
+    headerBand.appendChild(document.createTextNode('Header'))
+    const footerBand = document.createElement('div')
+    footerBand.appendChild(document.createTextNode('Footer'))
+    const modal = el('div', { children: [headerBand, bodyWrapper, footerBand] })
+    attachVueInstance(modal, 'HModal', { size: 'md' }, [bodyChildA, bodyChildB])
+
+    const result = await walkDom(modal, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const slotOverride = result.root.mapping?.slotOverrides?.['Slot#33638:5']
+    if (!slotOverride || slotOverride.type !== 'slot-content') {
+      throw new Error('expected slot-content override')
+    }
+    // Only the two body <p> elements — header/footer divs AND the
+    // body-wrapper itself stay out of the slot subset.
+    expect(slotOverride.nodes).toHaveLength(2)
+    expect(slotOverride.nodes[0].tag).toBe('p')
+    expect(slotOverride.nodes[1].tag).toBe('p')
+  })
+
+  it('emits empty slotOverride.nodes when the default slot has no content', async () => {
+    // Designer used `<HModal>` without body content — no slot vnodes are
+    // authored by the consumer. The plugin removes the default placeholder
+    // and leaves the slot empty.
+    const modal = el('div')
+    attachVueInstance(modal, 'HModal', { size: 'md' }, [])
+
+    const result = await walkDom(modal, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const slotOverride = result.root.mapping?.slotOverrides?.['Slot#33638:5']
+    if (!slotOverride || slotOverride.type !== 'slot-content') {
+      throw new Error('expected slot-content override')
+    }
+    expect(slotOverride.nodes).toEqual([])
+  })
+
+  it('keeps slotOverride.nodes independent from node.children (structuredClone)', async () => {
+    const body = document.createElement('p')
+    body.appendChild(document.createTextNode('Body'))
+    const modal = el('div', { children: [body] })
+    attachVueInstance(modal, 'HModal', { size: 'md' }, [body])
+
+    const result = await walkDom(modal, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const slotOverride = result.root.mapping?.slotOverrides?.['Slot#33638:5']
+    if (!slotOverride || slotOverride.type !== 'slot-content') {
+      throw new Error('expected slot-content override')
+    }
+    // Cloned — same shape but not the same identity, so the plugin's slot
+    // render and clone fallback don't share child node references.
+    expect(slotOverride.nodes[0]).not.toBe(result.root.children[0])
+    expect(slotOverride.nodes[0].tag).toBe(result.root.children[0].tag)
+  })
+
+  it('does not attach the HModal mapping to descendant divs inside the modal template (no nested-modal recursion)', async () => {
+    // Regression: Vue sets __vueParentComponent on EVERY element a component
+    // renders. Before the fix in detectComponentChain, every nested <div>
+    // inside HModal resolved as HModal because getInstance walked up the DOM
+    // and found the same instance pointer. The walker then attached an HModal
+    // mapping to each descendant and slot-fill recursed infinitely (verified
+    // by the Phase 4 manual smoke — modals nested inside the slot in Figma).
+    const headerWrapper = document.createElement('div')
+    const bodyWrapper = document.createElement('div')
+    const bodyText = document.createElement('p')
+    bodyText.appendChild(document.createTextNode('Body'))
+    bodyWrapper.appendChild(bodyText)
+    const modal = el('div', { children: [headerWrapper, bodyWrapper] })
+    // Simulate Vue propagating __vueParentComponent to descendants but only
+    // the modal's own root carrying vnode.el = modal.
+    const instance: any = {
+      type: { __name: 'HModal', name: 'HModal' },
+      vnode: { props: { size: 'md' }, el: modal },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(modal as any).__vueParentComponent = instance
+    ;(headerWrapper as any).__vueParentComponent = instance
+    ;(bodyWrapper as any).__vueParentComponent = instance
+    ;(bodyText as any).__vueParentComponent = instance
+
+    const result = await walkDom(modal, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    // Root resolves as HModal.
+    expect(result.root.mapping).toBeDefined()
+    expect(result.root.vueComponent?.name).toBe('HModal')
+
+    // Descendants do NOT carry an HModal mapping — they're plain DOM inside
+    // the modal's template, not Vue components themselves.
+    const descendants: FigmaExportNode[] = []
+    function collect(n: FigmaExportNode): void {
+      for (const c of n.children) {
+        descendants.push(c)
+        collect(c)
+      }
+    }
+    collect(result.root)
+    for (const d of descendants) {
+      expect(d.mapping).toBeUndefined()
+      expect(d.vueComponent).toBeUndefined()
+    }
+  })
+
+  it('does not emit slot-content for components that have no slot-content mapping (HButton)', async () => {
+    const button = el('button', { text: 'Save' })
+    attachVueInstance(button, 'HButton', { type: 'primary-highlight', label: 'Save' })
+
+    const result = await walkDom(button, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const overrides = Object.values(result.root.mapping?.slotOverrides ?? {})
+    expect(overrides.some(o => o.type === 'slot-content')).toBe(false)
+  })
+})
+
+describe('walkDom — Phase 4 TreeNode synthetic prop enrichment', () => {
+  function attachVueInstance(el: HTMLElement, name: string, props: Record<string, unknown>): void {
+    const instance: any = {
+      type: { __name: name, name },
+      vnode: { props: { ...props }, el },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(el as any).__vueParentComponent = instance
+  }
+
+  it('unpacks the node prop into synthetic _label, _icon, _hasChild, _nestLevel and reads _state from data-state', async () => {
+    const row = document.createElement('div')
+    row.setAttribute('data-state', 'hovered')
+    document.body.appendChild(row)
+    attachVueInstance(row, 'TreeNode', {
+      node: {
+        label: 'Dashboards',
+        icon: 'folder',
+        isLeaf: false,
+        children: [{ label: 'child' }],
+        tmNode: { level: 2 },
+      },
+    })
+
+    const result = await walkDom(row)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const props = result.root.vueComponent?.props as Record<string, unknown>
+    expect(props._label).toBe('Dashboards')
+    expect(props._icon).toBe('folder')
+    expect(props._hasChild).toBe(true)
+    expect(props._nestLevel).toBe('2')
+    expect(props._state).toBe('hovered')
+  })
+
+  it('clamps _nestLevel to 0..3', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstance(row, 'TreeNode', {
+      node: { label: 'Deep', isLeaf: true, tmNode: { level: 9 } },
+    })
+    const result = await walkDom(row)
+    if (!result.ok) return
+    expect((result.root.vueComponent?.props as Record<string, unknown>)._nestLevel).toBe('3')
+  })
+
+  it('treats leaf nodes as _hasChild=false even with a children array', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstance(row, 'TreeNode', {
+      node: { label: 'L', isLeaf: true, children: [{}], tmNode: { level: 0 } },
+    })
+    const result = await walkDom(row)
+    if (!result.ok) return
+    expect((result.root.vueComponent?.props as Record<string, unknown>)._hasChild).toBe(false)
+  })
+
+  it('defaults _nestLevel to "0" when tmNode is absent', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstance(row, 'TreeNode', {
+      node: { label: 'No level', isLeaf: true },
+    })
+    const result = await walkDom(row)
+    if (!result.ok) return
+    expect((result.root.vueComponent?.props as Record<string, unknown>)._nestLevel).toBe('0')
+  })
+
+  it('pulls node data from `.hui-tree-node-content` descendant when TreeNode props lack it (real HDS shape)', async () => {
+    // Real HDS TreeNode receives only `index` from <Tree>'s v-for and
+    // resolves the node via context; the `node` data is bound onto
+    // TreeNodeContent at the descendant. The walker must fall back to
+    // reading that descendant's vnode props.
+    const row = document.createElement('div')
+    row.className = 'hui-tree-node'
+    const inner = document.createElement('div')
+    const content = document.createElement('div')
+    content.className = 'hui-tree-node-content'
+    inner.appendChild(content)
+    row.appendChild(inner)
+    document.body.appendChild(row)
+
+    attachVueInstance(row, 'TreeNode', { index: 0 })
+
+    const contentInst: any = {
+      type: { __name: 'TreeNodeContent', name: 'TreeNodeContent' },
+      vnode: {
+        props: {
+          node: {
+            label: 'Recents',
+            icon: 'clock',
+            children: [{ label: 'a' }, { label: 'b' }],
+          },
+        },
+        el: content,
+      },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(content as any).__vueParentComponent = contentInst
+
+    const result = await walkDom(row)
+    if (!result.ok) return
+    const props = result.root.vueComponent?.props as Record<string, unknown>
+    expect(props._label).toBe('Recents')
+    expect(props._icon).toBe('clock')
+    expect(props._hasChild).toBe(true)
+  })
+})
+
+describe('walkDom — Phase 5 Task 5.2 prop-derived synthetics', () => {
+  function attachVueInstance(el: HTMLElement, name: string, props: Record<string, unknown>): void {
+    const instance: any = {
+      type: { __name: name, name },
+      vnode: { props: { ...props }, el },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(el as any).__vueParentComponent = instance
+  }
+
+  async function walkAndGetProps(root: HTMLElement): Promise<Record<string, unknown>> {
+    const result = await walkDom(root)
+    if (!result.ok) throw new Error('walkDom failed')
+    return result.root.vueComponent?.props as Record<string, unknown>
+  }
+
+  it('HTag → _isDashed=true when borderStyle=dashed', async () => {
+    const tag = document.createElement('div')
+    document.body.appendChild(tag)
+    attachVueInstance(tag, 'HTag', { tag: 'Beta', theme: 'red', borderStyle: 'dashed' })
+    expect((await walkAndGetProps(tag))._isDashed).toBe(true)
+  })
+
+  it('HTag → _isDashed=false for non-dashed borderStyle', async () => {
+    const tag = document.createElement('div')
+    document.body.appendChild(tag)
+    attachVueInstance(tag, 'HTag', { tag: 'Beta', borderStyle: 'solid' })
+    expect((await walkAndGetProps(tag))._isDashed).toBe(false)
+  })
+
+  it('HSelect → _hasTag=true when multiple AND 2+ resolved options', async () => {
+    const sel = document.createElement('div')
+    document.body.appendChild(sel)
+    attachVueInstance(sel, 'HSelect', {
+      multiple: true,
+      modelValue: ['a', 'b'],
+      options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }, { value: 'c', label: 'C' }],
+    })
+    expect((await walkAndGetProps(sel))._hasTag).toBe(true)
+  })
+
+  it('HSelect → _hasTag=false for single-select trigger', async () => {
+    const sel = document.createElement('div')
+    document.body.appendChild(sel)
+    attachVueInstance(sel, 'HSelect', { modelValue: 'a', options: [{ value: 'a', label: 'A' }] })
+    expect((await walkAndGetProps(sel))._hasTag).toBe(false)
+  })
+
+  it('HSelect → _hasTag=false for multiple with only 1 resolved match', async () => {
+    const sel = document.createElement('div')
+    document.body.appendChild(sel)
+    attachVueInstance(sel, 'HSelect', {
+      multiple: true,
+      modelValue: ['a'],
+      options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }],
+    })
+    expect((await walkAndGetProps(sel))._hasTag).toBe(false)
+  })
+
+  it('HFloatingToolbar → _hasText=true when any action has a label', async () => {
+    const toolbar = document.createElement('div')
+    document.body.appendChild(toolbar)
+    attachVueInstance(toolbar, 'HFloatingToolbar', {
+      actions: [{ icon: 'configuration' }, { label: 'Save' }],
+    })
+    expect((await walkAndGetProps(toolbar))._hasText).toBe(true)
+  })
+
+  it('HFloatingToolbar → _hasText=false when all actions are icon-only', async () => {
+    const toolbar = document.createElement('div')
+    document.body.appendChild(toolbar)
+    attachVueInstance(toolbar, 'HFloatingToolbar', {
+      actions: [{ icon: 'configuration' }, { icon: 'trash-alt' }],
+    })
+    expect((await walkAndGetProps(toolbar))._hasText).toBe(false)
+  })
+
+  it('HFloatingToolbar → _toolbarActionSlots derives per-action Figma payload + visibility gates', async () => {
+    const toolbar = document.createElement('div')
+    document.body.appendChild(toolbar)
+    attachVueInstance(toolbar, 'HFloatingToolbar', {
+      actions: [
+        { type: 'primary-highlight', label: 'Save', icon: 'configuration' },
+        { type: 'tertiary-default', icon: 'pencil' },  // icon-only
+        { type: 'tertiary-default', label: 'Delete' },
+      ],
+    })
+    const props = await walkAndGetProps(toolbar)
+    expect(props._hasButton2).toBe(true)
+    expect(props._hasButton3).toBe(true)
+    expect(props._hasButton4).toBe(false)
+    expect(props._hasButton5).toBe(false)
+    expect(props._hasButton6).toBe(false)
+    const slots = props._toolbarActionSlots as Array<Record<string, unknown>>
+    expect(slots.length).toBe(3)
+    expect(slots[0]).toEqual({
+      variantOverrides: { Type: 'Primary/Highlight' },
+      slotOverrides: {
+        Label: { type: 'text', value: 'Save' },
+        'Icon Left': { type: 'boolean', value: true },
+        '↳ Icon': { type: 'instance-swap', figmaKey: 'e0cc2fa5bd13d697d8ef326f84c6532c41d49d48' },
+      },
+    })
+    expect(slots[1]).toEqual({
+      variantOverrides: { Type: 'Tertiary/Default', 'Icon Only': 'True' },
+      slotOverrides: {
+        'Icon Left': { type: 'boolean', value: true },
+        '↳ Icon': { type: 'instance-swap', figmaKey: '03be8dd38ee64bfbdefa73965d5c5106921b77ff' },
+      },
+    })
+  })
+
+  it('HFloatingToolbar → 7 actions still emit only 6 slots (overflow dropped)', async () => {
+    const toolbar = document.createElement('div')
+    document.body.appendChild(toolbar)
+    attachVueInstance(toolbar, 'HFloatingToolbar', {
+      actions: new Array(7).fill(0).map((_, i) => ({ type: 'tertiary-default', label: `A${i}` })),
+    })
+    const props = await walkAndGetProps(toolbar)
+    expect(props._hasButton6).toBe(true)
+    expect((props._toolbarActionSlots as unknown[]).length).toBe(6)
+  })
+
+  it('HFloatingToolbar → no actions leaves _toolbarActionSlots empty + all gates false', async () => {
+    const toolbar = document.createElement('div')
+    document.body.appendChild(toolbar)
+    attachVueInstance(toolbar, 'HFloatingToolbar', { actions: [] })
+    const props = await walkAndGetProps(toolbar)
+    expect(props._hasButton2).toBe(false)
+    expect(props._hasButton6).toBe(false)
+    expect((props._toolbarActionSlots as unknown[]).length).toBe(0)
+  })
+
+  it('HSegmentedControl → _segmentCount clamps items.length to [2, 6]', async () => {
+    const ctl = document.createElement('div')
+    document.body.appendChild(ctl)
+    attachVueInstance(ctl, 'HSegmentedControl', {
+      items: [{ value: 1 }, { value: 2 }, { value: 3 }, { value: 4 }],
+    })
+    expect((await walkAndGetProps(ctl))._segmentCount).toBe('4')
+
+    const big = document.createElement('div')
+    document.body.appendChild(big)
+    attachVueInstance(big, 'HSegmentedControl', {
+      items: new Array(20).fill(0).map((_, i) => ({ value: i })),
+    })
+    expect((await walkAndGetProps(big))._segmentCount).toBe('6')
+
+    const tiny = document.createElement('div')
+    document.body.appendChild(tiny)
+    attachVueInstance(tiny, 'HSegmentedControl', { items: [{ value: 1 }] })
+    expect((await walkAndGetProps(tiny))._segmentCount).toBe('2')
+  })
+
+  it('HTabs → _tabCount clamps Horizontal to [2, 10]', async () => {
+    const tabs = document.createElement('div')
+    document.body.appendChild(tabs)
+    attachVueInstance(tabs, 'HTabs', {
+      orientation: 'horizontal',
+      tabs: new Array(15).fill(0).map((_, i) => ({ id: String(i), label: `T${i}` })),
+    })
+    expect((await walkAndGetProps(tabs))._tabCount).toBe('10')
+  })
+
+  it('HTabs → _tabCount clamps Vertical to [1, 15]', async () => {
+    const tabs = document.createElement('div')
+    document.body.appendChild(tabs)
+    attachVueInstance(tabs, 'HTabs', {
+      orientation: 'vertical',
+      tabs: [{ id: 'a', label: 'A' }],
+    })
+    expect((await walkAndGetProps(tabs))._tabCount).toBe('1')
+  })
+
+  it('HAvatarGroup → _avatarSlots derives Type+Badge per AvatarInfo[i]', async () => {
+    const grp = document.createElement('div')
+    document.body.appendChild(grp)
+    attachVueInstance(grp, 'HAvatarGroup', {
+      size: 'md',
+      avatars: [
+        { image: 'https://example.com/a.jpg' },          // [0] Image
+        { initials: 'HD', badge: 'lg' },                  // [1] Text + Large
+        { initials: 'AB' },                               // [2] Text only
+        { image: 'https://example.com/d.jpg', badge: 'sm' }, // [3] Image + Small
+        { name: 'no-content' },                           // [4] no Type, no Badge — empty payload
+      ],
+    })
+    const slots = (await walkAndGetProps(grp))._avatarSlots as Array<{ variantOverrides: Record<string, string> }>
+    expect(slots).toEqual([
+      { variantOverrides: { Type: 'Image' } },
+      { variantOverrides: { Type: 'Text', Badge: 'Large' } },
+      { variantOverrides: { Type: 'Text' } },
+      { variantOverrides: { Type: 'Image', Badge: 'Small' } },
+      { variantOverrides: {} },
+    ])
+  })
+
+  it('HAvatarGroup → _avatarSlots clamps at 5 positions (master variant layout)', async () => {
+    const grp = document.createElement('div')
+    document.body.appendChild(grp)
+    attachVueInstance(grp, 'HAvatarGroup', {
+      size: 'sm',
+      avatars: new Array(8).fill(0).map((_, i) => ({ initials: `A${i}` })),
+    })
+    const slots = (await walkAndGetProps(grp))._avatarSlots as unknown[]
+    expect(slots.length).toBe(5)
+  })
+
+  it('HAvatarGroup → no _avatarSlots when avatars prop is missing', async () => {
+    const grp = document.createElement('div')
+    document.body.appendChild(grp)
+    attachVueInstance(grp, 'HAvatarGroup', { size: 'md' })
+    expect((await walkAndGetProps(grp))._avatarSlots).toBeUndefined()
+  })
+
+  it('HCollapsibleSection → _hasLeftButton / _hasRightButton + _headerButtonSlots from buttons tuple', async () => {
+    const section = document.createElement('div')
+    document.body.appendChild(section)
+    attachVueInstance(section, 'HCollapsibleSection', {
+      label: 'Section',
+      buttons: [
+        { type: 'primary-highlight', label: 'Save', icon: 'configuration' },
+        { type: 'tertiary-default', icon: 'pencil' }, // icon-only
+      ],
+    })
+    const props = await walkAndGetProps(section)
+    expect(props._hasLeftButton).toBe(true)
+    expect(props._hasRightButton).toBe(true)
+    const slots = props._headerButtonSlots as Array<Record<string, unknown>>
+    expect(slots.length).toBe(2)
+    expect(slots[0]).toEqual({
+      variantOverrides: { Type: 'Primary/Highlight' },
+      slotOverrides: {
+        Label: { type: 'text', value: 'Save' },
+        'Icon Left': { type: 'boolean', value: true },
+        '↳ Icon': { type: 'instance-swap', figmaKey: 'e0cc2fa5bd13d697d8ef326f84c6532c41d49d48' },
+      },
+    })
+    // Icon-only button: no label, so Icon Only=True; pencil icon resolves
+    expect(slots[1]).toEqual({
+      variantOverrides: { Type: 'Tertiary/Default', 'Icon Only': 'True' },
+      slotOverrides: {
+        'Icon Left': { type: 'boolean', value: true },
+        '↳ Icon': { type: 'instance-swap', figmaKey: '03be8dd38ee64bfbdefa73965d5c5106921b77ff' },
+      },
+    })
+  })
+
+  it('HCollapsibleSection → _hasRightButton=false with only one button + clamps tuple length 3 to 2', async () => {
+    const single = document.createElement('div')
+    document.body.appendChild(single)
+    attachVueInstance(single, 'HCollapsibleSection', {
+      buttons: [{ type: 'primary-highlight', label: 'Only' }],
+    })
+    const props1 = await walkAndGetProps(single)
+    expect(props1._hasLeftButton).toBe(true)
+    expect(props1._hasRightButton).toBe(false)
+    expect((props1._headerButtonSlots as unknown[]).length).toBe(1)
+
+    const three = document.createElement('div')
+    document.body.appendChild(three)
+    attachVueInstance(three, 'HCollapsibleSection', {
+      buttons: [
+        { type: 'primary-highlight', label: 'A' },
+        { type: 'tertiary-default', label: 'B' },
+        { type: 'tertiary-default', label: 'C' }, // dropped
+      ],
+    })
+    const props3 = await walkAndGetProps(three)
+    expect((props3._headerButtonSlots as unknown[]).length).toBe(2)
+  })
+
+  it('HCollapsibleSection → buttons absent leaves _headerButtonSlots undefined', async () => {
+    const section = document.createElement('div')
+    document.body.appendChild(section)
+    attachVueInstance(section, 'HCollapsibleSection', { label: 'No buttons' })
+    const props = await walkAndGetProps(section)
+    expect(props._headerButtonSlots).toBeUndefined()
+    expect(props._hasLeftButton).toBeUndefined()
+  })
+
+  it('HCollapsibleSection → empty buttons array sets both gates false', async () => {
+    const section = document.createElement('div')
+    document.body.appendChild(section)
+    attachVueInstance(section, 'HCollapsibleSection', { buttons: [] })
+    const props = await walkAndGetProps(section)
+    expect(props._hasLeftButton).toBe(false)
+    expect(props._hasRightButton).toBe(false)
+    expect((props._headerButtonSlots as unknown[]).length).toBe(0)
+  })
+
+  it('HBreadcrumb → _itemCount clamps to [1, 4] and adjusts when showRoot=false', async () => {
+    const bc = document.createElement('div')
+    document.body.appendChild(bc)
+    attachVueInstance(bc, 'HBreadcrumb', { items: [{ label: 'a' }, { label: 'b' }, { label: 'c' }] })
+    expect((await walkAndGetProps(bc))._itemCount).toBe('3')
+
+    const hidden = document.createElement('div')
+    document.body.appendChild(hidden)
+    attachVueInstance(hidden, 'HBreadcrumb', {
+      showRoot: false,
+      items: [{ label: 'root' }, { label: 'a' }, { label: 'b' }],
+    })
+    expect((await walkAndGetProps(hidden))._itemCount).toBe('2')
+  })
+
+  it('HBreadcrumb → _breadcrumbSlots resolves label/icon/state with left-pad (5.8.B)', async () => {
+    const bc = document.createElement('div')
+    document.body.appendChild(bc)
+    attachVueInstance(bc, 'HBreadcrumb', {
+      items: [
+        { id: '1', label: 'Home', icon: 'home' },
+        { id: '2', label: 'Reports' },
+        { id: '3', label: 'Revenue' },
+      ],
+    })
+    const slots = (await walkAndGetProps(bc))._breadcrumbSlots as Array<Record<string, unknown>>
+    expect(slots.length).toBe(4) // left-padded to MAX_CRUMBS
+    // Up 3 Level slot is empty (left-pad).
+    expect(slots[0]).toEqual({})
+    // Position 1: Home with icon
+    const home = slots[1] as { variantOverrides: Record<string, string>; slotOverrides: Record<string, unknown> }
+    expect(home.variantOverrides).toEqual({ State: 'Default' })
+    expect(home.slotOverrides['Label']).toEqual({ type: 'text', value: 'Home' })
+    expect(home.slotOverrides['Icon Left?']).toEqual({ type: 'boolean', value: true })
+    expect((home.slotOverrides['↳ Icon Left'] as { type: string }).type).toBe('instance-swap')
+    // Position 2: Reports, no icon
+    const reports = slots[2] as { variantOverrides: Record<string, string>; slotOverrides: Record<string, unknown> }
+    expect(reports.variantOverrides).toEqual({ State: 'Default' })
+    expect(reports.slotOverrides['Icon Left?']).toBeUndefined()
+    // Position 3 (last): Revenue → State=Selected
+    const revenue = slots[3] as { variantOverrides: Record<string, string>; slotOverrides: Record<string, unknown> }
+    expect(revenue.variantOverrides).toEqual({ State: 'Selected' })
+    expect(revenue.slotOverrides['Label']).toEqual({ type: 'text', value: 'Revenue' })
+  })
+
+  it('HBreadcrumb → disabled crumb resolves to State=Disabled (overrides last-crumb Selected)', async () => {
+    const bc = document.createElement('div')
+    document.body.appendChild(bc)
+    attachVueInstance(bc, 'HBreadcrumb', {
+      items: [
+        { id: '1', label: 'Home' },
+        { id: '2', label: 'Locked', disabled: true },
+      ],
+    })
+    const slots = (await walkAndGetProps(bc))._breadcrumbSlots as Array<Record<string, unknown>>
+    expect(slots.length).toBe(4)
+    expect(slots[0]).toEqual({})
+    expect(slots[1]).toEqual({})
+    const last = slots[3] as { variantOverrides: Record<string, string> }
+    expect(last.variantOverrides.State).toBe('Disabled')
+  })
+
+  it('HBreadcrumb → showRoot=false drops items[0] from slots', async () => {
+    const bc = document.createElement('div')
+    document.body.appendChild(bc)
+    attachVueInstance(bc, 'HBreadcrumb', {
+      showRoot: false,
+      items: [
+        { id: '1', label: 'root' },
+        { id: '2', label: 'a' },
+        { id: '3', label: 'b' },
+      ],
+    })
+    const props = await walkAndGetProps(bc)
+    expect(props._itemCount).toBe('2')
+    const slots = props._breadcrumbSlots as Array<Record<string, unknown>>
+    // visibleCount=2 → offset=2 leading empties, slots[2]=a, slots[3]=b
+    expect(slots[0]).toEqual({})
+    expect(slots[1]).toEqual({})
+    const a = slots[2] as { slotOverrides: Record<string, unknown> }
+    expect(a.slotOverrides['Label']).toEqual({ type: 'text', value: 'a' })
+    const b = slots[3] as { slotOverrides: Record<string, unknown>; variantOverrides: Record<string, string> }
+    expect(b.slotOverrides['Label']).toEqual({ type: 'text', value: 'b' })
+    expect(b.variantOverrides.State).toBe('Selected')
+  })
+
+  it('HBreadcrumb → 6 items clamp to 4 (last 4 visible, root dropped)', async () => {
+    const bc = document.createElement('div')
+    document.body.appendChild(bc)
+    attachVueInstance(bc, 'HBreadcrumb', {
+      items: new Array(6).fill(0).map((_, i) => ({ id: String(i), label: `L${i}` })),
+    })
+    const props = await walkAndGetProps(bc)
+    expect(props._itemCount).toBe('4')
+    const slots = props._breadcrumbSlots as Array<Record<string, unknown>>
+    // visibleCount=4 → no left-pad; first 4 items map (items.slice(0,4)).
+    expect((slots[0] as { slotOverrides: { Label: { value: string } } }).slotOverrides.Label.value).toBe('L0')
+    expect((slots[3] as { slotOverrides: { Label: { value: string } } }).slotOverrides.Label.value).toBe('L3')
+  })
+
+  it('HTagList → _noTags + _tagSlots derives Text/Theme/Closable from props (5.8.G)', async () => {
+    const list = document.createElement('div')
+    document.body.appendChild(list)
+    attachVueInstance(list, 'HTagList', {
+      modelValue: ['First', 'Second', 'Third'],
+      closeable: true,
+      theme: 'blue',
+    })
+    const props = await walkAndGetProps(list)
+    expect(props._noTags).toBe('3')
+    expect(props._showRemainingCount).toBe(false)
+    const slots = props._tagSlots as Array<Record<string, unknown>>
+    expect(slots.length).toBe(3)
+    expect(slots[0]).toEqual({
+      variantOverrides: { Theme: 'Blue' },
+      slotOverrides: {
+        Text: { type: 'text', value: 'First' },
+        'Closable?': { type: 'boolean', value: true },
+      },
+    })
+    expect(slots[1]).toEqual({
+      variantOverrides: { Theme: 'Blue' },
+      slotOverrides: {
+        Text: { type: 'text', value: 'Second' },
+        'Closable?': { type: 'boolean', value: true },
+      },
+    })
+  })
+
+  it('HTagList → clamps _noTags at 5 and flips _showRemainingCount when modelValue overflows', async () => {
+    const list = document.createElement('div')
+    document.body.appendChild(list)
+    attachVueInstance(list, 'HTagList', {
+      modelValue: ['a', 'b', 'c', 'd', 'e', 'f', 'g'],
+      closeable: false,
+      theme: 'red',
+    })
+    const props = await walkAndGetProps(list)
+    expect(props._noTags).toBe('5')
+    expect(props._showRemainingCount).toBe(true)
+    const slots = props._tagSlots as unknown[]
+    expect(slots.length).toBe(5)
+    // First slot reflects closeable=false (must emit explicit override, not
+    // drift to the master default `true`).
+    const first = slots[0] as { slotOverrides: Record<string, { value: unknown }> }
+    expect(first.slotOverrides['Closable?']).toEqual({ type: 'boolean', value: false })
+    expect((first.slotOverrides['Text'] as { value: unknown }).value).toBe('a')
+  })
+
+  it('HTagList → empty modelValue: no _noTags emitted, _showRemainingCount=false', async () => {
+    const list = document.createElement('div')
+    document.body.appendChild(list)
+    attachVueInstance(list, 'HTagList', { modelValue: [] })
+    const props = await walkAndGetProps(list)
+    expect(props._noTags).toBeUndefined()
+    expect(props._showRemainingCount).toBe(false)
+    expect((props._tagSlots as unknown[]).length).toBe(0)
+  })
+
+  it('HTagList → object items omit Text override but still emit Closable? + Theme', async () => {
+    const list = document.createElement('div')
+    document.body.appendChild(list)
+    attachVueInstance(list, 'HTagList', {
+      modelValue: [{ id: 1, name: 'Alpha' }, { id: 2, name: 'Beta' }],
+      closeable: true,
+      theme: 'green',
+    })
+    const props = await walkAndGetProps(list)
+    const slots = props._tagSlots as Array<{ variantOverrides: Record<string, string>; slotOverrides: Record<string, unknown> }>
+    expect(slots[0].variantOverrides).toEqual({ Theme: 'Green' })
+    expect(slots[0].slotOverrides['Text']).toBeUndefined()
+    expect(slots[0].slotOverrides['Closable?']).toEqual({ type: 'boolean', value: true })
+  })
+
+  it('HDropdownOptionGroup → _groupLabel pulled from option.label', async () => {
+    const grp = document.createElement('div')
+    document.body.appendChild(grp)
+    attachVueInstance(grp, 'HDropdownOptionGroup', {
+      option: { type: 'group', label: 'Recently used', children: [] },
+    })
+    expect((await walkAndGetProps(grp))._groupLabel).toBe('Recently used')
+  })
+
+  it('HDropdownOptionDefault → unpacks option to top-level props + emits _hasChildren/_icon2/_icon3', async () => {
+    const opt = document.createElement('div')
+    document.body.appendChild(opt)
+    attachVueInstance(opt, 'HDropdownOptionDefault', {
+      option: {
+        label: 'Save',
+        description: 'Persist changes',
+        shortcut: '⌘S',
+        icons: ['floppy', 'cloud', 'check'],
+        children: [{ label: 'child' }],
+      },
+    })
+    const props = await walkAndGetProps(opt)
+    expect(props.label).toBe('Save')
+    expect(props.description).toBe('Persist changes')
+    expect(props.shortcut).toBe('⌘S')
+    expect(props.icons).toEqual(['floppy', 'cloud', 'check'])
+    expect(props._hasChildren).toBe(true)
+    expect(props._icon2).toBe('cloud')
+    expect(props._icon3).toBe('check')
+  })
+
+  it('HDropdownOptionDefault → _hasChildren=false when option.children is missing or empty', async () => {
+    const opt = document.createElement('div')
+    document.body.appendChild(opt)
+    attachVueInstance(opt, 'HDropdownOptionDefault', { option: { label: 'Solo' } })
+    expect((await walkAndGetProps(opt))._hasChildren).toBe(false)
+  })
+
+  it('HSelectOption → unpacks node.rawNode + emits _isAccordionParent/_hasSubmenu', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstance(row, 'HSelectOption', {
+      node: {
+        rawNode: { label: 'Folder', icon: 'folder', children: [{ value: 'c1', label: 'c1' }] },
+      },
+      selected: false,
+      expanded: false,
+      focused: false,
+    })
+    const props = await walkAndGetProps(row)
+    expect(props.label).toBe('Folder')
+    expect(props.icon).toBe('folder')
+    expect(props._isAccordionParent).toBe(true)
+    expect(props._hasSubmenu).toBe(false)
+  })
+
+  it('HSelectOption → _hasSubmenu=true when childrenAsSubmenu', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstance(row, 'HSelectOption', {
+      node: {
+        rawNode: {
+          label: 'More',
+          children: [{ value: 'c1', label: 'c1' }],
+          childrenAsSubmenu: true,
+        },
+      },
+      selected: false,
+      expanded: false,
+      focused: false,
+    })
+    const props = await walkAndGetProps(row)
+    expect(props._isAccordionParent).toBe(false)
+    expect(props._hasSubmenu).toBe(true)
+  })
+
+  it('HHeroBanner → _buttonLabel handles string and object form', async () => {
+    const banner = document.createElement('div')
+    document.body.appendChild(banner)
+    attachVueInstance(banner, 'HHeroBanner', {
+      title: 'Welcome',
+      button: 'Get started',
+      secondaryButton: { label: 'Learn more', icon: 'info' },
+    })
+    const props = await walkAndGetProps(banner)
+    expect(props._buttonLabel).toBe('Get started')
+    expect(props._secondaryButtonLabel).toBe('Learn more')
+  })
+
+  it('HSegmentedControl → _segmentItems threads label/icon/state/size per segment', async () => {
+    const el = document.createElement('div')
+    document.body.appendChild(el)
+    attachVueInstance(el, 'HSegmentedControl', {
+      modelValue: 'recents',
+      size: 'sm',
+      items: [
+        { label: 'Recents', value: 'recents', icon: 'clock' },
+        { label: 'Favorites', value: 'favorites', icon: 'favorite' },
+      ],
+    })
+    const props = await walkAndGetProps(el)
+    expect(props._segmentCount).toBe('2')
+    const slots = props._segmentItems as Array<Record<string, any>>
+    expect(slots).toHaveLength(2)
+    // Selected segment matches modelValue.
+    expect(slots[0].variantOverrides.State).toBe('Selected')
+    expect(slots[1].variantOverrides.State).toBe('Default')
+    // Parent size propagates to every segment.
+    expect(slots[0].variantOverrides.Size).toBe('sm')
+    expect(slots[1].variantOverrides.Size).toBe('sm')
+    // Label + icon presence threaded.
+    expect(slots[0].slotOverrides.Label).toEqual({ type: 'text', value: 'Recents' })
+    expect(slots[0].slotOverrides['hasLeftIcon?']).toEqual({ type: 'boolean', value: true })
+    expect(slots[0].slotOverrides['↳ Icon']?.type).toBe('instance-swap')
+  })
+
+  it('HAccordion → _buttonLabel handles string and object form', async () => {
+    const stringForm = document.createElement('div')
+    document.body.appendChild(stringForm)
+    attachVueInstance(stringForm, 'HAccordion', { label: 'Settings', button: 'Manage' })
+    expect((await walkAndGetProps(stringForm))._buttonLabel).toBe('Manage')
+
+    const objForm = document.createElement('div')
+    document.body.appendChild(objForm)
+    attachVueInstance(objForm, 'HAccordion', {
+      label: 'Settings',
+      button: { label: 'Edit', icon: 'pencil', type: 'tertiary-default' },
+    })
+    expect((await walkAndGetProps(objForm))._buttonLabel).toBe('Edit')
+  })
+
+  it('HShortcut → _shortcutText pulls from default-slot text', async () => {
+    const sc = document.createElement('div')
+    document.body.appendChild(sc)
+    const instance: any = {
+      type: { __name: 'HShortcut', name: 'HShortcut' },
+      vnode: { props: { theme: 'Dark' }, el: sc },
+      slots: { default: () => [{ children: '⌘K' }] },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(sc as any).__vueParentComponent = instance
+    expect((await walkAndGetProps(sc))._shortcutText).toBe('⌘K')
+  })
+
+  it('HHeroBanner → _descriptionText pulls from default-slot text (NOT title)', async () => {
+    const hb = document.createElement('div')
+    document.body.appendChild(hb)
+    const instance: any = {
+      type: { __name: 'HHeroBanner', name: 'HHeroBanner' },
+      vnode: { props: { title: 'Welcome' }, el: hb },
+      slots: { default: () => [{ children: 'Get started with our platform' }] },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(hb as any).__vueParentComponent = instance
+    const props = await walkAndGetProps(hb)
+    expect(props.title).toBe('Welcome')
+    expect(props._descriptionText).toBe('Get started with our platform')
+  })
+
+  it('HCheckbox → _isIndeterminate=true when input.indeterminate is set', async () => {
+    const cb = document.createElement('div')
+    const input = document.createElement('input')
+    input.type = 'checkbox'
+    input.indeterminate = true
+    cb.appendChild(input)
+    document.body.appendChild(cb)
+    attachVueInstance(cb, 'HCheckbox', { modelValue: false })
+    expect((await walkAndGetProps(cb))._isIndeterminate).toBe(true)
+  })
+
+  it('HCheckbox → _isIndeterminate=false when input is in a regular checked/unchecked state', async () => {
+    const cb = document.createElement('div')
+    const input = document.createElement('input')
+    input.type = 'checkbox'
+    cb.appendChild(input)
+    document.body.appendChild(cb)
+    attachVueInstance(cb, 'HCheckbox', { modelValue: true })
+    expect((await walkAndGetProps(cb))._isIndeterminate).toBe(false)
+  })
+
+  it('HCheckbox → _isIndeterminate from aria-checked="mixed" on root', async () => {
+    const cb = document.createElement('div')
+    cb.setAttribute('aria-checked', 'mixed')
+    document.body.appendChild(cb)
+    attachVueInstance(cb, 'HCheckbox', {})
+    expect((await walkAndGetProps(cb))._isIndeterminate).toBe(true)
+  })
+
+  it('HRadio → _isChecked=true from data-state on root', async () => {
+    const r = document.createElement('div')
+    r.setAttribute('data-state', 'checked')
+    document.body.appendChild(r)
+    attachVueInstance(r, 'HRadio', { value: 'a' })
+    expect((await walkAndGetProps(r))._isChecked).toBe(true)
+  })
+
+  it('HRadio → _isChecked=false when nothing in the subtree signals checked', async () => {
+    const r = document.createElement('div')
+    document.body.appendChild(r)
+    attachVueInstance(r, 'HRadio', { value: 'a' })
+    expect((await walkAndGetProps(r))._isChecked).toBe(false)
+  })
+
+  it('HRadio → _isChecked from native input.checked', async () => {
+    const r = document.createElement('div')
+    const input = document.createElement('input')
+    input.type = 'radio'
+    input.checked = true
+    r.appendChild(input)
+    document.body.appendChild(r)
+    attachVueInstance(r, 'HRadio', { value: 'a' })
+    expect((await walkAndGetProps(r))._isChecked).toBe(true)
+  })
+
+  it('HAvatar → _imageFill captures the rendered <img> src', async () => {
+    const a = document.createElement('div')
+    const img = document.createElement('img')
+    img.setAttribute('src', 'https://example.com/avatars/huy.jpg')
+    a.appendChild(img)
+    document.body.appendChild(a)
+    attachVueInstance(a, 'HAvatar', { image: 'https://example.com/avatars/huy.jpg' })
+    expect((await walkAndGetProps(a))._imageFill).toBe('https://example.com/avatars/huy.jpg')
+  })
+
+  it('HAvatar → no _imageFill when there is no <img>', async () => {
+    const a = document.createElement('div')
+    document.body.appendChild(a)
+    attachVueInstance(a, 'HAvatar', { initials: 'HD' })
+    expect((await walkAndGetProps(a))._imageFill).toBeUndefined()
+  })
+
+  it('HDrawer → _hasActions=true when an `actions` named slot is provided', async () => {
+    const dr = document.createElement('div')
+    document.body.appendChild(dr)
+    const instance: any = {
+      type: { __name: 'HDrawer', name: 'HDrawer' },
+      vnode: { props: { title: 'Settings' }, el: dr },
+      slots: { actions: () => [{ type: 'div', children: 'Save' }] },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(dr as any).__vueParentComponent = instance
+    expect((await walkAndGetProps(dr))._hasActions).toBe(true)
+  })
+
+  it('HDrawer → _hasActions=false when actions slot is missing or empty', async () => {
+    const dr = document.createElement('div')
+    document.body.appendChild(dr)
+    const instance: any = {
+      type: { __name: 'HDrawer', name: 'HDrawer' },
+      vnode: { props: { title: 'Settings' }, el: dr },
+      slots: {},
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(dr as any).__vueParentComponent = instance
+    expect((await walkAndGetProps(dr))._hasActions).toBe(false)
+  })
+
+  it('HCopyBox → _hasAdditionalButtons=true when slot is provided', async () => {
+    const cb = document.createElement('div')
+    document.body.appendChild(cb)
+    const instance: any = {
+      type: { __name: 'HCopyBox', name: 'HCopyBox' },
+      vnode: { props: { text: 'npm install' }, el: cb },
+      slots: { additionalButtons: () => [{ type: 'button', children: 'Open' }] },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(cb as any).__vueParentComponent = instance
+    expect((await walkAndGetProps(cb))._hasAdditionalButtons).toBe(true)
+  })
+
+  it('HCopyBox → _hasAdditionalButtons=false when slot is absent', async () => {
+    const cb = document.createElement('div')
+    document.body.appendChild(cb)
+    const instance: any = {
+      type: { __name: 'HCopyBox', name: 'HCopyBox' },
+      vnode: { props: { text: 'npm install' }, el: cb },
+      slots: {},
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(cb as any).__vueParentComponent = instance
+    expect((await walkAndGetProps(cb))._hasAdditionalButtons).toBe(false)
+  })
+
+  it('HPopoverOnboarding → _leftButtonLabel / _rightButtonLabel handles both forms', async () => {
+    const pop = document.createElement('div')
+    document.body.appendChild(pop)
+    attachVueInstance(pop, 'HPopoverOnboarding', {
+      title: 'Step 1',
+      leftButton: { label: 'Skip' },
+      rightButton: 'Next',
+    })
+    const props = await walkAndGetProps(pop)
+    expect(props._leftButtonLabel).toBe('Skip')
+    expect(props._rightButtonLabel).toBe('Next')
+  })
+})
+
+describe('walkDom — Phase 5 Task 5.2.E parent-propagation synthetics', () => {
+  function attachVueInstanceWithParent(
+    el: HTMLElement,
+    name: string,
+    props: Record<string, unknown>,
+    parentName: string,
+    parentProps: Record<string, unknown>,
+    extraVnodeProps?: Record<string, unknown>,
+  ): void {
+    const parent: any = {
+      type: { __name: parentName, name: parentName },
+      props: { ...parentProps },
+      vnode: { props: { ...parentProps } },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    const instance: any = {
+      type: { __name: name, name },
+      props: { ...props },
+      vnode: { props: { ...props, ...(extraVnodeProps ?? {}) }, el },
+      parent,
+      root: null,
+      appContext: undefined,
+    }
+    ;(el as any).__vueParentComponent = instance
+  }
+
+  async function walkAndGetProps(root: HTMLElement): Promise<Record<string, unknown>> {
+    const result = await walkDom(root)
+    if (!result.ok) throw new Error('walkDom failed')
+    return result.root.vueComponent?.props as Record<string, unknown>
+  }
+
+  it('HSelectOption → _checkable propagates from parent HSelect.checkable', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'HSelectOption',
+      {},
+      'HSelect',
+      { checkable: true, modelValue: undefined },
+      { node: { rawNode: { label: 'Opt', value: 'opt' } } },
+    )
+    expect((await walkAndGetProps(row))._checkable).toBe(true)
+  })
+
+  it('HSelectOption → _isChecked fires in checkmark mode when option is selected', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'HSelectOption',
+      {},
+      'HSelect',
+      { checkable: false, showCheckmark: true, modelValue: 'a' },
+      { node: { rawNode: { label: 'A', value: 'a' } } },
+    )
+    const props = await walkAndGetProps(row)
+    expect(props._isChecked).toBe(true)
+    expect(props._checkable).toBe(false)
+  })
+
+  it('HSelectOption → _isChecked=false in checkbox mode (delegated to nested Checkbox)', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'HSelectOption',
+      {},
+      'HSelect',
+      { checkable: true, showCheckmark: true, modelValue: 'a' },
+      { node: { rawNode: { label: 'A', value: 'a' } } },
+    )
+    expect((await walkAndGetProps(row))._isChecked).toBe(false)
+  })
+
+  it('HSelectOption → _isChecked handles multi-select modelValue array', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'HSelectOption',
+      {},
+      'HSelect',
+      { checkable: false, showCheckmark: true, multiple: true, modelValue: ['a', 'b'] },
+      { node: { rawNode: { label: 'B', value: 'b' } } },
+    )
+    expect((await walkAndGetProps(row))._isChecked).toBe(true)
+  })
+
+  it('HSelectOption → _state reads DOM data-state', async () => {
+    const row = document.createElement('div')
+    row.setAttribute('data-state', 'hovered')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'HSelectOption',
+      {},
+      'HSelect',
+      { modelValue: undefined },
+      { node: { rawNode: { label: 'x', value: 'x' } } },
+    )
+    expect((await walkAndGetProps(row))._state).toBe('hovered')
+  })
+
+  it('HDropdownOptionDefault → _state reads DOM data-state', async () => {
+    const row = document.createElement('div')
+    row.setAttribute('data-state', 'active')
+    document.body.appendChild(row)
+    const instance: any = {
+      type: { __name: 'HDropdownOptionDefault', name: 'HDropdownOptionDefault' },
+      props: {},
+      vnode: { props: { option: { label: 'Save' } }, el: row },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(row as any).__vueParentComponent = instance
+    expect((await walkAndGetProps(row))._state).toBe('active')
+  })
+
+  it('TreeNode → _showCheckbox propagates from parent HTree.checkable', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'TreeNode',
+      {},
+      'HTree',
+      { checkable: true, showLine: false },
+      { node: { label: 'N', isLeaf: false, children: [{ label: 'c' }], tmNode: { level: 1 } } },
+    )
+    const props = await walkAndGetProps(row)
+    expect(props._showCheckbox).toBe(true)
+    expect(props._showVerticalLine).toBe(false)
+  })
+
+  it('TreeNode → _showVerticalLine = true only when parent.showLine AND nestLevel > 0', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'TreeNode',
+      {},
+      'HTree',
+      { showLine: true },
+      { node: { label: 'N', isLeaf: true, tmNode: { level: 2 } } },
+    )
+    expect((await walkAndGetProps(row))._showVerticalLine).toBe(true)
+  })
+
+  it('TreeNode → _hasEmptyGap=true on every leaf row (reserves the chevron slot for alignment)', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'TreeNode',
+      {},
+      'HTree',
+      { showLine: false },
+      { node: { label: 'Leaf', isLeaf: true, tmNode: { level: 1 } } },
+    )
+    const props = await walkAndGetProps(row)
+    expect(props._hasChild).toBe(false)
+    expect(props._hasEmptyGap).toBe(true)
+  })
+
+  it('TreeNode → _hasEmptyGap=true even on standalone single-row trees (no siblings)', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'TreeNode',
+      {},
+      'HTree',
+      {},
+      { node: { label: 'Lonely', isLeaf: true, tmNode: { level: 0 } } },
+    )
+    expect((await walkAndGetProps(row))._hasEmptyGap).toBe(true)
+  })
+
+  it('TreeNode → _hasEmptyGap=false on a parent row (chevron already takes the slot)', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'TreeNode',
+      {},
+      'HTree',
+      {},
+      { node: { label: 'self', isLeaf: false, children: [{ label: 'c' }], tmNode: { level: 1 } } },
+    )
+    expect((await walkAndGetProps(row))._hasEmptyGap).toBe(false)
+  })
+
+  it('TreeNode → _isExpanded=true when parent HTree.expandedKeys includes the row key', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'TreeNode',
+      {},
+      'HTree',
+      { expandedKeys: ['section-a', 'section-b'] },
+      { node: { key: 'section-a', label: 'A', isLeaf: false, children: [{}], tmNode: { level: 0 } } },
+    )
+    expect((await walkAndGetProps(row))._isExpanded).toBe(true)
+  })
+
+  it('TreeNode → _isExpanded=false when key absent from parent expandedKeys (avoids defaultVariant leak)', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'TreeNode',
+      {},
+      'HTree',
+      { expandedKeys: ['some-other'] },
+      { node: { key: 'section-a', label: 'A', isLeaf: false, children: [{}], tmNode: { level: 0 } } },
+    )
+    expect((await walkAndGetProps(row))._isExpanded).toBe(false)
+  })
+
+  it('TreeNode → _isExpanded=false when no parent HTree (defensive)', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    const instance: any = {
+      type: { __name: 'TreeNode', name: 'TreeNode' },
+      props: {},
+      vnode: { props: { node: { key: 'orphan', label: 'Orphan', isLeaf: true, tmNode: { level: 0 } } }, el: row },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(row as any).__vueParentComponent = instance
+    expect((await walkAndGetProps(row))._isExpanded).toBe(false)
+  })
+
+  it('TreeNode → _nestLevel reads .level directly when node is a TmNode wrapper', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'TreeNode',
+      {},
+      'HTree',
+      { showLine: true },
+      { node: { key: 'child', level: 2, rawNode: { label: 'Child', isLeaf: true } } },
+    )
+    const props = await walkAndGetProps(row)
+    expect(props._nestLevel).toBe('2')
+    expect(props._label).toBe('Child')
+    expect(props._showVerticalLine).toBe(true)
+  })
+
+  it('TreeNode → _showVerticalLine=false on level-0 row even when parent.showLine', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'TreeNode',
+      {},
+      'HTree',
+      { showLine: true },
+      { node: { label: 'Root', isLeaf: true, tmNode: { level: 0 } } },
+    )
+    expect((await walkAndGetProps(row))._showVerticalLine).toBe(false)
   })
 })
 
@@ -445,6 +1857,137 @@ describe('walkDom — pseudo-element handling under jsdom', () => {
     if (!result.ok) return
     // No DOM children + jsdom no-op on pseudos → empty children array.
     expect(result.root.children).toEqual([])
+  })
+})
+
+// =============================================================================
+// resolvePseudoRect — absolute positioning fidelity. Covers Phase 4f:
+//   - percentage offsets (left: 50%, etc.)
+//   - stretch-by-insets (top:0; bottom:0; height:auto)
+//   - transform: translate(...) baked into emitted x/y
+//   - composite: the canonical HTreeNode indent-line shape
+// =============================================================================
+
+import { resolvePseudoRect } from './walk-dom'
+
+function fakePseudoStyles(overrides: Partial<Record<string, string>>): CSSStyleDeclaration {
+  const defaults: Record<string, string> = {
+    position: 'absolute',
+    width: 'auto',
+    height: 'auto',
+    left: 'auto',
+    right: 'auto',
+    top: 'auto',
+    bottom: 'auto',
+    borderLeftWidth: '0px',
+    borderRightWidth: '0px',
+    borderTopWidth: '0px',
+    borderBottomWidth: '0px',
+    fontWeight: '400',
+    fontSize: '16px',
+    fontFamily: 'sans-serif',
+    lineHeight: 'normal',
+    transform: 'none',
+    content: '',
+  }
+  const merged = { ...defaults, ...overrides }
+  // Cast through `unknown` — we only consume string fields, not the full
+  // CSSStyleDeclaration interface.
+  return merged as unknown as CSSStyleDeclaration
+}
+
+function fakeParentRect(width: number, height: number): DOMRect {
+  return { left: 0, top: 0, right: width, bottom: height, width, height, x: 0, y: 0, toJSON() { return {} } } as DOMRect
+}
+
+describe('resolvePseudoRect — absolute positioning fidelity', () => {
+  it('(a) resolves percentage left against parent width', () => {
+    const parentRect = fakeParentRect(200, 40)
+    const ps = fakePseudoStyles({
+      position: 'absolute',
+      left: '50%',
+      top: '0px',
+      width: '10px',
+      height: '10px',
+    })
+    const r = resolvePseudoRect({} as never, ps, { kind: 'box' }, parentRect)
+    expect(r).not.toBeNull()
+    if (!r) return
+    expect(r.x).toBe(100)
+    expect(r.y).toBe(0)
+    expect(r.w).toBe(10)
+    expect(r.h).toBe(10)
+  })
+
+  it('(b) stretches height when top:0 + bottom:0 + height:auto', () => {
+    const parentRect = fakeParentRect(200, 40)
+    const ps = fakePseudoStyles({
+      position: 'absolute',
+      top: '0px',
+      bottom: '0px',
+      left: '0px',
+      width: '4px',
+      height: 'auto',
+    })
+    const r = resolvePseudoRect({} as never, ps, { kind: 'box' }, parentRect)
+    if (!r) return
+    expect(r.y).toBe(0)
+    expect(r.h).toBe(40)
+  })
+
+  it('(c) bakes transform: translateX(-50%) into the emitted x', () => {
+    const parentRect = fakeParentRect(200, 40)
+    const ps = fakePseudoStyles({
+      position: 'absolute',
+      left: '50%',
+      top: '0px',
+      width: '20px',
+      height: '10px',
+      transform: 'translateX(-50%)',
+    })
+    const r = resolvePseudoRect({} as never, ps, { kind: 'box' }, parentRect)
+    if (!r) return
+    // left:50% of 200 = 100; translateX(-50% of 20) = -10 → x = 90.
+    expect(r.x).toBe(90)
+    expect(r.translateApplied).toBe(true)
+  })
+
+  it('(d) composite: HTreeNode indent line (top:0; bottom:0; left:50%; translateX(-50%); border-left)', () => {
+    const parentRect = fakeParentRect(16, 24)
+    const ps = fakePseudoStyles({
+      position: 'absolute',
+      top: '0px',
+      bottom: '0px',
+      left: '50%',
+      width: 'auto',
+      height: 'auto',
+      borderLeftWidth: '1px',
+      transform: 'translateX(-50%)',
+    })
+    const r = resolvePseudoRect({} as never, ps, { kind: 'box' }, parentRect)
+    if (!r) return
+    // height stretches to parent (24); width is 0 (auto, no insets, no
+    // content) + border-left 1 → 1; x = left:50% (8) + translateX(-50% of 1)
+    // ≈ 8 - 0.5 → rounds to 8 (or 7 depending on rounding); y = 0.
+    expect(r.h).toBe(24)
+    expect(r.w).toBe(1)
+    expect(r.y).toBe(0)
+    expect([7, 8]).toContain(r.x)
+    expect(r.translateApplied).toBe(true)
+  })
+
+  it('does not set translateApplied when transform is none', () => {
+    const parentRect = fakeParentRect(200, 40)
+    const ps = fakePseudoStyles({
+      position: 'absolute',
+      left: '10px',
+      top: '5px',
+      width: '20px',
+      height: '20px',
+    })
+    const r = resolvePseudoRect({} as never, ps, { kind: 'box' }, parentRect)
+    if (!r) return
+    expect(r.translateApplied).toBe(false)
   })
 })
 
@@ -1355,5 +2898,31 @@ describe('walkDom — richText children array structure', () => {
     expect(liNode?.richText).toBeDefined()
     // Children array exists for rich text nodes (contains marker in real browser)
     expect(Array.isArray(liNode?.children)).toBe(true)
+  })
+})
+
+describe('walkDom — align-self capture (Phase 5 Task 5.6)', () => {
+  it('captures align-self when set to a non-auto value', async () => {
+    const child = document.createElement('div')
+    child.style.alignSelf = 'stretch'
+    const parent = el('div', { children: [child] })
+    parent.style.display = 'flex'
+    parent.style.flexDirection = 'column'
+
+    const result = await walkDom(parent)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.children[0]?.computed.alignSelf).toBe('stretch')
+  })
+
+  it('omits align-self when computed value is auto', async () => {
+    const child = document.createElement('div')
+    const parent = el('div', { children: [child] })
+    parent.style.display = 'flex'
+
+    const result = await walkDom(parent)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.children[0]?.computed.alignSelf).toBeUndefined()
   })
 })

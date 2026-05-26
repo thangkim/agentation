@@ -103,6 +103,14 @@ export type FigmaExportNode = {
    * SVG and `<img src="*.svg">`.
    */
   backgroundSvgSource?: string
+  /**
+   * When true, the element's box is preserved for layout but painted
+   * nothing in the source DOM (`visibility: hidden` or `opacity: 0`). The
+   * renderer applies `opacity: 0` to the resulting Figma frame so the box
+   * stays a layout placeholder without showing any paint. Affects both the
+   * fallback path and the smart-instance path.
+   */
+  paintSuppressed?: boolean
   children: FigmaExportNode[]
 }
 
@@ -121,6 +129,16 @@ export type ComputedStyles = {
   flexGrow?: number
   /** flex-shrink value on this element (child of a flex container). */
   flexShrink?: number
+  /**
+   * Per-child counter-axis alignment override. Captured only when
+   * non-default (computed value is not `auto`). The plugin's instance
+   * layout-fit heuristic reads this to decide whether a smart-mode
+   * instance should `FILL` its parent's counter axis. CSS default
+   * `auto` means "inherit from the parent's `align-items`"; we don't
+   * capture that case because the heuristic can't observe parent CSS
+   * at apply time and falls back to its own block-in-column rule.
+   */
+  alignSelf?: string
   padding: BoxSides<number>
   margin: BoxSides<number>
   border: { width: BoxSides<number>; color: string; style: string }
@@ -214,6 +232,22 @@ export type MappingHint = {
    * and applies via `setProperties`.
    */
   nestedOverrides?: NestedOverride[]
+  /**
+   * Non-cpd payload — the captured URL of an `<img>` rendered inside an
+   * HAvatar root. The Figma plugin writes this as an ImagePaint on the
+   * Avatar's image-bearing descendant AFTER `setProperties` resolves
+   * `Type=Image` (Phase 5 Task 5.2.G). Only set for HAvatar with an
+   * image-shaped variant; absent otherwise.
+   */
+  imageFill?: string
+  /**
+   * Phase 5 Task 5.6 — instance layout-fit policy carried through from the
+   * registry's `ComponentMapEntry.stretchPolicy`. `'never'` short-circuits
+   * the plugin's `applyInstanceLayoutFit` heuristic for intrinsically-sized
+   * leaves (HIcon / HBadge / HTag); omitted means `'auto'` (heuristic
+   * applies normally).
+   */
+  stretchPolicy?: 'auto' | 'never'
 }
 
 /**
@@ -221,8 +255,13 @@ export type MappingHint = {
  * component has no Figma `Size` variant but the source-side Vue prop
  * controls visual dimensions (HIcon `size="md"` → 16×16, `size="lg"` → 20×20).
  * The plugin calls `inst.resize(w, h)` after the instance is created.
+ *
+ * Per-axis optionality: omit an axis to keep the master's intrinsic
+ * dimension on that axis. Menu Container (HSelectOptions / HDropdownOptions /
+ * HDropdown) overrides only `w` — its height is driven by the row stack
+ * inside the slot and must remain HUG.
  */
-export type InstanceSize = { w: number; h: number }
+export type InstanceSize = { w?: number; h?: number }
 
 export type NestedOverride = {
   /**
@@ -232,6 +271,18 @@ export type NestedOverride = {
    * Empty string is not allowed.
    */
   layerName: string
+  /**
+   * Per-position match (Phase 5 Task 5.8.A). When set, the override applies
+   * ONLY to the N-th descendant matching `layerName` (0-indexed in
+   * `findAll` document order). When omitted, applies to ALL matches —
+   * preserves today's behavior for HAvatarGroup/HSplitButton size
+   * propagation.
+   *
+   * Out-of-range indices are silently skipped (logged); they aren't a hard
+   * error because the variant in use may render fewer instances than the
+   * source-side array.
+   */
+  index?: number
   /** Variant overrides applied to the matched nested instance(s). */
   variantOverrides?: Record<string, string>
   /** Slot overrides applied to the matched nested instance(s). */

@@ -37,3 +37,34 @@ describe('recognizeSemanticTokens — typography utilities', () => {
     ])
   })
 })
+
+describe('recognizeSemanticTokens — ring (Tailwind primitive palette)', () => {
+  it('emits a box-shadow-color token for ring-{palette}-{shade}', () => {
+    const tokens = recognizeSemanticTokens(['ring-blue-50'])
+    expect(tokens).toEqual([
+      { class: 'ring-blue-50', tokenName: 'Light/Blue/50', cssProperty: 'box-shadow-color' },
+    ])
+  })
+
+  it('covers every primitive palette and shade combination accepted elsewhere', () => {
+    const tokens = recognizeSemanticTokens([
+      'ring-gray-700',
+      'ring-green-500',
+      'ring-red-900',
+      'ring-orange-100',
+      'ring-purple-300',
+    ])
+    expect(tokens.map(t => t.tokenName)).toEqual([
+      'Light/Gray/700',
+      'Light/Green/500',
+      'Light/Red/900',
+      'Light/Orange/100',
+      'Light/Purple/300',
+    ])
+    expect(tokens.every(t => t.cssProperty === 'box-shadow-color')).toBe(true)
+  })
+
+  it('does not match ring utilities without a recognised palette/shade pair', () => {
+    expect(recognizeSemanticTokens(['ring-4', 'ring', 'ring-offset-2'])).toEqual([])
+  })
+})

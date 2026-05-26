@@ -76,6 +76,7 @@ describe('findRegisteredMapping — HIcon (sentinel)', () => {
       mode: 'full',
       coverage: 'full',
       instanceSize: { w: 16, h: 16 },
+      stretchPolicy: 'never',
     })
   })
 
@@ -144,6 +145,159 @@ describe('findRegisteredMapping — HBadge (Intent/Tier drift)', () => {
   })
 })
 
+describe('findRegisteredMapping — stretchPolicy (Phase 5 Task 5.6)', () => {
+  it('threads stretchPolicy=never from HIcon registry entry', () => {
+    const hint = findRegisteredMapping('HIcon', { name: 'cancel' })
+    expect(hint?.stretchPolicy).toBe('never')
+  })
+
+  it('threads stretchPolicy=never from HBadge registry entry', () => {
+    const hint = findRegisteredMapping('HBadge', { type: 'info-primary', label: 'New' })
+    expect(hint?.stretchPolicy).toBe('never')
+  })
+
+  it('threads stretchPolicy=never from HTag registry entry', () => {
+    const hint = findRegisteredMapping('HTag', { theme: 'gray', tag: 'beta' })
+    expect(hint?.stretchPolicy).toBe('never')
+  })
+
+  it('omits stretchPolicy for entries that leave it default (HButton stays auto)', () => {
+    const hint = findRegisteredMapping('HButton', { type: 'primary-highlight', label: 'Save' })
+    expect(hint?.stretchPolicy).toBeUndefined()
+  })
+})
+
+describe('findRegisteredMapping — HSegmentedControl per-segment threading', () => {
+  // Walker-synthesized _segmentItems (one payload per visible segment).
+  const segmentItems = [
+    {
+      variantOverrides: { State: 'Selected', Size: 'sm' },
+      slotOverrides: {
+        Label: { type: 'text', value: 'Recents' },
+        'hasLeftIcon?': { type: 'boolean', value: true },
+        '↳ Icon': { type: 'instance-swap', figmaKey: HDS_ICON_LIBRARY.clock },
+      },
+    },
+    {
+      variantOverrides: { State: 'Default', Size: 'sm' },
+      slotOverrides: {
+        Label: { type: 'text', value: 'Favorites' },
+        'hasLeftIcon?': { type: 'boolean', value: true },
+        '↳ Icon': { type: 'instance-swap', figmaKey: HDS_ICON_LIBRARY.favorite },
+      },
+    },
+  ]
+
+  it('threads each segment into the #N Item nested instances by position', () => {
+    const hint = findRegisteredMapping('HSegmentedControl', {
+      _segmentCount: '2',
+      _segmentItems: segmentItems,
+    })
+    expect(hint?.variantOverrides?.['No. Segments']).toBe('2')
+    // Array-of-names form: each position matched by its unique layer name
+    // (`#N Item`), so `index` is intentionally omitted.
+    const item1 = hint?.nestedOverrides?.find(n => n.layerName === '#1 Item')
+    const item2 = hint?.nestedOverrides?.find(n => n.layerName === '#2 Item')
+    expect(item1?.slotOverrides?.Label).toEqual({ type: 'text', value: 'Recents' })
+    expect(item1?.variantOverrides?.State).toBe('Selected')
+    expect(item1?.variantOverrides?.Size).toBe('sm')
+    expect(item2?.slotOverrides?.Label).toEqual({ type: 'text', value: 'Favorites' })
+    expect(item2?.variantOverrides?.State).toBe('Default')
+  })
+})
+
+describe('findRegisteredMapping — HAccordion right-button threading', () => {
+  it('threads a string button into the nested Button instance label', () => {
+    const hint = findRegisteredMapping('HAccordion', {
+      label: 'Settings',
+      button: 'Manage',
+      _buttonLabel: 'Manage', // walker-synthesized (string passthrough)
+    })
+    expect(hint?.variantOverrides?.['hasRightButton?']).toBe('True')
+    const nested = hint?.nestedOverrides?.find(n => n.layerName === 'Button')
+    expect(nested?.slotOverrides?.Label).toEqual({ type: 'text', value: 'Manage' })
+  })
+
+  it('threads object-form button label (walker unwraps button.label)', () => {
+    const hint = findRegisteredMapping('HAccordion', {
+      label: 'Settings',
+      button: { label: 'Edit', icon: 'pencil', type: 'tertiary-default' },
+      _buttonLabel: 'Edit', // walker-synthesized (object-unwrap)
+    })
+    const nested = hint?.nestedOverrides?.find(n => n.layerName === 'Button')
+    expect(nested?.slotOverrides?.Label).toEqual({ type: 'text', value: 'Edit' })
+  })
+})
+
+describe('findRegisteredMapping — bare boolean attribute coercion', () => {
+  it('HAccordion hasSwitch passed bare ("") resolves to the True variant, not ""', () => {
+    // <HAccordion hasSwitch> serializes the prop as '' in Vue; '' means present/true.
+    const hint = findRegisteredMapping('HAccordion', {
+      defaultExpanded: true,
+      label: 'Notification preferences',
+      hasSwitch: '',
+      switchLabel: 'Enabled',
+      switchChecked: false,
+    })
+    expect(hint?.variantOverrides?.['hasSwitch?']).toBe('True')
+    // Regression guard: never emit an empty string (Figma setProperties rejects it).
+    expect(hint?.variantOverrides?.['hasSwitch?']).not.toBe('')
+  })
+
+  it('explicit boolean values still map correctly', () => {
+    const on = findRegisteredMapping('HAccordion', { hasSwitch: true })
+    expect(on?.variantOverrides?.['hasSwitch?']).toBe('True')
+    const off = findRegisteredMapping('HAccordion', { hasSwitch: false })
+    expect(off?.variantOverrides?.['hasSwitch?']).toBe('False')
+  })
+
+  it('coercion also covers custom boolean maps (HCollapsibleSection bare defaultExpanded)', () => {
+    // <HCollapsibleSection defaultExpanded> → '' → must resolve to 'Expanded',
+    // never pass '' through to the State variant.
+    const hint = findRegisteredMapping('HCollapsibleSection', { defaultExpanded: '' })
+    expect(hint?.variantOverrides?.State).toBe('Expanded')
+  })
+
+  it('does not coerce non-boolean variants given an empty string', () => {
+    // A non-boolean enum variant has no `true` key — '' passes through as-is
+    // (still wrong input, but we must not invent 'true').
+    const hint = findRegisteredMapping('HButton', { type: 'primary-highlight', size: '' })
+    expect(hint?.variantOverrides?.Size).toBe('')
+  })
+})
+
+describe('findRegisteredMapping — global silent props (dataTest* hooks)', () => {
+  it('does not flag dataTestcase as an unmapped gap on a full-mode component', () => {
+    const hint = findRegisteredMapping('HButton', {
+      type: 'primary-highlight',
+      label: 'Save',
+      dataTestcase: 'save-btn',
+    })
+    expect(hint?.unmappedProps ?? []).not.toContain('dataTestcase')
+    // type + label map; dataTestcase is globally silent → full coverage.
+    expect(hint?.coverage).toBe('full')
+  })
+
+  it('suppresses any dataTest* casing variant by prefix', () => {
+    const hint = findRegisteredMapping('HButton', {
+      type: 'primary-highlight',
+      label: 'Save',
+      dataTestId: 'x',
+      dataTestCase: 'y',
+    })
+    const unmapped = hint?.unmappedProps ?? []
+    expect(unmapped).not.toContain('dataTestId')
+    expect(unmapped).not.toContain('dataTestCase')
+  })
+
+  it('filters dataTest* from default-instance unmappedProps too', () => {
+    const hint = findRegisteredMapping('HCopyButton', { content: 'copy me', dataTestcase: 'cb' })
+    expect(hint?.mode).toBe('default-instance')
+    expect(hint?.unmappedProps ?? []).not.toContain('dataTestcase')
+    expect(hint?.unmappedProps ?? []).toContain('content')
+  })
+})
+
 describe('findRegisteredMapping — HSwitch/HCheckbox (boolean → variant)', () => {
   it('HSwitch maps modelValue=true to isChecked? = True', () => {
     const hint = findRegisteredMapping('HSwitch', { modelValue: true, label: 'Dark mode' })
@@ -179,13 +333,30 @@ describe('findRegisteredMapping — HAvatar (size token drift)', () => {
     const hint = findRegisteredMapping('HAvatar', { size: 'lg', badge: 'sm' })
     expect(hint?.variantOverrides?.Badge).toBe('Small')
   })
+
+  it('surfaces _imageFill as mapping.imageFill for the applier hook (Task 5.2.G)', () => {
+    const hint = findRegisteredMapping('HAvatar', {
+      size: 'md',
+      shape: 'round',
+      _imageFill: 'https://example.com/avatars/huy.jpg',
+    })
+    expect(hint?.imageFill).toBe('https://example.com/avatars/huy.jpg')
+  })
+
+  it('omits mapping.imageFill when _imageFill is missing or empty', () => {
+    expect(findRegisteredMapping('HAvatar', { size: 'md' })?.imageFill).toBeUndefined()
+    expect(findRegisteredMapping('HAvatar', { size: 'md', _imageFill: '' })?.imageFill).toBeUndefined()
+  })
 })
 
 describe('findRegisteredMapping — HModal/HDrawer (size pixel/rem suffix)', () => {
   it('HModal sm → sm - 300', () => {
     const hint = findRegisteredMapping('HModal', { size: 'sm', title: 'X' })
     expect(hint?.variantOverrides?.Size).toBe('sm - 300')
-    expect(hint?.coverage).toBe('partial') // title not mapped
+    // title is classified as deferred (Task 5.5.A — nested-text on Header
+    // pending propMap row addition), so coverage is 'full' from the
+    // classification filter's perspective.
+    expect(hint?.coverage).toBe('full')
   })
 
   it('HDrawer md → md (28rem)', () => {
@@ -195,9 +366,16 @@ describe('findRegisteredMapping — HModal/HDrawer (size pixel/rem suffix)', () 
     expect(hint?.slotOverrides?.['showCloseButton?']).toEqual({ type: 'boolean', value: true })
   })
 
-  it('HModal noFooter=true flips Footer to False', () => {
-    const hint = findRegisteredMapping('HModal', { size: 'md', noFooter: true })
-    expect(hint?.variantOverrides?.Footer).toBe('False')
+  it('HModal noFooter=true emits Footer BOOLEAN slot=false (cpd Footer#23449:23 verified 2026-05-26)', () => {
+    const hint = findRegisteredMapping('HModal', { size: 'md', noFooter: true, _hasFooter: false })
+    expect(hint?.slotOverrides?.Footer).toEqual({ type: 'boolean', value: false })
+    // Outer Modal has only Size as a VARIANT — Footer is no longer a variant.
+    expect(hint?.variantOverrides?.Footer).toBeUndefined()
+  })
+
+  it('HModal noFooter undefined emits Footer slot=true (matches Figma default)', () => {
+    const hint = findRegisteredMapping('HModal', { size: 'md', _hasFooter: true })
+    expect(hint?.slotOverrides?.Footer).toEqual({ type: 'boolean', value: true })
   })
 })
 
@@ -255,6 +433,20 @@ describe('findRegisteredMapping — HSelect subcomponent (Trigger entry)', () =>
     expect(hint?.variantOverrides?.Theme).toBe('Underline')
     expect(hint?.slotOverrides?.Value).toEqual({ type: 'text', value: 'Pick one' })
   })
+
+  it('HSelect refreshable passthrough attribute drives isRefreshable? slot', () => {
+    // Prototypes write `<HSelect refreshable @refresh="fn" />`. The walker
+    // captures `refreshable: ""` from vnode.props (Vue passthrough attr);
+    // @refresh becomes `onRefresh` which the walker strips as an event key.
+    // Empty-string `refreshable` is still "present" per isPresent().
+    const hint = findRegisteredMapping('HSelect', { refreshable: '' })
+    expect(hint?.slotOverrides?.['isRefreshable?']).toEqual({ type: 'boolean', value: true })
+  })
+
+  it('HSelect without refreshable leaves isRefreshable? unset', () => {
+    const hint = findRegisteredMapping('HSelect', { placeholder: 'Pick one' })
+    expect(hint?.slotOverrides?.['isRefreshable?']).toBeUndefined()
+  })
 })
 
 describe('findRegisteredMapping — default-instance and fallback-only', () => {
@@ -264,17 +456,47 @@ describe('findRegisteredMapping — default-instance and fallback-only', () => {
     expect(findRegisteredMapping('HTable', { rowData: [], columnDefs: [] })).toBeNull()
   })
 
-  it('HShortcut returns default-instance (slot content not capturable)', () => {
+  it('HShortcut returns full after Tier 2 promotion (slot text via _shortcutText synthetic)', () => {
     const hint = findRegisteredMapping('HShortcut', {})
-    expect(hint?.mode).toBe('default-instance')
+    expect(hint?.mode).toBe('full')
   })
 
   it('HForm (fallback-only) returns null', () => {
     expect(findRegisteredMapping('HForm', {})).toBeNull()
   })
 
-  it('HField (fallback-only) returns null', () => {
-    expect(findRegisteredMapping('HField', { name: 'email' })).toBeNull()
+  it('HField maps Direction variant + nested Form Label text/booleans', () => {
+    const mapping = findRegisteredMapping('HField', {
+      name: 'email',
+      label: 'Email address',
+      labelPosition: 'top',
+      necessityIndicator: 'asterisk',
+      _hasAsterisk: true,
+      leftIcon: 'envelope',
+      tooltip: 'Your work email',
+      description: 'We never share this.',
+    })
+    expect(mapping).not.toBeNull()
+    expect(mapping?.figmaKey).toBe('e8046dd36fd1644da161ae3bc8751403a8b9a9b5')
+    expect(mapping?.variantOverrides?.Direction).toBe('Vertical')
+    const formLabel = mapping?.nestedOverrides?.find(n => n.layerName === 'Form Label')
+    expect(formLabel?.slotOverrides?.['Text Value#22531:31']).toEqual({ type: 'text', value: 'Email address' })
+    expect(formLabel?.slotOverrides?.['Required?#1014:17']).toEqual({ type: 'boolean', value: true })
+    expect(formLabel?.slotOverrides?.['hasIconLeft?#1014:4']).toEqual({ type: 'boolean', value: true })
+    expect(formLabel?.slotOverrides?.['hasHelperIcon?#1014:6']).toEqual({ type: 'boolean', value: true })
+    const textInput = mapping?.nestedOverrides?.find(n => n.layerName === 'Text Input')
+    expect(textInput?.slotOverrides?.['Bottom Helper Text#24375:96']).toEqual({ type: 'boolean', value: true })
+    expect(textInput?.slotOverrides?.['↳ Bottom Helper Text#24375:102']).toEqual({ type: 'text', value: 'We never share this.' })
+  })
+
+  it('HField omits asterisk when necessityIndicator is "never"', () => {
+    const mapping = findRegisteredMapping('HField', {
+      name: 'email',
+      necessityIndicator: 'never',
+      _hasAsterisk: false,
+    })
+    const formLabel = mapping?.nestedOverrides?.find(n => n.layerName === 'Form Label')
+    expect(formLabel?.slotOverrides?.['Required?#1014:17']).toEqual({ type: 'boolean', value: false })
   })
 
   it('unregistered component returns null', () => {
@@ -305,10 +527,281 @@ describe('findRegisteredMapping — nested overrides', () => {
     ])
   })
 
+  it('HAvatarGroup per-position threading emits one indexed entry per occupied avatar', () => {
+    // _avatarSlots is the walker synthetic; this test exercises the registry
+    // resolver in isolation. Walker compute is covered in walk-dom.spec.ts.
+    const hint = findRegisteredMapping('HAvatarGroup', {
+      size: 'lg',
+      _avatarSlots: [
+        { variantOverrides: { Type: 'Image' } },                  // [0] image
+        { variantOverrides: { Type: 'Text', Badge: 'Large' } },   // [1] initials + lg badge
+        { variantOverrides: {} },                                  // [2] empty — must NOT emit
+        { variantOverrides: { Badge: 'Small' } },                  // [3] badge only — keeps default Type
+      ],
+    })
+    expect(hint?.mode).toBe('full')
+    // Legacy fan-out (size) + 3 indexed entries (positions 0, 1, 3 only).
+    expect(hint?.nestedOverrides).toEqual([
+      { layerName: 'Avatar', variantOverrides: { Size: 'lg - 40' }, slotOverrides: {} },
+      { layerName: 'Avatar', index: 0, variantOverrides: { Type: 'Image' } },
+      { layerName: 'Avatar', index: 1, variantOverrides: { Type: 'Text', Badge: 'Large' } },
+      { layerName: 'Avatar', index: 3, variantOverrides: { Badge: 'Small' } },
+    ])
+  })
+
+  it('HAvatarGroup clamps surplus _avatarSlots entries at maxIndex=5', () => {
+    const slots = new Array(8).fill(0).map(() => ({ variantOverrides: { Type: 'Text' as const } }))
+    const hint = findRegisteredMapping('HAvatarGroup', {
+      size: 'sm',
+      _avatarSlots: slots,
+    })
+    // 1 legacy fan-out (size) + 5 indexed entries (positions 6, 7 dropped).
+    const indexed = hint!.nestedOverrides!.filter(n => typeof n.index === 'number')
+    expect(indexed.length).toBe(5)
+    expect(indexed.map(n => n.index)).toEqual([0, 1, 2, 3, 4])
+  })
+
+  it('HCollapsibleSection threads per-button payload into Button[i] + flips header gates', () => {
+    const hint = findRegisteredMapping('HCollapsibleSection', {
+      modelValue: true,
+      label: 'Pinned',
+      // Pretend the walker already ran:
+      _hasLeftButton: true,
+      _hasRightButton: true,
+      _headerButtonSlots: [
+        {
+          variantOverrides: { Type: 'Primary/Highlight' },
+          slotOverrides: {
+            Label: { type: 'text', value: 'Save' },
+          },
+        },
+        {
+          variantOverrides: { Type: 'Tertiary/Default', 'Icon Only': 'True' },
+          slotOverrides: {
+            'Icon Left': { type: 'boolean', value: true },
+          },
+        },
+      ],
+    })
+    expect(hint?.mode).toBe('full')
+    const headerEntry = hint!.nestedOverrides!.find(
+      n => n.layerName === '_Collapsible section: header',
+    )
+    expect(headerEntry?.slotOverrides?.['Left button?']).toEqual({ type: 'boolean', value: true })
+    expect(headerEntry?.slotOverrides?.['Right button?']).toEqual({ type: 'boolean', value: true })
+
+    const buttons = hint!.nestedOverrides!.filter(n => n.layerName === 'Button')
+    expect(buttons.length).toBe(2)
+    expect(buttons[0]).toEqual({
+      layerName: 'Button',
+      index: 0,
+      variantOverrides: { Type: 'Primary/Highlight' },
+      slotOverrides: { Label: { type: 'text', value: 'Save' } },
+    })
+    expect(buttons[1]).toEqual({
+      layerName: 'Button',
+      index: 1,
+      variantOverrides: { Type: 'Tertiary/Default', 'Icon Only': 'True' },
+      slotOverrides: { 'Icon Left': { type: 'boolean', value: true } },
+    })
+  })
+
+  it('HFloatingToolbar threads per-action payload across Button 1..6 (array-of-names mode)', () => {
+    const hint = findRegisteredMapping('HFloatingToolbar', {
+      _hasText: true,
+      _hasButton2: true,
+      _hasButton3: true,
+      _hasButton4: false,
+      _hasButton5: false,
+      _hasButton6: false,
+      _toolbarActionSlots: [
+        { variantOverrides: { Type: 'Primary/Highlight' }, slotOverrides: { Label: { type: 'text', value: 'Save' } } },
+        { variantOverrides: { Type: 'Tertiary/Default' }, slotOverrides: { Label: { type: 'text', value: 'Edit' } } },
+        { variantOverrides: { Type: 'Tertiary/Default', 'Icon Only': 'True' }, slotOverrides: { 'Icon Left': { type: 'boolean', value: true } } },
+      ],
+    })
+    expect(hint?.mode).toBe('full')
+    const buttonEntries = hint!.nestedOverrides!.filter(
+      n => n.layerName.startsWith('Button '),
+    )
+    expect(buttonEntries.length).toBe(3)
+    // Array-of-names mode → no index field on the emitted overrides.
+    expect(buttonEntries[0]).toEqual({
+      layerName: 'Button 1',
+      variantOverrides: { Type: 'Primary/Highlight' },
+      slotOverrides: { Label: { type: 'text', value: 'Save' } },
+    })
+    expect(buttonEntries[1].layerName).toBe('Button 2')
+    expect(buttonEntries[2].layerName).toBe('Button 3')
+    expect(buttonEntries[2].variantOverrides).toEqual({ Type: 'Tertiary/Default', 'Icon Only': 'True' })
+
+    // Inner-group BOOLEAN gates wired into one merged override on the
+    // `_Floating toolbar / Button group` layer.
+    const groupGate = hint!.nestedOverrides!.find(
+      n => n.layerName === '_Floating toolbar / Button group',
+    )
+    expect(groupGate?.slotOverrides).toEqual({
+      'Button 2': { type: 'boolean', value: true },
+      'Button 3': { type: 'boolean', value: true },
+      'Button 4': { type: 'boolean', value: false },
+      'Button 5': { type: 'boolean', value: false },
+      'Button 6': { type: 'boolean', value: false },
+    })
+  })
+
+  it('HFloatingToolbar clamps _toolbarActionSlots at 6 (overflow dropped)', () => {
+    const slots = new Array(9).fill(0).map((_, i) => ({
+      variantOverrides: { Type: 'Tertiary/Default' },
+      slotOverrides: { Label: { type: 'text', value: `A${i}` } },
+    }))
+    const hint = findRegisteredMapping('HFloatingToolbar', {
+      _toolbarActionSlots: slots,
+    })
+    const buttonEntries = hint!.nestedOverrides!.filter(
+      n => n.layerName.startsWith('Button '),
+    )
+    expect(buttonEntries.length).toBe(6)
+    expect(buttonEntries.map(n => n.layerName)).toEqual([
+      'Button 1', 'Button 2', 'Button 3', 'Button 4', 'Button 5', 'Button 6',
+    ])
+  })
+
+  it('HCollapsibleSection with no buttons leaves Button overrides empty', () => {
+    const hint = findRegisteredMapping('HCollapsibleSection', {
+      modelValue: true,
+      label: 'Pinned',
+    })
+    const buttonEntries = hint?.nestedOverrides?.filter(n => n.layerName === 'Button') ?? []
+    expect(buttonEntries.length).toBe(0)
+  })
+
   it('omits nestedOverrides when no nested PropMapping fires', () => {
     // HButton has no nested mappings — nestedOverrides should be absent.
     const hint = findRegisteredMapping('HButton', { type: 'primary-highlight' })
     expect(hint?.nestedOverrides).toBeUndefined()
+  })
+
+  it('HTagList resolves to the Tag List componentKey with full mapping (5.8.G)', () => {
+    const hint = findRegisteredMapping('HTagList', {})
+    expect(hint?.figmaKey).toBe('0718b90cbb8f703b4813e2b177c284ebb3c7a5c8')
+    expect(hint?.mode).toBe('full')
+  })
+
+  it('HTagList threads per-tag payload across #1 Tag..#5 Tag (array-of-names mode)', () => {
+    const hint = findRegisteredMapping('HTagList', {
+      _noTags: '3',
+      _showRemainingCount: false,
+      _tagSlots: [
+        {
+          variantOverrides: { Theme: 'Blue' },
+          slotOverrides: {
+            Text: { type: 'text', value: 'First' },
+            'Closable?': { type: 'boolean', value: true },
+          },
+        },
+        {
+          variantOverrides: { Theme: 'Blue' },
+          slotOverrides: {
+            Text: { type: 'text', value: 'Second' },
+            'Closable?': { type: 'boolean', value: true },
+          },
+        },
+        {
+          variantOverrides: { Theme: 'Blue' },
+          slotOverrides: {
+            Text: { type: 'text', value: 'Third' },
+            'Closable?': { type: 'boolean', value: true },
+          },
+        },
+      ],
+    })
+    expect(hint?.mode).toBe('full')
+    expect(hint?.variantOverrides).toMatchObject({ 'No. Tags': '3' })
+    expect(hint?.slotOverrides?.['showRemainingCount?']).toEqual({ type: 'boolean', value: false })
+    const tagEntries = hint!.nestedOverrides!.filter(n => n.layerName.endsWith(' Tag'))
+    expect(tagEntries.length).toBe(3)
+    // Array-of-names mode → no index field on the emitted overrides.
+    expect(tagEntries[0]).toEqual({
+      layerName: '#1 Tag',
+      variantOverrides: { Theme: 'Blue' },
+      slotOverrides: {
+        Text: { type: 'text', value: 'First' },
+        'Closable?': { type: 'boolean', value: true },
+      },
+    })
+    expect(tagEntries[1].layerName).toBe('#2 Tag')
+    expect(tagEntries[2].layerName).toBe('#3 Tag')
+  })
+
+  it('HBreadcrumb threads per-crumb payload across Up 3/2/1 Level Item + Current Level Item (5.8.B)', () => {
+    const hint = findRegisteredMapping('HBreadcrumb', {
+      _itemCount: '3',
+      _breadcrumbSlots: [
+        {}, // left-pad: visibleCount=3 → offset=1 empty leading slot
+        {
+          variantOverrides: { State: 'Default' },
+          slotOverrides: { Label: { type: 'text', value: 'Home' } },
+        },
+        {
+          variantOverrides: { State: 'Default' },
+          slotOverrides: { Label: { type: 'text', value: 'Reports' } },
+        },
+        {
+          variantOverrides: { State: 'Selected' },
+          slotOverrides: { Label: { type: 'text', value: 'Revenue' } },
+        },
+      ],
+    })
+    expect(hint?.mode).toBe('full')
+    expect(hint?.variantOverrides).toMatchObject({ 'No. items': '3' })
+    const itemEntries = hint!.nestedOverrides!.filter(
+      n => n.layerName.endsWith(' Item') && !n.layerName.startsWith('Up 3'),
+    )
+    // Up 3 Level Item slot got empty payload → skipped by engine.
+    // Remaining three layer names emit.
+    expect(itemEntries.map(n => n.layerName)).toEqual([
+      'Up 2 Level Item', 'Up 1 Level Item', 'Current Level Item',
+    ])
+    expect(itemEntries[0]).toEqual({
+      layerName: 'Up 2 Level Item',
+      variantOverrides: { State: 'Default' },
+      slotOverrides: { Label: { type: 'text', value: 'Home' } },
+    })
+    expect(itemEntries[2].variantOverrides).toEqual({ State: 'Selected' })
+  })
+
+  it('HBreadcrumb full-4 variant fills every slot (no left-pad)', () => {
+    const hint = findRegisteredMapping('HBreadcrumb', {
+      _itemCount: '4',
+      _breadcrumbSlots: [
+        { variantOverrides: { State: 'Default' }, slotOverrides: { Label: { type: 'text', value: 'A' } } },
+        { variantOverrides: { State: 'Default' }, slotOverrides: { Label: { type: 'text', value: 'B' } } },
+        { variantOverrides: { State: 'Default' }, slotOverrides: { Label: { type: 'text', value: 'C' } } },
+        { variantOverrides: { State: 'Selected' }, slotOverrides: { Label: { type: 'text', value: 'D' } } },
+      ],
+    })
+    const itemEntries = hint!.nestedOverrides!.filter(n => n.layerName.endsWith(' Item'))
+    expect(itemEntries.map(n => n.layerName)).toEqual([
+      'Up 3 Level Item', 'Up 2 Level Item', 'Up 1 Level Item', 'Current Level Item',
+    ])
+  })
+
+  it('HTagList clamps _tagSlots at 5 (overflow handled by counter chip)', () => {
+    const slots = new Array(7).fill(0).map((_, i) => ({
+      variantOverrides: { Theme: 'Red' },
+      slotOverrides: { Text: { type: 'text', value: `tag-${i}` } },
+    }))
+    const hint = findRegisteredMapping('HTagList', {
+      _noTags: '5',
+      _showRemainingCount: true,
+      _tagSlots: slots,
+    })
+    const tagEntries = hint!.nestedOverrides!.filter(n => n.layerName.endsWith(' Tag'))
+    expect(tagEntries.length).toBe(5)
+    expect(tagEntries.map(n => n.layerName)).toEqual([
+      '#1 Tag', '#2 Tag', '#3 Tag', '#4 Tag', '#5 Tag',
+    ])
+    expect(hint?.slotOverrides?.['showRemainingCount?']).toEqual({ type: 'boolean', value: true })
   })
 })
 
@@ -409,8 +902,10 @@ describe('findRegisteredMapping — outer TEXT additions (Phase 0 round-2)', () 
     expect(hint?.slotOverrides?.['↳ Step']).toEqual({ type: 'text', value: 'Step 1 of 3' })
   })
 
-  it('HHeroBanner description fires hasDescription? AND writes ↳ Description text', () => {
-    const hint = findRegisteredMapping('HHeroBanner', { title: 'Welcome', description: 'Build dashboards' })
+  it('HHeroBanner _descriptionText (default-slot capture) fires hasDescription? AND writes ↳ Description text', () => {
+    // HHeroBanner has NO `description` Vue prop — description content is the
+    // default slot children, captured by walker as `_descriptionText` synthetic.
+    const hint = findRegisteredMapping('HHeroBanner', { title: 'Welcome', _descriptionText: 'Build dashboards' })
     expect(hint?.slotOverrides?.['hasDescription?']).toEqual({ type: 'boolean', value: true })
     expect(hint?.slotOverrides?.['↳ Description']).toEqual({ type: 'text', value: 'Build dashboards' })
   })
@@ -458,6 +953,53 @@ describe('findRegisteredMapping — nested-presence kind (Phase 0 round-2)', () 
     const footer = hint?.nestedOverrides?.find(n => n.layerName === 'Footer')
     // Footer override only emitted when at least one nested mapping fires.
     expect(footer).toBeUndefined()
+  })
+})
+
+describe('findRegisteredMapping — HModal Header nested threading (Task 5.5.A)', () => {
+  it('title writes ↳ Label TEXT on nested Header', () => {
+    const hint = findRegisteredMapping('HModal', { size: 'md', title: 'Modal Title' })
+    const header = hint!.nestedOverrides!.find(n => n.layerName === 'Header')
+    expect(header).toBeDefined()
+    expect(header?.slotOverrides?.['↳ Label']).toEqual({ type: 'text', value: 'Modal Title' })
+  })
+
+  it('description writes ↳ Description TEXT AND flips Description BOOLEAN on nested Header', () => {
+    const hint = findRegisteredMapping('HModal', { size: 'md', description: 'Confirm to continue.', _hasDescription: true })
+    const header = hint!.nestedOverrides!.find(n => n.layerName === 'Header')
+    expect(header).toBeDefined()
+    expect(header?.slotOverrides?.['↳ Description']).toEqual({ type: 'text', value: 'Confirm to continue.' })
+    expect(header?.slotOverrides?.['Description']).toEqual({ type: 'boolean', value: true })
+  })
+
+  it('absent description hides Description BOOLEAN on nested Header (avoids Figma default leak)', () => {
+    // When Vue HModal is used without a `description` prop, the walker emits
+    // _hasDescription=false. Without an explicit override the Figma default
+    // (true) would leak placeholder text through.
+    const hint = findRegisteredMapping('HModal', { size: 'md', title: 'Confirm', _hasDescription: false })
+    const header = hint!.nestedOverrides!.find(n => n.layerName === 'Header')
+    expect(header?.slotOverrides?.['Description']).toEqual({ type: 'boolean', value: false })
+  })
+
+  it('hasCheckbox=true flips nested Footer Checkbox? variant to True', () => {
+    const hint = findRegisteredMapping('HModal', { size: 'md', hasCheckbox: true })
+    const footer = hint!.nestedOverrides!.find(n => n.layerName === 'Footer')
+    expect(footer?.variantOverrides?.['Checkbox?']).toBe('True')
+  })
+
+  it('hasCheckbox=false flips nested Footer Checkbox? variant to False', () => {
+    const hint = findRegisteredMapping('HModal', { size: 'md', hasCheckbox: false })
+    const footer = hint!.nestedOverrides!.find(n => n.layerName === 'Footer')
+    expect(footer?.variantOverrides?.['Checkbox?']).toBe('False')
+  })
+
+  it('title and description coexist on the same Header nested override', () => {
+    const hint = findRegisteredMapping('HModal', { size: 'md', title: 'T', description: 'D', _hasDescription: true })
+    const headers = hint!.nestedOverrides!.filter(n => n.layerName === 'Header')
+    expect(headers).toHaveLength(1)
+    expect(headers[0]!.slotOverrides?.['↳ Label']).toEqual({ type: 'text', value: 'T' })
+    expect(headers[0]!.slotOverrides?.['↳ Description']).toEqual({ type: 'text', value: 'D' })
+    expect(headers[0]!.slotOverrides?.['Description']).toEqual({ type: 'boolean', value: true })
   })
 })
 
@@ -580,6 +1122,56 @@ describe('findRegisteredMapping — HDropdownOptionDefault (per-option full mapp
     const hint = findRegisteredMapping('HDropdownOptionDefault', { label: 'Cut', shortcut: '⌘X' })
     expect(hint?.slotOverrides?.['hasShortcut?']).toEqual({ type: 'boolean', value: true })
   })
+
+  it('shortcut also writes Shortcut TEXT on the nested HShortcut instance', () => {
+    const hint = findRegisteredMapping('HDropdownOptionDefault', { label: 'Cut', shortcut: '⌘X' })
+    const shortcut = hint?.nestedOverrides?.find(n => n.layerName === 'Shortcut')
+    expect(shortcut?.slotOverrides?.Shortcut).toEqual({ type: 'text', value: '⌘X' })
+  })
+
+  it('walker-synthetic _icon2/_icon3 flip the 2nd/3rd Icon Left positions', () => {
+    const hint = findRegisteredMapping('HDropdownOptionDefault', {
+      label: 'Settings', _icon2: 'add', _icon3: 'trash-alt',
+    })
+    expect(hint?.slotOverrides?.['Icon Left 2?']).toEqual({ type: 'boolean', value: true })
+    expect(hint?.slotOverrides?.['↳ Icon Left 2']).toMatchObject({
+      type: 'instance-swap', figmaKey: HDS_ICON_LIBRARY.add,
+    })
+    expect(hint?.slotOverrides?.['Icon Left 3?']).toEqual({ type: 'boolean', value: true })
+    expect(hint?.slotOverrides?.['↳ Icon Left 3']).toMatchObject({
+      type: 'instance-swap', figmaKey: HDS_ICON_LIBRARY['trash-alt'],
+    })
+  })
+})
+
+describe('findRegisteredMapping — TreeNode (Task 5.5.B synthetics)', () => {
+  it('_isExpanded synthetic drives the is Expanded VARIANT', () => {
+    const hint = findRegisteredMapping('TreeNode', { _isExpanded: true })
+    expect(hint?.variantOverrides?.['is Expanded']).toBe('True')
+  })
+
+  it('_showCheckbox synthetic flips show Checkbox BOOLEAN', () => {
+    const hint = findRegisteredMapping('TreeNode', { _showCheckbox: true })
+    expect(hint?.slotOverrides?.['show Checkbox']).toEqual({ type: 'boolean', value: true })
+  })
+
+  it('_showVerticalLine synthetic flips show Vertical line BOOLEAN', () => {
+    const hint = findRegisteredMapping('TreeNode', { _showVerticalLine: true })
+    expect(hint?.slotOverrides?.['show Vertical line']).toEqual({ type: 'boolean', value: true })
+  })
+
+  it('_icon writes both ↳ Icon (Collapsed cpd) and ↳ Icon Expanded (Expanded cpd) for variant-aware swap', () => {
+    const hint = findRegisteredMapping('TreeNode', { _icon: 'add' })
+    // HDS_ICON_LIBRARY['add'] = '49e94b9c3387c7e393d2ca37062b36fb59127b7e'
+    expect(hint?.slotOverrides?.['↳ Icon']).toEqual({
+      type: 'instance-swap',
+      figmaKey: '49e94b9c3387c7e393d2ca37062b36fb59127b7e',
+    })
+    expect(hint?.slotOverrides?.['↳ Icon Expanded']).toEqual({
+      type: 'instance-swap',
+      figmaKey: '49e94b9c3387c7e393d2ca37062b36fb59127b7e',
+    })
+  })
 })
 
 describe('Registry shape', () => {
@@ -608,5 +1200,47 @@ describe('Registry shape', () => {
       expect(hint, `${name} must resolve to a non-null MappingHint`).not.toBeNull()
       expect(hint?.mode).toBe('full')
     }
+  })
+})
+
+describe('findRegisteredMapping — Task 5.1 coverage classification', () => {
+  // HBreadcrumb landed silentProps + syntheticProps with the foundation
+  // commit as the test fixture (Tier 5 sneak-peek of the audit doc).
+
+  it('silentProps suppresses showRoot from unmappedProps', () => {
+    const hint = findRegisteredMapping('HBreadcrumb', { showRoot: false })
+    expect(hint).not.toBeNull()
+    expect(hint?.unmappedProps).toEqual([])
+    expect(hint?.coverage).toBe('full')
+  })
+
+  it('syntheticProps.sourceProps suppresses items from unmappedProps', () => {
+    const hint = findRegisteredMapping('HBreadcrumb', { items: [{ label: 'Home' }, { label: 'Reports' }] })
+    expect(hint).not.toBeNull()
+    expect(hint?.unmappedProps).toEqual([])
+    expect(hint?.coverage).toBe('full')
+  })
+
+  it('classified + unclassified props together: only the unclassified prop surfaces', () => {
+    const hint = findRegisteredMapping('HBreadcrumb', {
+      showRoot: false,                          // silent
+      items: [{ label: 'Home' }],               // synthetic source
+      somethingUnknown: 'foo',                  // genuine gap
+    })
+    expect(hint?.unmappedProps).toEqual(['somethingUnknown'])
+    expect(hint?.coverage).toBe('partial')
+  })
+
+  it('existing HButton "loading" still surfaces (gap-still-warns regression)', () => {
+    // Cross-check: the foundation commit must NOT silently widen suppression
+    // for entries without explicit silentProps/syntheticProps/deferredProps.
+    // HButton's audit does not silent-classify `loading` — it stays a gap.
+    const hint = findRegisteredMapping('HButton', {
+      type: 'primary-highlight',
+      label: 'Save',
+      loading: true,
+    })
+    expect(hint?.unmappedProps).toEqual(['loading'])
+    expect(hint?.coverage).toBe('partial')
   })
 })

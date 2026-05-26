@@ -15,8 +15,8 @@
   "scripts": {
     "build": "vite build",
     "typecheck": "vue-tsc --noEmit",
-    "test": "vitest run",
-    "validate-figma-map": "vitest run src/figma-export/hds-component-map-validator.spec.ts"
+    "test": "NODE_OPTIONS=--experimental-require-module vitest run",
+    "validate-figma-map": "NODE_OPTIONS=--experimental-require-module vitest run src/figma-export/hds-component-map-validator.spec.ts"
   },
   "peerDependencies": {
     "@holistics/configs": "^1.2.0",
