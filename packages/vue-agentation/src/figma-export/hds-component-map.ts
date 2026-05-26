@@ -1478,14 +1478,19 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
   // tree. Vue HTree's internal TreeNode.vue (no H prefix, vueComponent.name
   // === 'TreeNode' via __name) maps 1:1 to one Figma "Tree" instance per row.
   //
-  // Synthetic props required from the walker (Phase 1 source-pipeline must
-  // unpack TreeNode's `node` prop object into top-level synthetic props):
-  //   _label       ← props.node.label
-  //   _icon        ← props.node.icon (HDS IconName)
-  //   _hasChild    ← !props.node.isLeaf && Boolean(props.node.children?.length)
-  //   _description ← props.node.description (if HDS adds it)
-  //   _nestLevel   ← props.node.tmNode.level (cast to '0'|'1'|'2'|'3')
-  //   _state       ← from DOM data-state ('default'|'hovered'|'active'|'renaming')
+  // Synthetic props required from the walker. Per-row (rawNode unpack):
+  //   _label            ← props.node.rawNode.label
+  //   _icon             ← Boolean(props.node.rawNode.icon)
+  //   _description      ← props.node.rawNode.description
+  //   _hasChild         ← !props.node.isLeaf && Boolean(props.node.children?.length)
+  //   _nestLevel        ← props.node.level (clamped to '0'|'1'|'2'|'3')
+  //   _isExpanded       ← props.node.expanded (TmNode) — gated False when isLeaf
+  //   _state            ← parent HTree runtime state (default/hovered/active/renaming)
+  // Wrapper-propagated (HTree → per-row):
+  //   _showCheckbox     ← HTree.checkable
+  //   _showVerticalLine ← HTree.showLine && _nestLevel > 0
+  // Sibling-context:
+  //   _hasEmptyGap      ← !_hasChild && siblings.some(s => s.hasChild)
   // Without this enrichment hook, the registry resolves but emits no overrides.
   {
     vueName: 'TreeNode',
@@ -1494,13 +1499,19 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     defaultVariant: { State: 'Default', 'is Expanded': 'True', 'nest Level': '0' },
     propMap: [
       { kind: 'variant', vueProp: '_state', figmaProperty: 'State', values: TREE_STATE_VALUES },
-      // DRIFT (Task 5.5.B): `isExpanded` is not a TreeNode Vue prop. Should
-      // be `_isExpanded` walker synthetic (DOM aria-expanded OR
-      // HTree.expandedKeys.has(node.key) OR props.node.expanded TmNode).
-      { kind: 'variant', vueProp: 'isExpanded', figmaProperty: 'is Expanded', values: BOOL_VARIANT_VALUES },
+      // _isExpanded is a walker synthetic — TreeNode has no `isExpanded` Vue
+      // prop. The synthetic resolves from props.node.expanded (TmNode) or
+      // HTree.expandedKeys.has(node.key) propagated via wrapper context.
+      { kind: 'variant', vueProp: '_isExpanded', figmaProperty: 'is Expanded', values: BOOL_VARIANT_VALUES },
       { kind: 'variant', vueProp: '_nestLevel', figmaProperty: 'nest Level', values: TREE_NEST_LEVEL_VALUES },
       { kind: 'boolean-presence', vueProp: '_icon', figmaSlot: 'show Icon' },
       { kind: 'boolean-presence', vueProp: '_hasChild', figmaSlot: 'has Child' },
+      // HTree wrapper props propagated per-row by the walker. Both BOOLEAN
+      // cpd live on the per-row Tree set; presence of the synthetic flips
+      // them. _showVerticalLine is gated on nestLevel > 0 by the synthetic
+      // compute (Task 5.2) — level-0 rows leave the line off.
+      { kind: 'boolean-presence', vueProp: '_showCheckbox', figmaSlot: 'show Checkbox' },
+      { kind: 'boolean-presence', vueProp: '_showVerticalLine', figmaSlot: 'show Vertical line' },
       // Label + Description live on a nested "Checkbox" instance (verified
       // Phase 0 audit). Mapped via nested-text so the plugin's existing
       // nested-instance setProperties path applies.
@@ -1508,19 +1519,19 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'nested-text', vueProp: '_description', nestedLayerName: 'Checkbox', figmaSlot: 'Description' },
     ],
     syntheticProps: {
-      _state: { source: 'DOM data-state OR HTree.selectedKeys.includes(node.key)', description: 'Per-row runtime state (default/hovered/active/renaming) → State VARIANT.' },
-      _isExpanded: { source: 'DOM aria-expanded OR HTree.expandedKeys.has(node.key) OR props.node.expanded (TmNode)', description: 'Drives is Expanded VARIANT. Task 5.5.B renames the propMap row from `isExpanded` to `_isExpanded` (no direct Vue prop on TreeNode.vue.d.ts).' },
-      _nestLevel: { source: 'props.node.level (TmNode exposes .level directly)', description: 'Clamped to "0"/"1"/"2"/"3".' },
+      _state: { source: 'parent HTree runtime state (selectedKeys / hover / renaming)', description: 'Per-row runtime state (default/hovered/active/renaming) → State VARIANT.' },
+      _isExpanded: { source: 'props.node.expanded (TmNode) — False when isLeaf', description: 'Drives is Expanded VARIANT.' },
+      _nestLevel: { source: 'props.node.level (TmNode .level)', description: 'Clamped to "0"/"1"/"2"/"3".' },
       _icon: { source: 'Boolean(props.node.rawNode.icon)', description: 'Drives show Icon BOOLEAN gate.' },
       _hasChild: { source: '!props.node.rawNode.isLeaf && Boolean(props.node.rawNode.children?.length)', description: 'Drives has Child BOOLEAN gate (the angle-down chevron).' },
       _label: { source: 'props.node.rawNode.label', description: 'Drives nested Checkbox Label TEXT (the visible row text).' },
       _description: { source: 'props.node.rawNode.description', description: 'Drives nested Checkbox Description TEXT.' },
-      _showCheckbox: { source: 'HTree wrapper.checkable (propagated from wrapper context)', description: 'HTree wrapper owns the checkable prop; walker propagates it per-row. Drives showCheckbox BOOLEAN on the Tree per-row cpd. Task 5.5.B propMap row addition pending.' },
-      _hasEmptyGap: { source: '!this.node.hasChild && siblings.some(sib => sib.hasChild) at same parent level', description: 'Alignment synthetic with sibling context: when a node has no children but at least one sibling at the same level does, render an empty 16px gap so the label aligns with sibling labels (the chevron takes 16px width). Drives hasEmptyGap BOOLEAN. Walker compute requires sibling enumeration at each tree level — Task 5.2 follow-up.' },
-      _showVerticalLine: { source: 'HTree wrapper.showLine && props.node.level > 0 (propagated)', description: 'Per-row vertical-line guide: only appears on Figma `nest Level=1/2/3` variants (NOT on level 0; fresh MCP confirmed 2026-05-26 by drilling 13492:320188 vs 19867:267548). HTree wrapper owns the showLine Vue prop; walker propagates AND gates on non-zero nest level. Drives showVerticalLine BOOLEAN on the per-row cpd. Task 5.5.B propMap row addition pending.' },
+      _showCheckbox: { source: 'HTree wrapper.checkable propagated per-row', description: 'Drives show Checkbox BOOLEAN. HTree wrapper owns checkable; walker propagates the value onto each TreeNode row.' },
+      _hasEmptyGap: { source: '!_hasChild && siblings.some(s => s._hasChild) at same parent level', description: 'Alignment synthetic with sibling context: when a node has no children but at least one sibling at the same level does, render an empty 16px gap so the label aligns with sibling labels (the chevron takes 16px width). Drives has empty gap? BOOLEAN. Walker compute requires sibling enumeration at each tree level — Task 5.2 follow-up.' },
+      _showVerticalLine: { source: 'HTree wrapper.showLine && _nestLevel > 0 (propagated)', description: 'Drives show Vertical line BOOLEAN. cpd entry exists on every variant per fresh use_figma drill 2026-05-26 (COMPONENT_SET 12161:130384); whether the line actually renders is variant-dependent (level-0 hides it visually). The synthetic gates on _nestLevel > 0 so the BOOLEAN only flips True on levels 1/2/3.' },
     },
     silentProps: ['node', 'index', 'virtualForwardRef', 'virtualStyle'],
-    notes: 'Per phase-05-audit/TreeNode.md (2026-05-26) + MCP refresh 2026-05-26 (Tree per-row template — drilled level-0 variant 13492:320188 AND level-1 variant 19867:267548). Per-row template — HDS published "Tree" component-set IS the per-row template, NOT the wrapper. HTree wrapper is fallback-only. Fresh MCP TreeProps cpd: state/isExpanded/nestLevel + hasChild/hasEmptyGap/showCheckbox/showIcon/showNotiDot/showGitStatus/showButton1/showButton2/showButton3 — plus `showVerticalLine` BOOLEAN that ONLY exists on `nest Level=1/2/3` variants (level-0 variant does not expose it; absence in cpd type is variant-conditional). Ownership split: TreeNode owns label/icon/description/hasChild/nestLevel via node object (already synthesised). HTree wrapper owns checkable → _showCheckbox per-row synthetic, AND showLine → _showVerticalLine per-row synthetic gated on nestLevel > 0. _hasEmptyGap requires sibling context — set when this row lacks children but a same-level sibling has them (alignment with chevron column). HDS visual extras with no Vue counterpart: showNotiDot, showGitStatus, showButton1-3 — designers toggle manually in Figma. DRIFT (Task 5.5.B): existing `isExpanded` propMap row references a non-existent TreeNode Vue prop; rename to `_isExpanded` walker synthetic. Nested Checkbox state threading (isChecked?/isIndeterminate?/isDisabled? from HTree.selectedKeys/indeterminateKeys propagation) is Task 5.2 future work.',
+    notes: 'Per-row template — HDS published "Tree" COMPONENT_SET (12161:130384, key 33685bc3…) IS the per-row template, NOT the full tree. HTree wrapper is fallback-only. cpd drilled via use_figma 2026-05-26: State / is Expanded / nest Level VARIANTs + has Child / has empty gap? / show Checkbox / show Icon / show Vertical line / show Noti dot / show Git status / show Button 1-3 BOOLEANs. Ownership split: TreeNode owns label/icon/description/hasChild/nestLevel via node.rawNode unpack; HTree wrapper owns checkable→_showCheckbox and showLine→_showVerticalLine (gated on _nestLevel > 0). _hasEmptyGap requires sibling enumeration at the parent level. show Noti dot / show Git status / show Button 1-3 have no Vue counterpart — designers toggle manually in Figma. Nested Checkbox state threading (isChecked?/isIndeterminate?/isDisabled? from HTree.selectedKeys/indeterminateKeys propagation) is Task 5.2 future work.',
   },
 
   // ---- Tier 2 promotions ------------------------------------------------

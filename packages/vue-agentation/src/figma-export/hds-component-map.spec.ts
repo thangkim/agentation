@@ -675,6 +675,23 @@ describe('findRegisteredMapping — HDropdownOptionDefault (per-option full mapp
   })
 })
 
+describe('findRegisteredMapping — TreeNode (Task 5.5.B synthetics)', () => {
+  it('_isExpanded synthetic drives the is Expanded VARIANT', () => {
+    const hint = findRegisteredMapping('TreeNode', { _isExpanded: true })
+    expect(hint?.variantOverrides?.['is Expanded']).toBe('True')
+  })
+
+  it('_showCheckbox synthetic flips show Checkbox BOOLEAN', () => {
+    const hint = findRegisteredMapping('TreeNode', { _showCheckbox: true })
+    expect(hint?.slotOverrides?.['show Checkbox']).toEqual({ type: 'boolean', value: true })
+  })
+
+  it('_showVerticalLine synthetic flips show Vertical line BOOLEAN', () => {
+    const hint = findRegisteredMapping('TreeNode', { _showVerticalLine: true })
+    expect(hint?.slotOverrides?.['show Vertical line']).toEqual({ type: 'boolean', value: true })
+  })
+})
+
 describe('Registry shape', () => {
   it('icon library has the expected size (3 dups deduped from 444)', () => {
     expect(Object.keys(HDS_ICON_LIBRARY).length).toBe(441)
