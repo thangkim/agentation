@@ -755,13 +755,20 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'boolean-presence', vueProp: 'icon', figmaSlot: 'Icon Left?' },
       { kind: 'icon-swap', vueProp: 'icon', figmaSlot: '↳ Icon Left', iconLibraryKeyByName: HDS_ICON_LIBRARY },
       { kind: 'boolean-presence', vueProp: 'clearable', figmaSlot: 'isRemovable?' },
-      { kind: 'boolean-presence', vueProp: 'refreshable', figmaSlot: 'isRefreshable?' },
+      // Vue exposes a callback `onRefresh` (deprecated alias `refreshFn`); the
+      // Figma trigger gates the refresh icon visibility via isRefreshable?.
+      // Presence-of-callback drives the gate.
+      { kind: 'boolean-presence', vueProp: 'onRefresh', figmaSlot: 'isRefreshable?' },
       // Selected-value display: the walker injects `_resolvedValue` when
       // modelValue resolves against options. Overrides the placeholder text
       // mapping above (last writer wins on the same Figma slot/property) and
       // flips State to 'Selected'.
       { kind: 'text', vueProp: '_resolvedValue', figmaSlot: 'Value' },
       { kind: 'presence', vueProp: '_resolvedValue', figmaProperty: 'State', trueValue: 'Selected', falseValue: 'Default' },
+      // hasTag? VARIANT flips when a multi-select trigger has 2+ resolved
+      // selections rendered as removable tag chips. _hasTag synthetic
+      // (Task 5.2) consumes `multiple` + resolved option count.
+      { kind: 'variant', vueProp: '_hasTag', figmaProperty: 'hasTag?', values: BOOL_VARIANT_VALUES },
       // `disabled` MUST stay last so it overrides 'Selected' when the
       // component is both selected and disabled.
       { kind: 'presence', vueProp: 'disabled', figmaProperty: 'State', trueValue: 'Disabled', falseValue: 'Default' },
@@ -772,12 +779,22 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
         sourceProps: ['modelValue', 'options'],
         description: 'Walker looks up the selected option by modelValue and emits its label. Drives Value TEXT + State=Selected. Empty/undefined modelValue → empty synthetic, State stays Default.',
       },
+      _hasTag: {
+        source: 'multiple + resolved-option count from modelValue',
+        sourceProps: ['multiple', 'modelValue'],
+        description: 'True iff `multiple === true` AND the resolved option count is ≥ 2 (the threshold where HSelect switches the trigger from single-value text to a row of removable tag chips). Drives the hasTag? VARIANT.',
+      },
+      _showCheckmark: {
+        source: 'showCheckmark prop, propagated to child HSelectOptions',
+        sourceProps: ['showCheckmark'],
+        description: 'Parent-level gate for the per-option checkmark on the selected state. Walker stamps this value onto each HSelectOption node so its `_isChecked` synthetic only flips `hasCheck?` BOOLEAN when both the option is selected AND the parent allows checkmarks. No HSelect Trigger cpd consumes this directly.',
+      },
     },
     silentProps: [
       // Vue API surface that has no Figma cpd on the closed Trigger.
       'inputId', 'iconSpin',
-      'refreshFn', 'onRefresh', 'refreshLoading',
-      'groupSelectable', 'showCheckmark', 'multiple', 'indeterminateKeys',
+      'refreshFn', 'refreshLoading',
+      'groupSelectable', 'indeterminateKeys',
       'checkable', 'checkCascade', 'checkStrategy',
       'filterable', 'searchText', 'preserveSearchText', 'searchDebounce',
       'filterIncludeDirectChildren', 'filterIncludeStickyOptions',
@@ -789,7 +806,7 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       'optionIndent', 'optionEmptyParentText',
     ],
     deferredProps: {},
-    notes: 'Per phase-05-audit/HSelect.md (2026-05-26). Trigger (closed-state) mapping — open-menu via HSelectOptions/HSelectOption. _resolvedValue walker synthetic drives Value TEXT + State=Selected from modelValue + options lookup. DRIFT (Task 5.5.B): `refreshable` propMap row references non-existent Vue prop — SelectProps API is `refreshFn`/`onRefresh`. Row stays for now (drift documented here, not in deferredProps to avoid validator conflict); 5.5.B will swap to `onRefresh` and remove from silentProps. multiple=counter → hasTag? variant: Task 5.5.B _hasTag synthetic. State variant has runtime DOM modes (Hover/Focus/Error) not driven by Vue — Task 5.2 _state synthetic. Top/Bottom Helper Text cpd are HField-threaded, not HSelect direct. hasTransformation? cpd was removed from the HDS Select Trigger master in a recent publish (user-confirmed 2026-05-26). isEditable? still exists on Figma but has no Vue prop counterpart — designers toggle it manually in Figma when needed. Duplicate key `0457285194fa…` exists in HDS source; picked older canonical pending HDS confirmation.',
+    notes: 'Trigger (closed-state) mapping — open-menu via HSelectOptions/HSelectOption. _resolvedValue synthetic (modelValue+options) drives Value TEXT + State=Selected; _hasTag synthetic (multiple + resolved count ≥ 2) drives hasTag? VARIANT. onRefresh callback presence drives isRefreshable?. State VARIANT also has runtime DOM modes (Hover/Focus/Error) — Task 5.2 _state synthetic. Top/Bottom Helper Text cpd are HField-threaded, not direct. hasTransformation? + isEditable? cpd both still exist on the Trigger master (use_figma drill 2026-05-26); neither has a Vue prop counterpart — designers toggle them in Figma. Duplicate key `0457285194fa…` exists in HDS source; picked older canonical pending HDS confirmation.',
   },
 
   // ---- Overlays ----------------------------------------------------------
@@ -1366,7 +1383,10 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     ],
     syntheticProps: {
       _state: { source: 'DOM data-state (default/hovered/active/selected)', description: 'Per-option runtime state → State VARIANT.' },
-      _isChecked: { source: 'DOM aria-selected or [data-state=checked]', description: 'Checkbox checked state → hasCheck? BOOLEAN.' },
+      _isChecked: {
+        source: 'SelectSlotOptionProps.selected && .showCheckmark && !.checkable (Select/types.d.ts:404)',
+        description: 'Drives hasCheck? BOOLEAN — the ✓ glyph at the trailing edge of a selected option in checkmark mode. Walker re-derives the runtime slot props from registry inputs: `selected` from option.value vs parent HSelect.modelValue (strict eq for single, array.includes for multiple); `showCheckmark` and `checkable` propagated from parent HSelect. hasCheck? stays False in checkbox mode (checkable=true) — the nested Checkbox instance owns the visual there.',
+      },
       _checkable: { source: 'parent HSelect.checkable prop (propagated by walker)', description: 'Propagated from parent HSelect → hasCheckbox? VARIANT.' },
       _isAccordionParent: { source: 'option.children?.length > 0 && childrenAsSubmenu !== true', description: 'Drives isParent? BOOLEAN.' },
       _hasSubmenu: { source: 'option.children?.length > 0 && childrenAsSubmenu === true', description: 'Drives hasSubmenu? BOOLEAN.' },
