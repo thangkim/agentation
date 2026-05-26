@@ -530,9 +530,9 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'text', vueProp: 'tag', figmaSlot: 'Text' },
       { kind: 'variant', vueProp: 'theme', figmaProperty: 'Theme', values: TAG_THEME_VALUES },
       { kind: 'boolean-presence', vueProp: 'icon', figmaSlot: 'Left icon?' },
-      { kind: 'icon-swap', vueProp: 'icon', figmaSlot: '↳ Left icon', iconLibraryKeyByName: HDS_ICON_LIBRARY },
+      { kind: 'icon-swap', vueProp: 'icon', figmaSlot: '↳ Left Icon', iconLibraryKeyByName: HDS_ICON_LIBRARY },
       { kind: 'boolean-presence', vueProp: 'iconRight', figmaSlot: 'Right icon?' },
-      { kind: 'icon-swap', vueProp: 'iconRight', figmaSlot: '↳ Right icon', iconLibraryKeyByName: HDS_ICON_LIBRARY },
+      { kind: 'icon-swap', vueProp: 'iconRight', figmaSlot: '↳ Right Icon', iconLibraryKeyByName: HDS_ICON_LIBRARY },
       { kind: 'boolean-presence', vueProp: 'closeable', figmaSlot: 'Closable?' },
       { kind: 'presence', vueProp: 'disabled', figmaProperty: 'State', trueValue: 'Disabled', falseValue: 'Default' },
       { kind: 'presence', vueProp: 'rootTag', figmaProperty: 'Nested tag?', trueValue: 'True', falseValue: 'False' },
@@ -1023,22 +1023,19 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       // present on isExpanded?=True variants — walker drives expansion via
       // modelValue, so slot-fill works whenever the accordion is expanded.
       { kind: 'slot-content', vueProp: '_defaultSlot', slotIdentifier: 'Content Slot#34529:60' },
-      // icon, iconRight: MCP-verified 2026-05-26 — Accordion header DOES expose
-      // INSTANCE_SWAP cpd for both. The previous "no cpd entry" comment was
-      // wrong (stale cache 2026-05-24 missed it). AccordionProps now shows:
-      //   icon: React.ReactNode | null    (INSTANCE_SWAP for left icon)
-      //   icon1: boolean                  (BOOLEAN gate for left icon visibility)
-      //   iconRight: React.ReactNode | null  (INSTANCE_SWAP for right icon)
-      //   hasIconRight: boolean           (BOOLEAN gate; replaces the former
-      //                                    hasInfo? cpd that was folded into
-      //                                    the iconRight surface)
-      // Task 5.5.B should add icon-swap propMap rows once the exact figmaSlot
-      // names (with '#NN:NN' suffixes) are pulled.
+      // Accordion header left/right icon cpd (componentPropertyDefinitions
+      // drilled fresh 2026-05-26 via use_figma on COMPONENT_SET 16959:273362).
+      // Asymmetric naming reflects an HDS migration:
+      //   • Left icon: 'Icon?' BOOLEAN + '↳ Icon' INSTANCE_SWAP
+      //   • Right icon: 'hasIconRight?' BOOLEAN + '↳ Icon Right?' SWAP
+      // (The right SWAP literally has a trailing '?' in its display name.)
+      { kind: 'boolean-presence', vueProp: 'icon', figmaSlot: 'Icon?' },
+      { kind: 'icon-swap', vueProp: 'icon', figmaSlot: '↳ Icon', iconLibraryKeyByName: HDS_ICON_LIBRARY },
+      { kind: 'boolean-presence', vueProp: 'iconRight', figmaSlot: 'hasIconRight?' },
+      { kind: 'icon-swap', vueProp: 'iconRight', figmaSlot: '↳ Icon Right?', iconLibraryKeyByName: HDS_ICON_LIBRARY },
     ],
     silentProps: ['withFocusStyles'],
     deferredProps: {
-      icon: 'INSTANCE_SWAP exists per MCP refresh 2026-05-26 (Accordion header `icon: React.ReactNode | null` + `icon1: boolean` gate). Task 5.5.B propMap row addition needs exact figmaSlot suffix names.',
-      iconRight: 'INSTANCE_SWAP exists per MCP refresh 2026-05-26 (Accordion header `iconRight: React.ReactNode | null` + `hasIconRight: boolean` gate; the former hasInfo? cpd was folded into this surface). Task 5.5.B propMap row addition.',
       'button.label': 'Object-form button label not threaded — same gap as HAlert / HBanner / HSplitButton. Task 5.5.B + 5.2 _buttonLabel object-unwrap synthetic.',
     },
     notes: 'Per phase-05-audit/HAccordion.md (2026-05-26). Comprehensive coverage with nested Badge + Switch instances. icon/iconRight INSTANCE_SWAP exists (MCP-verified) but propMap rows pending Task 5.5.B. Former hasInfo? cpd was consolidated into iconRight/hasIconRight in a recent HDS publish (audit-output 2026-05-24 still shows the old hasInfo? — needs refresh).',
