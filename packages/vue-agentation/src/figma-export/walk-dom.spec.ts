@@ -154,46 +154,51 @@ describe('walkDom — visibility filter', () => {
     expect(collectTags(result.root)).not.toContain('span')
   })
 
-  it('skips a visibility:hidden element and its entire subtree', async () => {
+  it('emits a visibility:hidden element with paintSuppressed (preserves layout box)', async () => {
+    // CSS spec: `visibility: hidden` keeps the box in layout — it must be
+    // emitted so the renderer can preserve the spacer for auto-layout
+    // reconciliation (HTreeNode leaf indent canary). The flag instructs the
+    // renderer to apply opacity:0 so the box stays invisible.
     const hidden = document.createElement('p')
-    hidden.setAttribute('style', 'visibility:hidden')
+    hidden.setAttribute('style', 'visibility:hidden;width:16px;height:24px')
     hidden.appendChild(document.createTextNode('invisible'))
-    const child = document.createElement('em')
-    hidden.appendChild(child)
     const parent = el('section', { children: [hidden] })
 
     const result = await walkDom(parent, { includeTextContent: true })
     expect(result.ok).toBe(true)
     if (!result.ok) return
 
-    function collectTags(node: FigmaExportNode): string[] {
-      return [node.tag, ...node.children.flatMap(collectTags)]
-    }
-    // p is the hidden element — must be absent
-    expect(result.root.children.map(c => c.tag)).not.toContain('p')
-    // em is inside the hidden p — must be absent too
-    expect(collectTags(result.root)).not.toContain('em')
+    const pNode = result.root.children.find((c) => c.tag === 'p')
+    expect(pNode).toBeDefined()
+    expect(pNode?.paintSuppressed).toBe(true)
   })
 
-  it('skips an opacity:0 element and its entire subtree', async () => {
-    const hidden = document.createElement('span')
-    hidden.setAttribute('style', 'opacity:0')
+  it('emits an opacity:0 element with paintSuppressed (preserves layout box)', async () => {
+    const hidden = document.createElement('div')
+    hidden.setAttribute('style', 'opacity:0;width:24px;height:24px')
     hidden.appendChild(document.createTextNode('ghost'))
-    const child = document.createElement('strong')
-    hidden.appendChild(child)
     const parent = el('section', { children: [hidden] })
 
     const result = await walkDom(parent, { includeTextContent: true })
     expect(result.ok).toBe(true)
     if (!result.ok) return
 
-    function collectTags(node: FigmaExportNode): string[] {
-      return [node.tag, ...node.children.flatMap(collectTags)]
-    }
-    // span is the opacity:0 element — must be absent
-    expect(result.root.children.map(c => c.tag)).not.toContain('span')
-    // strong is inside the hidden span — must be absent too
-    expect(collectTags(result.root)).not.toContain('strong')
+    const divNode = result.root.children.find((c) => c.tag === 'div')
+    expect(divNode).toBeDefined()
+    expect(divNode?.paintSuppressed).toBe(true)
+  })
+
+  it('does NOT mark plain (visible) elements with paintSuppressed', async () => {
+    const visible = document.createElement('div')
+    visible.setAttribute('style', 'width:24px;height:24px')
+    const parent = el('section', { children: [visible] })
+
+    const result = await walkDom(parent)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const divNode = result.root.children.find((c) => c.tag === 'div')
+    expect(divNode).toBeDefined()
+    expect(divNode?.paintSuppressed).toBeUndefined()
   })
 
   it('skips an element with a 0×0 bounding rect', async () => {

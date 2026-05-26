@@ -1084,21 +1084,31 @@ function buildSegmentsRaw(
   return out
 }
 
-function isVisuallyHidden(s: CSSStyleDeclaration, rect: DOMRect): boolean {
+// CSS visibility taxonomy:
+//   display: none       → no box generated; nothing to walk.
+//   visibility: hidden  → box generated, layout-relevant, just unpainted.
+//                         MUST emit so auto-layout reconciliation sees the
+//                         spacer's size (e.g. HTreeNode leaf indent).
+//   opacity: 0          → box + layout-relevant, just unpainted. Treated like
+//                         visibility:hidden for capture; designers re-enable
+//                         opacity in Figma when the prototype intentionally
+//                         fades content in/out.
+function isLayoutRemoved(s: CSSStyleDeclaration, rect: DOMRect): boolean {
   if (s.display === 'none') return true
-  if (s.visibility === 'hidden' || s.visibility === 'collapse') return true
-  if (parseFloat(s.opacity) === 0) return true
   // Flex-grow spacers (e.g. `<div class="flex-1"></div>`) often have rect
   // height/width = 0 because they have no content, but they're layout-relevant
-  // — they push siblings apart. Don't filter them: the layout engine needs
-  // them present to detect flex-grow and trigger CSS-driven auto-layout.
+  // — they push siblings apart. Don't filter them.
   if (parseFloat(s.flexGrow) > 0) return false
-  // 0×0 bounding rect: guard with computed style so jsdom environments
-  // (where getBoundingClientRect always returns 0×0) don't produce false
-  // positives on unstyled elements whose computed width is 'auto'.
+  // 0×0 bounding rect with explicit 0 width/height: not in layout.
   if (rect.width === 0 || rect.height === 0) {
     if (s.width === '0px' || s.height === '0px') return true
   }
+  return false
+}
+
+function isPaintSuppressed(s: CSSStyleDeclaration): boolean {
+  if (s.visibility === 'hidden' || s.visibility === 'collapse') return true
+  if (parseFloat(s.opacity) === 0) return true
   return false
 }
 
@@ -1152,10 +1162,14 @@ async function walkNode(
   const styles = window.getComputedStyle(el)
   const rect = el.getBoundingClientRect()
 
-  // Skip visually hidden elements and their entire subtrees BEFORE
-  // incrementing the counter — hidden nodes (display:none overlays, portals)
-  // must not consume slots from the nodesMax budget.
-  if (isVisuallyHidden(styles, rect)) return null
+  // Skip layout-removed elements (display:none, zero-sized) and their entire
+  // subtrees BEFORE incrementing the counter — those nodes consume no
+  // browser layout so they must not consume slots from the nodesMax budget.
+  // Paint-suppressed elements (visibility:hidden, opacity:0) DO consume
+  // layout space per CSS spec — fall through and emit them with the
+  // `paintSuppressed` flag set so the renderer can drop their paint.
+  if (isLayoutRemoved(styles, rect)) return null
+  const paintSuppressed = isPaintSuppressed(styles)
 
   counter.count++
 
@@ -1234,6 +1248,7 @@ async function walkNode(
     ...(classList.length > 0 && { classes: classList }),
     ...(vueComponent && { vueComponent }),
     ...(mapping && { mapping }),
+    ...(paintSuppressed && { paintSuppressed: true }),
     children: [],
   }
 

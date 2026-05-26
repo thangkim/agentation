@@ -103,6 +103,14 @@ export type FigmaExportNode = {
    * SVG and `<img src="*.svg">`.
    */
   backgroundSvgSource?: string
+  /**
+   * When true, the element's box is preserved for layout but painted
+   * nothing in the source DOM (`visibility: hidden` or `opacity: 0`). The
+   * renderer applies `opacity: 0` to the resulting Figma frame so the box
+   * stays a layout placeholder without showing any paint. Affects both the
+   * fallback path and the smart-instance path.
+   */
+  paintSuppressed?: boolean
   children: FigmaExportNode[]
 }
 
