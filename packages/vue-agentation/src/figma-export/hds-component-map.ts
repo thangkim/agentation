@@ -1401,7 +1401,21 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       // Unmapped Figma cpd (no Vue counterpart on DropdownOption):
       //   Icon Right? + ↳ Icon Right — Vue option type has no iconRight field.
     ],
-    notes: 'Per-option render inside HDropdownOptions. Walker enriches _state, _hasChildren. Multi-icon expansion (icons[1], icons[2]) is walker future work.',
+    syntheticProps: {
+      _state: { source: 'DOM data-state (default/hovered/active/disabled)', description: 'Per-option runtime state → State VARIANT.' },
+      _hasChildren: { source: 'option.children?.length > 0', description: 'Drives isNested? BOOLEAN.' },
+    },
+    silentProps: [
+      'type', 'key', 'action',
+      'href', 'to', 'replace', 'target',
+      'childrenPopperProps',
+      'slot', 'class', 'style',
+      'tooltip',
+    ],
+    deferredProps: {
+      children: 'Task 8.6 / 5.8 per-item array iteration. Walker emits a nested Menu Container as a secondary Figma frame when option.children?.length > 0 (submenu rendering).',
+    },
+    notes: 'Per phase-05-audit/HDropdownOptionDefault.md (2026-05-26). Per-option render inside HDropdownOptions / HDropdown. Walker enriches _state and _hasChildren. Single-icon mapped via icons → Icon Left BOOLEAN + INSTANCE_SWAP. Multi-icon (positions 2-3) is Task 5.5.B work: walker extracts icons[1]/icons[2] into _icon2/_icon3 synthetics targeting Figma `Icon Left 2?`/`↳ Icon Left 2` + `Icon Left 3?`/`↳ Icon Left 3` cpd. Shortcut text content is threadable via nested HShortcut instance (same pattern as HSelectOption — `nested-text` on layerName="Shortcut" + figmaSlot="Shortcut"); Task 5.5.B propMap row addition. Figma exposes `Icon Right?` + `↳ Icon Right` swap cpd but DropdownOption interface has no iconRight field — designers toggle manually in Figma. tooltip is runtime-only hover affordance (silent).',
   },
 
   // TreeNode — Figma's "Tree" COMPONENT_SET is actually a single-row template
