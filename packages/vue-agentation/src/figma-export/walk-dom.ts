@@ -952,6 +952,20 @@ function applyPropDerivedSynthetics(
     return
   }
 
+  if (name === 'HModal') {
+    // Figma's outer Modal cpd exposes Footer as a BOOLEAN slot
+    // (Footer#23449:23, defaultValue=true). Vue inverts the sense via
+    // `noFooter`. Always emit a boolean so the slot resolves to the right
+    // value — including when noFooter is undefined (Vue default: footer shown).
+    props._hasFooter = props.noFooter !== true
+    // Nested Header has Description#23449:18 BOOLEAN with defaultValue=true.
+    // When Vue omits the description prop, we must explicitly override the
+    // slot to false — otherwise the Figma placeholder leaks through.
+    const desc = props.description
+    props._hasDescription = typeof desc === 'string' ? desc.length > 0 : desc != null
+    return
+  }
+
   if (name === 'HSelect') {
     // _hasTag: multi-select trigger flips to tag-chip layout once ≥2 options
     // resolve from modelValue. Single-select or fewer matches → false.

@@ -212,9 +212,16 @@ describe('findRegisteredMapping — HModal/HDrawer (size pixel/rem suffix)', () 
     expect(hint?.slotOverrides?.['showCloseButton?']).toEqual({ type: 'boolean', value: true })
   })
 
-  it('HModal noFooter=true flips Footer to False', () => {
-    const hint = findRegisteredMapping('HModal', { size: 'md', noFooter: true })
-    expect(hint?.variantOverrides?.Footer).toBe('False')
+  it('HModal noFooter=true emits Footer BOOLEAN slot=false (cpd Footer#23449:23 verified 2026-05-26)', () => {
+    const hint = findRegisteredMapping('HModal', { size: 'md', noFooter: true, _hasFooter: false })
+    expect(hint?.slotOverrides?.Footer).toEqual({ type: 'boolean', value: false })
+    // Outer Modal has only Size as a VARIANT — Footer is no longer a variant.
+    expect(hint?.variantOverrides?.Footer).toBeUndefined()
+  })
+
+  it('HModal noFooter undefined emits Footer slot=true (matches Figma default)', () => {
+    const hint = findRegisteredMapping('HModal', { size: 'md', _hasFooter: true })
+    expect(hint?.slotOverrides?.Footer).toEqual({ type: 'boolean', value: true })
   })
 })
 
@@ -519,11 +526,20 @@ describe('findRegisteredMapping — HModal Header nested threading (Task 5.5.A)'
   })
 
   it('description writes ↳ Description TEXT AND flips Description BOOLEAN on nested Header', () => {
-    const hint = findRegisteredMapping('HModal', { size: 'md', description: 'Confirm to continue.' })
+    const hint = findRegisteredMapping('HModal', { size: 'md', description: 'Confirm to continue.', _hasDescription: true })
     const header = hint!.nestedOverrides!.find(n => n.layerName === 'Header')
     expect(header).toBeDefined()
     expect(header?.slotOverrides?.['↳ Description']).toEqual({ type: 'text', value: 'Confirm to continue.' })
     expect(header?.slotOverrides?.['Description']).toEqual({ type: 'boolean', value: true })
+  })
+
+  it('absent description hides Description BOOLEAN on nested Header (avoids Figma default leak)', () => {
+    // When Vue HModal is used without a `description` prop, the walker emits
+    // _hasDescription=false. Without an explicit override the Figma default
+    // (true) would leak placeholder text through.
+    const hint = findRegisteredMapping('HModal', { size: 'md', title: 'Confirm', _hasDescription: false })
+    const header = hint!.nestedOverrides!.find(n => n.layerName === 'Header')
+    expect(header?.slotOverrides?.['Description']).toEqual({ type: 'boolean', value: false })
   })
 
   it('hasCheckbox=true flips nested Footer Checkbox? variant to True', () => {
@@ -539,12 +555,12 @@ describe('findRegisteredMapping — HModal Header nested threading (Task 5.5.A)'
   })
 
   it('title and description coexist on the same Header nested override', () => {
-    const hint = findRegisteredMapping('HModal', { size: 'md', title: 'T', description: 'D' })
+    const hint = findRegisteredMapping('HModal', { size: 'md', title: 'T', description: 'D', _hasDescription: true })
     const headers = hint!.nestedOverrides!.filter(n => n.layerName === 'Header')
     expect(headers).toHaveLength(1)
-    expect(headers[0].slotOverrides?.['↳ Label']).toEqual({ type: 'text', value: 'T' })
-    expect(headers[0].slotOverrides?.['↳ Description']).toEqual({ type: 'text', value: 'D' })
-    expect(headers[0].slotOverrides?.['Description']).toEqual({ type: 'boolean', value: true })
+    expect(headers[0]!.slotOverrides?.['↳ Label']).toEqual({ type: 'text', value: 'T' })
+    expect(headers[0]!.slotOverrides?.['↳ Description']).toEqual({ type: 'text', value: 'D' })
+    expect(headers[0]!.slotOverrides?.['Description']).toEqual({ type: 'boolean', value: true })
   })
 })
 

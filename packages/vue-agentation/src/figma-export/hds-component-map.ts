@@ -818,11 +818,17 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     vueName: 'HModal',
     figmaKey: '4c93a29a98a187b1b257a7ecde27f1a331940f0a',
     mappingMode: 'full',
-    defaultVariant: { Size: 'md - 600', Footer: 'True' },
+    // Outer Modal cpd has ONLY `Size` VARIANT + `Footer#23449:23` BOOLEAN
+    // (MCP-verified 2026-05-26 on COMPONENT_SET 23449:72277). The previous
+    // entry treated `Footer` as a VARIANT — wrong; it's a BOOLEAN slot.
+    defaultVariant: { Size: 'md - 600' },
     propMap: [
       { kind: 'variant', vueProp: 'size', figmaProperty: 'Size', values: MODAL_SIZE_VALUES },
-      // Vue's noFooter flips Figma's Footer boolean inversely.
-      { kind: 'variant', vueProp: 'noFooter', figmaProperty: 'Footer', values: { true: 'False', false: 'True' } },
+      // Vue's `noFooter` inverts to Figma's `Footer` BOOLEAN slot. Walker
+      // computes the synthetic `_hasFooter = noFooter !== true` so a normal
+      // boolean mapping can fire; without inversion an explicit Vue
+      // noFooter=false would still be dropped by the boolean kind check.
+      { kind: 'boolean', vueProp: '_hasFooter', figmaSlot: 'Footer' },
       // Pattern 3: HModal is the ONLY component with a true Figma SLOT
       // (verified Phase 0 audit). The default-slot DOM children captured by
       // the walker are appended into this slot in smart mode.
@@ -844,7 +850,13 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       // _Modal/Footer (23449:70361).
       { kind: 'nested-text', vueProp: 'title', nestedLayerName: 'Header', figmaSlot: '↳ Label' },
       { kind: 'nested-text', vueProp: 'description', nestedLayerName: 'Header', figmaSlot: '↳ Description' },
-      { kind: 'nested-boolean-presence', vueProp: 'description', nestedLayerName: 'Header', figmaSlot: 'Description' },
+      // Description#23449:18 BOOLEAN gates visibility on the Header instance
+      // (defaultValue=true per MCP 2026-05-26). When Vue's `description` prop
+      // is absent, the modal should render WITHOUT description — the previous
+      // nested-boolean-presence row broke on undefined and the Figma default
+      // text leaked through. Walker emits `_hasDescription` as an always-
+      // defined boolean so this row always overrides the slot explicitly.
+      { kind: 'nested-boolean-presence', vueProp: '_hasDescription', nestedLayerName: 'Header', figmaSlot: 'Description' },
       { kind: 'nested-variant', vueProp: 'hasCheckbox', nestedLayerName: 'Footer', figmaProperty: 'Checkbox?', values: BOOL_VARIANT_VALUES },
     ],
     silentProps: [
@@ -856,6 +868,18 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       'onDismiss', 'onResolve', 'dismissLoading', 'resolveLoading',
       'teleportTo', 'teleportDisabled', 'teleportDefer',
     ],
+    syntheticProps: {
+      _hasFooter: {
+        source: 'noFooter (inverted: !noFooter)',
+        sourceProps: ['noFooter'],
+        description: 'Figma exposes Footer visibility as a BOOLEAN slot (Footer#23449:23, defaultValue=true). Vue inverts the sense via `noFooter`. Walker emits `_hasFooter = noFooter !== true` so the kind:boolean row sets the slot directly. MCP-verified 2026-05-26 against COMPONENT_SET 23449:72277.',
+      },
+      _hasDescription: {
+        source: 'description (presence: non-empty string)',
+        sourceProps: ['description'],
+        description: 'Nested Header has Description#23449:18 BOOLEAN gating visibility (defaultValue=true per MCP 2026-05-26). When Vue omits the description prop, the modal should render without description — but the default-true cpd leaks placeholder text through. Walker emits an always-defined boolean so the nested-boolean-presence row explicitly overrides the slot to false on absence.',
+      },
+    },
     deferredProps: {
       noCloseButton: 'HDS gap (MCP-verified 2026-05-26): Modal Header always renders Close Button across all variants — no visibility cpd on _Modal/Header. Design follow-up needed (request `Close button?` BOOLEAN on `_Modal/Header`).',
       noHeader: 'Task 5.5.B — partial workaround exists (NOT an HDS gap). Setting nested Header `label1` BOOLEAN to False collapses the title+description block to a minimal close-button-only header (h-52 per MCP-verified ModalHeaderProps 2026-05-26). Add nested-variant propMap row: layerName="Header", figmaProperty="Label?" (or whatever the cpd suffix resolves to), values: { true: "False", false: "True" } (inverted). Note: this still renders the Close Button — full Header removal would need outer Modal `Header?` BOOLEAN (which does not exist; that part IS an HDS gap).',
@@ -1526,10 +1550,15 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       // Leaf rows whose tree-manager siblings include a parent need the
       // empty 16px chevron slot for column alignment.
       { kind: 'boolean-presence', vueProp: '_hasEmptyGap', figmaSlot: 'has empty gap?' },
-      // Label + Description live on a nested "Checkbox" instance (verified
-      // Phase 0 audit). Mapped via nested-text so the plugin's existing
-      // nested-instance setProperties path applies.
-      { kind: 'nested-text', vueProp: '_label', nestedLayerName: 'Checkbox', figmaSlot: 'Label' },
+      // Row label + icon (HDS update 2026-05-26): outer Tree cpd now exposes
+      // `Item name#34721:41` TEXT and `↳ Icon#34721:0` INSTANCE_SWAP. The
+      // previous Checkbox.Label nested-text wiring set hidden text (Checkbox
+      // sublayer is hidden by default; the visible row text is the bound
+      // "Tree item" TEXT node). MCP-verified.
+      { kind: 'text', vueProp: '_label', figmaSlot: 'Item name' },
+      { kind: 'icon-swap', vueProp: '_icon', figmaSlot: '↳ Icon', iconLibraryKeyByName: HDS_ICON_LIBRARY },
+      // Description has no outer cpd surface — stays on the nested Checkbox.
+      // Only visible when show Checkbox=true; otherwise the override is a no-op.
       { kind: 'nested-text', vueProp: '_description', nestedLayerName: 'Checkbox', figmaSlot: 'Description' },
     ],
     syntheticProps: {
