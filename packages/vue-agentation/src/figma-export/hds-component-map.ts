@@ -1131,7 +1131,7 @@ const FALLBACK_ONLY_ENTRIES: ComponentMapEntry[] = [
   { vueName: 'HCodeBlock', figmaKey: '', mappingMode: 'fallback-only', propMap: [] },
   // HField promoted to FULL_ENTRIES per phase-05-audit/HField.md (2026-05-26).
   { vueName: 'HFileDropZone', figmaKey: '', mappingMode: 'fallback-only', propMap: [] },
-  { vueName: 'HForm', figmaKey: '', mappingMode: 'fallback-only', propMap: [], notes: 'Composable, no UI surface.' },
+  { vueName: 'HForm', figmaKey: '', mappingMode: 'fallback-only', propMap: [], notes: 'Logical <form> wrapper that provides labelPosition/disabled defaults to descendant HField via provide/inject. No HDS Figma counterpart — walker DOM-clones the form shell and recurses into children. Form-context inheritance into HField is a deferred walker-synthetic follow-up (phase-05-audit/HForm.md).' },
   { vueName: 'HHotspot', figmaKey: '', mappingMode: 'fallback-only', propMap: [] },
   { vueName: 'HPill', figmaKey: '', mappingMode: 'fallback-only', propMap: [] },
   { vueName: 'HTagInput', figmaKey: '', mappingMode: 'fallback-only', propMap: [] },
