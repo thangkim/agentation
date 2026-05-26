@@ -1039,6 +1039,41 @@ function applyPropDerivedSynthetics(
     return
   }
 
+  if (name === 'HAvatarGroup') {
+    // _avatarSlots: per-position payload for the 5 baked nested Avatar
+    // INSTANCEs (Task 5.8.F). Each occupied position resolves Type from
+    // AvatarInfo.image / .initials presence and Badge from AvatarInfo.badge
+    // ('sm' → Small, 'lg' → Large). Empty positions emit an empty payload
+    // so the registry resolver can keep array indices aligned with the
+    // nested-array-payload mapping. Surplus avatars beyond 5 are dropped to
+    // match the master variant layout (Avatar Group COMPONENT_SET has
+    // exactly 5 baked Avatar instances per variant, verified via use_figma
+    // on 19991:263008 — 2026-05-26).
+    if (props._avatarSlots === undefined) {
+      const avatars = props.avatars
+      if (Array.isArray(avatars)) {
+        const MAX_AVATAR_SLOTS = 5
+        const slots: Array<{ variantOverrides: Record<string, string> }> = []
+        const limit = Math.min(avatars.length, MAX_AVATAR_SLOTS)
+        for (let i = 0; i < limit; i++) {
+          const a = avatars[i] as { image?: unknown; initials?: unknown; badge?: unknown } | null | undefined
+          const variantOverrides: Record<string, string> = {}
+          if (a && typeof a === 'object') {
+            const hasImage = typeof a.image === 'string' && (a.image as string).length > 0
+            const hasInitials = typeof a.initials === 'string' && (a.initials as string).length > 0
+            if (hasImage) variantOverrides.Type = 'Image'
+            else if (hasInitials) variantOverrides.Type = 'Text'
+            if (a.badge === 'sm') variantOverrides.Badge = 'Small'
+            else if (a.badge === 'lg') variantOverrides.Badge = 'Large'
+          }
+          slots.push({ variantOverrides })
+        }
+        props._avatarSlots = slots
+      }
+    }
+    return
+  }
+
   if (name === 'HBreadcrumb') {
     // _itemCount: items.length adjusted for showRoot=false (hides root crumb),
     // clamped to master variant range [1, 4].

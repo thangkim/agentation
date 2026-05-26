@@ -116,6 +116,7 @@ export type PropMapping =
   | NestedBooleanPresenceMapping
   | NestedPresenceMapping
   | NestedIconSwapMapping
+  | NestedArrayPayloadMapping
   | SlotContentMapping
 
 /** Map a Vue prop value to a Figma VARIANT-typed property. */
@@ -240,6 +241,31 @@ type NestedIconSwapMapping = {
   nestedLayerName: string
   figmaSlot: string
   iconLibraryKeyByName: Record<string, string>
+}
+
+/**
+ * Per-position fan-out into nested INSTANCEs that share a layer name. The
+ * resolver reads `props[vueProp]` as an array of per-item payloads
+ * `{ variantOverrides?, slotOverrides? }` (same shape as `NestedOverride`
+ * minus `layerName` / `index`) and emits one `NestedOverride` per occupied
+ * position with `index: i` so the plugin's 5.8.A primitive targets the N-th
+ * descendant.
+ *
+ * Surplus array entries (beyond `maxIndex`) are dropped; empty payloads emit
+ * nothing — the baked default at that position shows through. Used for
+ * always-visible array components whose outer cpd doesn't expose per-position
+ * controls (HAvatarGroup; future 5.8.C HFloatingToolbar / 5.8.D
+ * HCollapsibleSection).
+ *
+ * Convention: `vueProp` is a walker synthetic (`_<name>`) so all
+ * Vue → Figma value derivation lives in the walker; the registry only
+ * declares the wiring.
+ */
+type NestedArrayPayloadMapping = {
+  kind: 'nested-array-payload'
+  vueProp: string
+  nestedLayerName: string
+  maxIndex: number
 }
 
 /**
@@ -1239,25 +1265,28 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
   },
 
   // ---- Composite containers (use nested mappings) ------------------------
-  // HAvatarGroup: 5 nested "Avatar" instances at depth 1 — propagate size,
-  // shape to every match.
+  // HAvatarGroup: 5 hard-baked "Avatar" instances at depth 1. `size` fans
+  // out to every match via nested-variant. Per-position Type / Badge thread
+  // via `_avatarSlots` (walker synthetic) + `nested-array-payload` mapping
+  // (Task 5.8.F). Outer cpd verified 2026-05-26 via use_figma on
+  // COMPONENT_SET 19991:263008: only `Size` exists — the `No. Avatar`
+  // variant referenced in prior notes does not exist.
   {
     vueName: 'HAvatarGroup',
     figmaKey: 'aa3a59d59210ed08512c28fe1e4e361abde4347b',
     mappingMode: 'full',
     propMap: [
       { kind: 'nested-variant', vueProp: 'size', nestedLayerName: 'Avatar', figmaProperty: 'Size', values: AVATAR_SIZE_VALUES },
-      // `shape` row is dead at wrapper-level: HAvatarGroupProps has only
-      // `size` + `avatars` (verified via .d.ts 2026-05-26). Shape lives
-      // per-item on AvatarInfo[i].shape — threading happens via Task 5.8
-      // per-item array iteration, not via a wrapper-level prop. Row pending
-      // Task 5.5.B cleanup (remove) once 5.8 lands the per-item path.
-      { kind: 'nested-variant', vueProp: 'shape', nestedLayerName: 'Avatar', figmaProperty: 'Shape', values: ROUND_SQUARE_VALUES },
+      { kind: 'nested-array-payload', vueProp: '_avatarSlots', nestedLayerName: 'Avatar', maxIndex: 5 },
     ],
-    deferredProps: {
-      avatars: 'Task 5.8 per-item array iteration. Per-avatar image/initials/badge/shape requires per-position threading into the N nested Avatar instances using AvatarInfo[i] fields. HDS-side gaps for HAvatar (Image variant exists per MCP refresh; Initials TEXT cpd pending HDS follow-up) compound the deferral.',
+    syntheticProps: {
+      _avatarSlots: {
+        source: 'avatars[i] → per-position { variantOverrides: { Type, Badge } }',
+        sourceProps: ['avatars'],
+        description: 'Per-position payload for the 5 baked nested Avatar instances. Resolves Type (Image|Text) from AvatarInfo.image / .initials presence and Badge (Small|Large) from AvatarInfo.badge (sm|lg). Clamped at 5 positions to match the master variant layout; surplus avatars are dropped.',
+      },
     },
-    notes: 'Per phase-05-audit/HAvatarGroup.md (2026-05-26). Figma top variant `No. Avatar` caps at 4 per registry comment — not in 2026-05-24 audit-output snapshot, needs refresh. Currently propagating size to every nested Avatar via nested-variant. Per-avatar shape lives on AvatarInfo[i].shape (not a wrapper prop); the propMap shape row is dead at wrapper-level. Per-avatar content threading (including per-item shape) is Task 5.8 work.',
+    notes: 'Per phase-05-audit/HAvatarGroup.md (refreshed 2026-05-26). Outer cpd verified via use_figma on COMPONENT_SET 19991:263008: only `Size` (xl|lg|md|sm) — no `No. Avatar` variant. Each variant contains exactly 5 baked Avatar INSTANCEs sharing the layer name "Avatar"; per-position threading uses `_avatarSlots` + `nested-array-payload` against the 5.8.A index primitive. Per-avatar image-fill / initials-text content are not threaded (HAvatar has no per-instance Image fill cpd; per-position Initials TEXT cpd pending HDS follow-up).',
   },
 
   // HBreadcrumb: two nested Button instances ("Up 1 Level Item", "Current
@@ -1843,6 +1872,10 @@ export function findRegisteredMapping(
   const variantOverrides: Record<string, string> = entry.defaultVariant ? { ...entry.defaultVariant } : {}
   const slotOverrides: Record<string, SlotOverride> = {}
   const nestedByLayer = new Map<string, NestedOverride>()
+  // Per-position nested entries (Task 5.8.F) — kept in a separate list so
+  // index-bearing overrides don't collapse with the legacy layer-name-keyed
+  // fan-out (HAvatarGroup `size` propagation, HSplitButton `size` etc.).
+  const nestedArrayEntries: NestedOverride[] = []
   const handledVueProps = new Set<string>()
 
   function getOrCreateNested(layerName: string): NestedOverride {
@@ -1940,6 +1973,30 @@ export function findRegisteredMapping(
         nested.slotOverrides![mapping.figmaSlot] = { type: 'instance-swap', figmaKey: iconKey }
         break
       }
+      case 'nested-array-payload': {
+        if (!Array.isArray(value)) break
+        const limit = Math.min(value.length, mapping.maxIndex)
+        for (let i = 0; i < limit; i++) {
+          const item = value[i] as
+            | { variantOverrides?: Record<string, string>; slotOverrides?: Record<string, SlotOverride> }
+            | null
+            | undefined
+          if (!item || typeof item !== 'object') continue
+          const vo = item.variantOverrides
+          const so = item.slotOverrides
+          const hasVariants = vo && Object.keys(vo).length > 0
+          const hasSlots = so && Object.keys(so).length > 0
+          if (!hasVariants && !hasSlots) continue
+          const entryOut: NestedOverride = {
+            layerName: mapping.nestedLayerName,
+            index: i,
+          }
+          if (hasVariants) entryOut.variantOverrides = { ...vo }
+          if (hasSlots) entryOut.slotOverrides = { ...so }
+          nestedArrayEntries.push(entryOut)
+        }
+        break
+      }
       case 'slot-content': {
         // Phase 4: the walker fills `nodes` AFTER recursing into the
         // component's DOM children (now possible because Phase 1 stops
@@ -1975,9 +2032,12 @@ export function findRegisteredMapping(
   )
   const coverage: 'full' | 'partial' = unmappedProps.length === 0 ? 'full' : 'partial'
 
-  const nestedOverrides = [...nestedByLayer.values()].filter(
-    (n) => Object.keys(n.variantOverrides ?? {}).length > 0 || Object.keys(n.slotOverrides ?? {}).length > 0,
-  )
+  const nestedOverrides = [
+    ...[...nestedByLayer.values()].filter(
+      (n) => Object.keys(n.variantOverrides ?? {}).length > 0 || Object.keys(n.slotOverrides ?? {}).length > 0,
+    ),
+    ...nestedArrayEntries,
+  ]
 
   const hint: MappingHint = {
     figmaKey: entry.figmaKey,

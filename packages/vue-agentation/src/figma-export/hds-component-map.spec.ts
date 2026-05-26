@@ -359,6 +359,40 @@ describe('findRegisteredMapping — nested overrides', () => {
     ])
   })
 
+  it('HAvatarGroup per-position threading emits one indexed entry per occupied avatar', () => {
+    // _avatarSlots is the walker synthetic; this test exercises the registry
+    // resolver in isolation. Walker compute is covered in walk-dom.spec.ts.
+    const hint = findRegisteredMapping('HAvatarGroup', {
+      size: 'lg',
+      _avatarSlots: [
+        { variantOverrides: { Type: 'Image' } },                  // [0] image
+        { variantOverrides: { Type: 'Text', Badge: 'Large' } },   // [1] initials + lg badge
+        { variantOverrides: {} },                                  // [2] empty — must NOT emit
+        { variantOverrides: { Badge: 'Small' } },                  // [3] badge only — keeps default Type
+      ],
+    })
+    expect(hint?.mode).toBe('full')
+    // Legacy fan-out (size) + 3 indexed entries (positions 0, 1, 3 only).
+    expect(hint?.nestedOverrides).toEqual([
+      { layerName: 'Avatar', variantOverrides: { Size: 'lg - 40' }, slotOverrides: {} },
+      { layerName: 'Avatar', index: 0, variantOverrides: { Type: 'Image' } },
+      { layerName: 'Avatar', index: 1, variantOverrides: { Type: 'Text', Badge: 'Large' } },
+      { layerName: 'Avatar', index: 3, variantOverrides: { Badge: 'Small' } },
+    ])
+  })
+
+  it('HAvatarGroup clamps surplus _avatarSlots entries at maxIndex=5', () => {
+    const slots = new Array(8).fill(0).map(() => ({ variantOverrides: { Type: 'Text' as const } }))
+    const hint = findRegisteredMapping('HAvatarGroup', {
+      size: 'sm',
+      _avatarSlots: slots,
+    })
+    // 1 legacy fan-out (size) + 5 indexed entries (positions 6, 7 dropped).
+    const indexed = hint!.nestedOverrides!.filter(n => typeof n.index === 'number')
+    expect(indexed.length).toBe(5)
+    expect(indexed.map(n => n.index)).toEqual([0, 1, 2, 3, 4])
+  })
+
   it('omits nestedOverrides when no nested PropMapping fires', () => {
     // HButton has no nested mappings — nestedOverrides should be absent.
     const hint = findRegisteredMapping('HButton', { type: 'primary-highlight' })

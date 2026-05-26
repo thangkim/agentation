@@ -794,6 +794,47 @@ describe('walkDom — Phase 5 Task 5.2 prop-derived synthetics', () => {
     expect((await walkAndGetProps(tabs))._tabCount).toBe('1')
   })
 
+  it('HAvatarGroup → _avatarSlots derives Type+Badge per AvatarInfo[i]', async () => {
+    const grp = document.createElement('div')
+    document.body.appendChild(grp)
+    attachVueInstance(grp, 'HAvatarGroup', {
+      size: 'md',
+      avatars: [
+        { image: 'https://example.com/a.jpg' },          // [0] Image
+        { initials: 'HD', badge: 'lg' },                  // [1] Text + Large
+        { initials: 'AB' },                               // [2] Text only
+        { image: 'https://example.com/d.jpg', badge: 'sm' }, // [3] Image + Small
+        { name: 'no-content' },                           // [4] no Type, no Badge — empty payload
+      ],
+    })
+    const slots = (await walkAndGetProps(grp))._avatarSlots as Array<{ variantOverrides: Record<string, string> }>
+    expect(slots).toEqual([
+      { variantOverrides: { Type: 'Image' } },
+      { variantOverrides: { Type: 'Text', Badge: 'Large' } },
+      { variantOverrides: { Type: 'Text' } },
+      { variantOverrides: { Type: 'Image', Badge: 'Small' } },
+      { variantOverrides: {} },
+    ])
+  })
+
+  it('HAvatarGroup → _avatarSlots clamps at 5 positions (master variant layout)', async () => {
+    const grp = document.createElement('div')
+    document.body.appendChild(grp)
+    attachVueInstance(grp, 'HAvatarGroup', {
+      size: 'sm',
+      avatars: new Array(8).fill(0).map((_, i) => ({ initials: `A${i}` })),
+    })
+    const slots = (await walkAndGetProps(grp))._avatarSlots as unknown[]
+    expect(slots.length).toBe(5)
+  })
+
+  it('HAvatarGroup → no _avatarSlots when avatars prop is missing', async () => {
+    const grp = document.createElement('div')
+    document.body.appendChild(grp)
+    attachVueInstance(grp, 'HAvatarGroup', { size: 'md' })
+    expect((await walkAndGetProps(grp))._avatarSlots).toBeUndefined()
+  })
+
   it('HBreadcrumb → _itemCount clamps to [1, 4] and adjusts when showRoot=false', async () => {
     const bc = document.createElement('div')
     document.body.appendChild(bc)

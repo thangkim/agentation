@@ -76,9 +76,17 @@ export function collectComponentMapErrors(): string[] {
           report(`${label}: ${m.kind} mapping on '${m.vueProp}' has empty iconLibraryKeyByName`)
         }
       }
-      if (m.kind === 'nested-variant' || m.kind === 'nested-text' || m.kind === 'nested-icon-swap' || m.kind === 'nested-boolean-presence' || m.kind === 'nested-presence') {
+      if (m.kind === 'nested-variant' || m.kind === 'nested-text' || m.kind === 'nested-icon-swap' || m.kind === 'nested-boolean-presence' || m.kind === 'nested-presence' || m.kind === 'nested-array-payload') {
         if (typeof m.nestedLayerName !== 'string' || m.nestedLayerName.length === 0) {
           report(`${label}: ${m.kind} mapping on '${m.vueProp}' requires non-empty nestedLayerName`)
+        }
+      }
+      if (m.kind === 'nested-array-payload') {
+        if (typeof m.maxIndex !== 'number' || m.maxIndex <= 0 || !Number.isInteger(m.maxIndex)) {
+          report(`${label}: nested-array-payload mapping on '${m.vueProp}' requires positive integer maxIndex`)
+        }
+        if (!m.vueProp.startsWith('_')) {
+          report(`${label}: nested-array-payload mapping on '${m.vueProp}' must consume a walker synthetic (vueProp starts with '_')`)
         }
       }
       if (m.kind === 'nested-presence') {
@@ -207,6 +215,8 @@ function isValidMapping(m: PropMapping): boolean {
       return typeof m.figmaProperty === 'string' && m.figmaProperty.length > 0
     case 'nested-icon-swap':
       return typeof m.figmaSlot === 'string' && m.figmaSlot.length > 0 && typeof m.iconLibraryKeyByName === 'object'
+    case 'nested-array-payload':
+      return typeof m.nestedLayerName === 'string' && m.nestedLayerName.length > 0 && typeof m.maxIndex === 'number'
     case 'slot-content':
       return typeof m.slotIdentifier === 'string' && m.slotIdentifier.length > 0
     default:
