@@ -279,6 +279,20 @@ describe('findRegisteredMapping — HSelect subcomponent (Trigger entry)', () =>
     expect(hint?.variantOverrides?.Theme).toBe('Underline')
     expect(hint?.slotOverrides?.Value).toEqual({ type: 'text', value: 'Pick one' })
   })
+
+  it('HSelect refreshable passthrough attribute drives isRefreshable? slot', () => {
+    // Prototypes write `<HSelect refreshable @refresh="fn" />`. The walker
+    // captures `refreshable: ""` from vnode.props (Vue passthrough attr);
+    // @refresh becomes `onRefresh` which the walker strips as an event key.
+    // Empty-string `refreshable` is still "present" per isPresent().
+    const hint = findRegisteredMapping('HSelect', { refreshable: '' })
+    expect(hint?.slotOverrides?.['isRefreshable?']).toEqual({ type: 'boolean', value: true })
+  })
+
+  it('HSelect without refreshable leaves isRefreshable? unset', () => {
+    const hint = findRegisteredMapping('HSelect', { placeholder: 'Pick one' })
+    expect(hint?.slotOverrides?.['isRefreshable?']).toBeUndefined()
+  })
 })
 
 describe('findRegisteredMapping — default-instance and fallback-only', () => {

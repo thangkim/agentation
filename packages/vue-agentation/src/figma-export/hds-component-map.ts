@@ -796,10 +796,14 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'boolean-presence', vueProp: 'icon', figmaSlot: 'Icon Left?' },
       { kind: 'icon-swap', vueProp: 'icon', figmaSlot: '↳ Icon Left', iconLibraryKeyByName: HDS_ICON_LIBRARY },
       { kind: 'boolean-presence', vueProp: 'clearable', figmaSlot: 'isRemovable?' },
-      // Vue exposes a callback `onRefresh` (deprecated alias `refreshFn`); the
-      // Figma trigger gates the refresh icon visibility via isRefreshable?.
-      // Presence-of-callback drives the gate.
-      { kind: 'boolean-presence', vueProp: 'onRefresh', figmaSlot: 'isRefreshable?' },
+      // Refresh icon gate. Prototypes write `<HSelect refreshable @refresh="fn" />`
+      // — `refreshable` is a passthrough boolean attribute that materialises
+      // in vnode.props (HDS doesn't formally declare it, but Vue forwards the
+      // bare attribute as `refreshable: ""`). `onRefresh` / `@refresh` are
+      // event listeners and get stripped by extractUserDefinedProps
+      // (component-detection.ts isEventKey filter), so they never reach the
+      // registry. Drive the gate off the attribute we actually capture.
+      { kind: 'boolean-presence', vueProp: 'refreshable', figmaSlot: 'isRefreshable?' },
       // Selected-value display: the walker injects `_resolvedValue` when
       // modelValue resolves against options. Overrides the placeholder text
       // mapping above (last writer wins on the same Figma slot/property) and
@@ -847,7 +851,7 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       'optionIndent', 'optionEmptyParentText',
     ],
     deferredProps: {},
-    notes: 'Trigger (closed-state) mapping — open-menu via HSelectOptions/HSelectOption. _resolvedValue synthetic (modelValue+options) drives Value TEXT + State=Selected; _hasTag synthetic (multiple + resolved count ≥ 2) drives hasTag? VARIANT. onRefresh callback presence drives isRefreshable?. State VARIANT also has runtime DOM modes (Hover/Focus/Error) — Task 5.2 _state synthetic. Top/Bottom Helper Text cpd are HField-threaded, not direct. hasTransformation? + isEditable? cpd both still exist on the Trigger master (use_figma drill 2026-05-26); neither has a Vue prop counterpart — designers toggle them in Figma. Duplicate key `0457285194fa…` exists in HDS source; picked older canonical pending HDS confirmation.',
+    notes: 'Trigger (closed-state) mapping — open-menu via HSelectOptions/HSelectOption. _resolvedValue synthetic (modelValue+options) drives Value TEXT + State=Selected; _hasTag synthetic (multiple + resolved count ≥ 2) drives hasTag? VARIANT. `refreshable` passthrough attribute presence drives isRefreshable? (prototypes write `<HSelect refreshable @refresh="fn" />`; @refresh becomes vnode.props.onRefresh which the walker strips as an event key). State VARIANT also has runtime DOM modes (Hover/Focus/Error) — Task 5.2 _state synthetic. Top/Bottom Helper Text cpd are HField-threaded, not direct. hasTransformation? + isEditable? cpd both still exist on the Trigger master (use_figma drill 2026-05-26); neither has a Vue prop counterpart — designers toggle them in Figma. Duplicate key `0457285194fa…` exists in HDS source; picked older canonical pending HDS confirmation.',
   },
 
   // ---- Overlays ----------------------------------------------------------
