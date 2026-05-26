@@ -99,8 +99,16 @@ export function collectComponentMapErrors(): string[] {
     const syntheticKeys = Object.keys(entry.syntheticProps ?? {})
 
     if (entry.mappingMode === 'fallback-only') {
-      if (silentList.length > 0 || deferredKeys.length > 0 || syntheticKeys.length > 0) {
-        report(`${label}: fallback-only entries cannot declare silentProps/deferredProps/syntheticProps (no visual surface)`)
+      // silentProps is allowed on fallback-only entries as documentation
+      // (e.g. HForm — the wrapper has props with no visual signal even
+      // though the walker DOM-clones rather than instancing). The filter
+      // never runs for fallback-only (findRegisteredMapping returns null
+      // early), so the declarations are documentation-only.
+      // syntheticProps and deferredProps are rejected — synthetics imply
+      // walker compute for a Figma instance; deferred implies a missing
+      // Figma cpd to add later. Neither applies when there's no instance.
+      if (deferredKeys.length > 0 || syntheticKeys.length > 0) {
+        report(`${label}: fallback-only entries cannot declare syntheticProps/deferredProps (no Figma instance)`)
       }
     }
 
