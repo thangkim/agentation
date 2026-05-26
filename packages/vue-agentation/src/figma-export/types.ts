@@ -248,6 +248,18 @@ export type NestedOverride = {
    * Empty string is not allowed.
    */
   layerName: string
+  /**
+   * Per-position match (Phase 5 Task 5.8.A). When set, the override applies
+   * ONLY to the N-th descendant matching `layerName` (0-indexed in
+   * `findAll` document order). When omitted, applies to ALL matches —
+   * preserves today's behavior for HAvatarGroup/HSplitButton size
+   * propagation.
+   *
+   * Out-of-range indices are silently skipped (logged); they aren't a hard
+   * error because the variant in use may render fewer instances than the
+   * source-side array.
+   */
+  index?: number
   /** Variant overrides applied to the matched nested instance(s). */
   variantOverrides?: Record<string, string>
   /** Slot overrides applied to the matched nested instance(s). */
