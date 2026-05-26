@@ -823,51 +823,21 @@ function readTreeNodeKey(instance: unknown, el?: Walkable): unknown {
 }
 
 /**
- * TreeNode `_hasEmptyGap` (Task 5.2.F): emit `true` for a leaf row whose
- * tree-manager siblings include at least one parent. The chevron column is
- * 16px; without the gap, leaf labels would shift left and break the visual
- * column alignment with sibling parent labels.
+ * TreeNode `_hasEmptyGap`: emit `true` for any LEAF row (no children).
+ * The chevron column is 16px wide; reserving it on leaves keeps label
+ * alignment consistent across trees on the same page — including
+ * standalone single-row trees and trees where every visible row is a leaf.
  *
- * Reads the LIVE vnode.props.node — the serialized snapshot loses
- * tmNode.parent.children past MAX_DEPTH. Falls back to checking the
- * `.hui-tree-node-content` descendant when the row vnode lacks the node
- * prop (real HDS TreeNode bound via tree-manager context).
+ * Parent rows return `false` because their chevron already occupies the
+ * column. Original logic gated on "at least one sibling has children",
+ * but the user-reported semantic is: every leaf reserves the slot.
  */
 function computeHasEmptyGap(
   props: Record<string, unknown>,
-  instance: unknown,
-  el?: Walkable,
+  _instance: unknown,
+  _el?: Walkable,
 ): boolean {
-  // Self has children? Then no gap needed (the chevron itself takes the slot).
-  if (props._hasChild === true) return false
-
-  let liveNode: any = (instance as { vnode?: { props?: { node?: unknown } } } | null)?.vnode?.props?.node
-  if ((!liveNode || typeof liveNode !== 'object') && el && typeof (el as Element).querySelector === 'function') {
-    const contentEl = (el as Element).querySelector('.hui-tree-node-content') as Element | null
-    if (contentEl) {
-      const inst = (contentEl as unknown as { __vueParentComponent?: { vnode?: { props?: { node?: unknown } } } }).__vueParentComponent
-      liveNode = inst?.vnode?.props?.node
-    }
-  }
-  if (!liveNode || typeof liveNode !== 'object') return false
-
-  // Dual-shape: TreeNode.vnode.props.node IS the TmNode (parent.children at
-  // top level). TreeNodeContent.vnode.props.node is the rawNode (parent
-  // sits on .tmNode.parent.children). Read both paths.
-  const direct = (liveNode as { parent?: { children?: unknown[] } }).parent
-  const wrapped = (liveNode as { tmNode?: { parent?: { children?: unknown[] } } }).tmNode?.parent
-  const parentChildren = direct?.children ?? wrapped?.children
-  if (!Array.isArray(parentChildren)) return false
-
-  return parentChildren.some(sib => {
-    if (!sib || typeof sib !== 'object') return false
-    // Siblings may be TmNodes (with .rawNode) OR rawNodes. Read either.
-    const raw = ((sib as { rawNode?: unknown }).rawNode && typeof (sib as { rawNode?: unknown }).rawNode === 'object'
-      ? (sib as { rawNode: { isLeaf?: boolean; children?: unknown[] } }).rawNode
-      : (sib as { isLeaf?: boolean; children?: unknown[] }))
-    if (raw.isLeaf === true) return false
-    return Array.isArray(raw.children) && raw.children.length > 0
-  })
+  return props._hasChild !== true
 }
 
 /**

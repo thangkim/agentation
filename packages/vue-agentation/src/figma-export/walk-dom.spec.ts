@@ -1229,64 +1229,46 @@ describe('walkDom — Phase 5 Task 5.2.E parent-propagation synthetics', () => {
     expect((await walkAndGetProps(row))._showVerticalLine).toBe(true)
   })
 
-  it('TreeNode → _hasEmptyGap=true on a leaf row when a sibling has children', async () => {
+  it('TreeNode → _hasEmptyGap=true on every leaf row (reserves the chevron slot for alignment)', async () => {
     const row = document.createElement('div')
     document.body.appendChild(row)
-    const siblingWithChildren = {
-      rawNode: { label: 'Folder', isLeaf: false, children: [{ label: 'c' }] },
-    }
-    const selfTm = {
-      parent: { children: [siblingWithChildren, { rawNode: { label: 'Self', isLeaf: true } }] },
-      level: 1,
-    }
     attachVueInstanceWithParent(
       row,
       'TreeNode',
       {},
       'HTree',
       { showLine: false },
-      { node: { label: 'Self', isLeaf: true, tmNode: selfTm } },
+      { node: { label: 'Leaf', isLeaf: true, tmNode: { level: 1 } } },
     )
     const props = await walkAndGetProps(row)
     expect(props._hasChild).toBe(false)
     expect(props._hasEmptyGap).toBe(true)
   })
 
-  it('TreeNode → _hasEmptyGap=false on a leaf row when all siblings are leaves', async () => {
+  it('TreeNode → _hasEmptyGap=true even on standalone single-row trees (no siblings)', async () => {
     const row = document.createElement('div')
     document.body.appendChild(row)
-    const selfTm = {
-      parent: { children: [
-        { rawNode: { label: 'a', isLeaf: true } },
-        { rawNode: { label: 'b', isLeaf: true } },
-      ] },
-      level: 1,
-    }
     attachVueInstanceWithParent(
       row,
       'TreeNode',
       {},
       'HTree',
       {},
-      { node: { label: 'a', isLeaf: true, tmNode: selfTm } },
+      { node: { label: 'Lonely', isLeaf: true, tmNode: { level: 0 } } },
     )
-    expect((await walkAndGetProps(row))._hasEmptyGap).toBe(false)
+    expect((await walkAndGetProps(row))._hasEmptyGap).toBe(true)
   })
 
-  it('TreeNode → _hasEmptyGap=false on a parent row (chevron takes the slot)', async () => {
+  it('TreeNode → _hasEmptyGap=false on a parent row (chevron already takes the slot)', async () => {
     const row = document.createElement('div')
     document.body.appendChild(row)
-    const selfTm = {
-      parent: { children: [{ rawNode: { label: 'sibling', isLeaf: false, children: [{}] } }] },
-      level: 1,
-    }
     attachVueInstanceWithParent(
       row,
       'TreeNode',
       {},
       'HTree',
       {},
-      { node: { label: 'self', isLeaf: false, children: [{ label: 'c' }], tmNode: selfTm } },
+      { node: { label: 'self', isLeaf: false, children: [{ label: 'c' }], tmNode: { level: 1 } } },
     )
     expect((await walkAndGetProps(row))._hasEmptyGap).toBe(false)
   })
