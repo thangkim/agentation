@@ -534,11 +534,7 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
         description: "True iff borderStyle === 'dashed'. Drives the Dashed border? variant.",
       },
     },
-    deferredProps: {
-      rootIcon: 'HDS: no cpd surface for nested-tag left icon.',
-      rootIconRight: 'HDS: no cpd surface for nested-tag right icon.',
-    },
-    notes: 'Hex `theme` values (e.g. "#8B5CF6") fall through the translator and trip partial coverage. Per phase-05-audit/HTag.md (2026-05-26): _isDashed walker synthetic drives the new Dashed border? variant (compute lands in Task 5.2); maxWidthInRem is CSS-only; rootIcon/rootIconRight need HDS cpd.',
+    notes: 'Hex `theme` values (e.g. "#8B5CF6") fall through the translator and trip partial coverage. Per phase-05-audit/HTag.md (2026-05-26) + MCP refresh 2026-05-26: outer Tag now exposes leftIcon1/rightIcon1 INSTANCE_SWAP cpd — Track C should add icon-swap propMap rows for icon/iconRight. _isDashed walker synthetic drives Dashed border? variant (compute lands in Task 5.2). maxWidthInRem is CSS-only. Audit doc had duplicate `rootIcon`/`rootIconRight` defer entries — those are the SAME Vue props as icon/iconRight (used in nested-tag mode), not separate props; entries removed.',
   },
 
   {
@@ -556,9 +552,9 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     ],
     silentProps: ['name', 'tag', 'href', 'target', 'to', 'replace'],
     deferredProps: {
-      image: 'HDS: no Image variant on Type axis — only Text and Icon. Image-backed avatars fall through to partial coverage.',
+      image: 'Type=Image variant exists on the Avatar master (MCP-verified 2026-05-26, post-cache 2026-05-24 snapshot). Track C should add `{ kind: presence, vueProp: image, figmaProperty: Type, trueValue: Image, falseValue: Text }`. Image content itself is baked per variant — no INSTANCE_SWAP cpd to override the rendered <img> src. Real prototype-image rendering needs image-paint override (separate from registry classification).',
     },
-    notes: 'Image-backed avatars (`image` prop) have no Figma variant counterpart — fall through to partial coverage. Per phase-05-audit/HAvatar.md (2026-05-26): name/tag/href/target/to/replace are HTML render-as / routing tokens. `initials` falseValue bug fix and TEXT-cpd gap deferred to Track C / 5.5.B (overlap with existing propMap row).',
+    notes: 'Image-backed avatars (`image` prop): MCP-verified 2026-05-26 that Type=Image variant exists alongside Text/Icon (cached audit-output 2026-05-24 missed it). Per phase-05-audit/HAvatar.md needs refresh. `initials` falseValue bug fix and TEXT-cpd gap deferred to Track C / 5.5.B (overlap with existing propMap row).',
   },
 
   // ---- Input & control ---------------------------------------------------
@@ -889,9 +885,15 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       // present on isExpanded?=True variants — walker drives expansion via
       // modelValue, so slot-fill works whenever the accordion is expanded.
       { kind: 'slot-content', vueProp: '_defaultSlot', slotIdentifier: 'Content Slot#34529:60' },
-      // Unmapped: icon, iconRight — Accordion header has no cpd entry for
-      // these (rendered as hardcoded design-layer text in Figma). Design
-      // follow-up required to expose them.
+      // icon, iconRight: MCP-verified 2026-05-26 — Accordion header DOES expose
+      // INSTANCE_SWAP cpd for both. The previous "no cpd entry" comment was
+      // wrong (stale cache 2026-05-24 missed it). AccordionProps now shows:
+      //   icon: React.ReactNode | null    (INSTANCE_SWAP for left icon)
+      //   icon1: boolean                  (BOOLEAN gate for left icon visibility)
+      //   iconRight: React.ReactNode | null  (INSTANCE_SWAP for right icon)
+      //   hasIconRight: boolean           (BOOLEAN gate for right icon visibility)
+      // Track C should add icon-swap propMap rows once the exact figmaSlot
+      // names (with '#NN:NN' suffixes) are pulled.
     ],
   },
 
