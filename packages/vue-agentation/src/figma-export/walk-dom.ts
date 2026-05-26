@@ -668,8 +668,111 @@ function enrichPropsWithSlotText(
   applyPropDerivedSynthetics(entry.name, props)
   applyDomDerivedSynthetics(entry.name, props, el)
   applySlotDerivedSynthetics(entry.name, props, entry.instance)
+  applyParentPropagationSynthetics(entry.name, props, entry.instance, el)
 
   return props
+}
+
+/**
+ * Walk Vue's `instance.parent` chain until we find an ancestor whose
+ * component name matches one of `names`. Returns the matched ancestor's
+ * instance, or undefined when none is reachable.
+ */
+function findParentInstance(
+  instance: unknown,
+  names: ReadonlySet<string>,
+): { props?: Record<string, unknown>; vnode?: { props?: Record<string, unknown> } } | undefined {
+  let current = (instance as { parent?: unknown } | null)?.parent
+  let depth = 0
+  while (current && depth < 24) {
+    const type = (current as { type?: { __name?: string; name?: string } }).type
+    const n = type?.__name ?? type?.name
+    if (n && names.has(n)) {
+      return current as { props?: Record<string, unknown>; vnode?: { props?: Record<string, unknown> } }
+    }
+    current = (current as { parent?: unknown }).parent
+    depth++
+  }
+  return undefined
+}
+
+const HSELECT_PARENT_NAMES: ReadonlySet<string> = new Set(['HSelect'])
+const HDROPDOWN_PARENT_NAMES: ReadonlySet<string> = new Set(['HDropdown', 'HDropdownOptions'])
+const HTREE_PARENT_NAMES: ReadonlySet<string> = new Set(['HTree', 'Tree'])
+
+/**
+ * Phase 5 Task 5.2 — synthetic props that depend on a parent component's
+ * Vue runtime state. Per-row options (HSelectOption / HDropdownOptionDefault /
+ * TreeNode) live inside a wrapper that owns selection / checkable /
+ * showLine state; the walker walks up the Vue parent chain to pull those
+ * values onto each row's prop set.
+ */
+function applyParentPropagationSynthetics(
+  name: string,
+  props: Record<string, unknown>,
+  instance: unknown,
+  el?: Walkable,
+): void {
+  if (name === 'HSelectOption') {
+    // _state from DOM data-state (runtime hover/active/selected/focused).
+    if (props._state === undefined && el && typeof (el as Element).getAttribute === 'function') {
+      const ds = (el as Element).getAttribute('data-state')
+      if (typeof ds === 'string' && ds.length > 0) props._state = ds
+    }
+    const parent = findParentInstance(instance, HSELECT_PARENT_NAMES)
+    if (!parent) return
+    const parentProps = (parent.props ?? {}) as Record<string, unknown>
+    const checkable = parentProps.checkable === true
+    if (props._checkable === undefined) props._checkable = checkable
+    if (props._isChecked === undefined) {
+      const showCheckmark = parentProps.showCheckmark === true
+      const multiple = parentProps.multiple === true
+      const modelValue = parentProps.modelValue
+      // Option value lives on the SelectTmNode wrapper. Read from the
+      // pre-serialization vnode if available; fall back to props.value if
+      // the consumer flattened the option.
+      const vnodeProps = (instance as { vnode?: { props?: Record<string, unknown> } } | null)?.vnode?.props
+      const node = vnodeProps?.node as { rawNode?: { value?: unknown } } | undefined
+      const rawValue = node?.rawNode?.value ?? props.value
+      const selected = multiple
+        ? Array.isArray(modelValue) && (modelValue as unknown[]).some(m => m === rawValue)
+        : modelValue !== undefined && modelValue === rawValue
+      // hasCheck? only fires in checkmark-mode AND when option is selected.
+      // checkable=true delegates the visual to the nested Checkbox instance.
+      props._isChecked = Boolean(selected && showCheckmark && !checkable)
+    }
+    return
+  }
+
+  if (name === 'HDropdownOptionDefault') {
+    // _state from DOM data-state (HDropdownOptionDefault rows expose a
+    // `data-state` attribute on the row root for hover/active/disabled).
+    if (props._state === undefined && el && typeof (el as Element).getAttribute === 'function') {
+      const ds = (el as Element).getAttribute('data-state')
+      if (typeof ds === 'string' && ds.length > 0) props._state = ds
+    }
+    return
+  }
+
+  if (name === 'TreeNode') {
+    const parent = findParentInstance(instance, HTREE_PARENT_NAMES)
+    if (!parent) return
+    const parentProps = (parent.props ?? {}) as Record<string, unknown>
+    if (props._showCheckbox === undefined) {
+      props._showCheckbox = parentProps.checkable === true
+    }
+    if (props._showVerticalLine === undefined) {
+      const nestLevelStr = props._nestLevel
+      const nestLevel = typeof nestLevelStr === 'string' ? Number(nestLevelStr) : 0
+      props._showVerticalLine = parentProps.showLine === true && nestLevel > 0
+    }
+    return
+  }
+
+  // Silence unused-warning for HDROPDOWN_PARENT_NAMES until a future
+  // synthetic consumes it (e.g. HDropdownOptionDefault _state propagation
+  // from parent state machine — currently DOM-derived is enough).
+  void HDROPDOWN_PARENT_NAMES
 }
 
 /**

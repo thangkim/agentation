@@ -1076,6 +1076,174 @@ describe('walkDom — Phase 5 Task 5.2 prop-derived synthetics', () => {
   })
 })
 
+describe('walkDom — Phase 5 Task 5.2.E parent-propagation synthetics', () => {
+  function attachVueInstanceWithParent(
+    el: HTMLElement,
+    name: string,
+    props: Record<string, unknown>,
+    parentName: string,
+    parentProps: Record<string, unknown>,
+    extraVnodeProps?: Record<string, unknown>,
+  ): void {
+    const parent: any = {
+      type: { __name: parentName, name: parentName },
+      props: { ...parentProps },
+      vnode: { props: { ...parentProps } },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    const instance: any = {
+      type: { __name: name, name },
+      props: { ...props },
+      vnode: { props: { ...props, ...(extraVnodeProps ?? {}) }, el },
+      parent,
+      root: null,
+      appContext: undefined,
+    }
+    ;(el as any).__vueParentComponent = instance
+  }
+
+  async function walkAndGetProps(root: HTMLElement): Promise<Record<string, unknown>> {
+    const result = await walkDom(root)
+    if (!result.ok) throw new Error('walkDom failed')
+    return result.root.vueComponent?.props as Record<string, unknown>
+  }
+
+  it('HSelectOption → _checkable propagates from parent HSelect.checkable', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'HSelectOption',
+      {},
+      'HSelect',
+      { checkable: true, modelValue: undefined },
+      { node: { rawNode: { label: 'Opt', value: 'opt' } } },
+    )
+    expect((await walkAndGetProps(row))._checkable).toBe(true)
+  })
+
+  it('HSelectOption → _isChecked fires in checkmark mode when option is selected', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'HSelectOption',
+      {},
+      'HSelect',
+      { checkable: false, showCheckmark: true, modelValue: 'a' },
+      { node: { rawNode: { label: 'A', value: 'a' } } },
+    )
+    const props = await walkAndGetProps(row)
+    expect(props._isChecked).toBe(true)
+    expect(props._checkable).toBe(false)
+  })
+
+  it('HSelectOption → _isChecked=false in checkbox mode (delegated to nested Checkbox)', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'HSelectOption',
+      {},
+      'HSelect',
+      { checkable: true, showCheckmark: true, modelValue: 'a' },
+      { node: { rawNode: { label: 'A', value: 'a' } } },
+    )
+    expect((await walkAndGetProps(row))._isChecked).toBe(false)
+  })
+
+  it('HSelectOption → _isChecked handles multi-select modelValue array', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'HSelectOption',
+      {},
+      'HSelect',
+      { checkable: false, showCheckmark: true, multiple: true, modelValue: ['a', 'b'] },
+      { node: { rawNode: { label: 'B', value: 'b' } } },
+    )
+    expect((await walkAndGetProps(row))._isChecked).toBe(true)
+  })
+
+  it('HSelectOption → _state reads DOM data-state', async () => {
+    const row = document.createElement('div')
+    row.setAttribute('data-state', 'hovered')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'HSelectOption',
+      {},
+      'HSelect',
+      { modelValue: undefined },
+      { node: { rawNode: { label: 'x', value: 'x' } } },
+    )
+    expect((await walkAndGetProps(row))._state).toBe('hovered')
+  })
+
+  it('HDropdownOptionDefault → _state reads DOM data-state', async () => {
+    const row = document.createElement('div')
+    row.setAttribute('data-state', 'active')
+    document.body.appendChild(row)
+    const instance: any = {
+      type: { __name: 'HDropdownOptionDefault', name: 'HDropdownOptionDefault' },
+      props: {},
+      vnode: { props: { option: { label: 'Save' } }, el: row },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(row as any).__vueParentComponent = instance
+    expect((await walkAndGetProps(row))._state).toBe('active')
+  })
+
+  it('TreeNode → _showCheckbox propagates from parent HTree.checkable', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'TreeNode',
+      {},
+      'HTree',
+      { checkable: true, showLine: false },
+      { node: { label: 'N', isLeaf: false, children: [{ label: 'c' }], tmNode: { level: 1 } } },
+    )
+    const props = await walkAndGetProps(row)
+    expect(props._showCheckbox).toBe(true)
+    expect(props._showVerticalLine).toBe(false)
+  })
+
+  it('TreeNode → _showVerticalLine = true only when parent.showLine AND nestLevel > 0', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'TreeNode',
+      {},
+      'HTree',
+      { showLine: true },
+      { node: { label: 'N', isLeaf: true, tmNode: { level: 2 } } },
+    )
+    expect((await walkAndGetProps(row))._showVerticalLine).toBe(true)
+  })
+
+  it('TreeNode → _showVerticalLine=false on level-0 row even when parent.showLine', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'TreeNode',
+      {},
+      'HTree',
+      { showLine: true },
+      { node: { label: 'Root', isLeaf: true, tmNode: { level: 0 } } },
+    )
+    expect((await walkAndGetProps(row))._showVerticalLine).toBe(false)
+  })
+})
+
 describe('walkMultipleRoots — synthetic wrapper', () => {
   it('returns walkDom directly when only one root is supplied', async () => {
     const child = document.createElement('span')
