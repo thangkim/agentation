@@ -496,6 +496,44 @@ describe('findRegisteredMapping — nested-presence kind (Phase 0 round-2)', () 
   })
 })
 
+describe('findRegisteredMapping — HModal Header nested threading (Task 5.5.A)', () => {
+  it('title writes ↳ Label TEXT on nested Header', () => {
+    const hint = findRegisteredMapping('HModal', { size: 'md', title: 'Modal Title' })
+    const header = hint!.nestedOverrides!.find(n => n.layerName === 'Header')
+    expect(header).toBeDefined()
+    expect(header?.slotOverrides?.['↳ Label']).toEqual({ type: 'text', value: 'Modal Title' })
+  })
+
+  it('description writes ↳ Description TEXT AND flips Description BOOLEAN on nested Header', () => {
+    const hint = findRegisteredMapping('HModal', { size: 'md', description: 'Confirm to continue.' })
+    const header = hint!.nestedOverrides!.find(n => n.layerName === 'Header')
+    expect(header).toBeDefined()
+    expect(header?.slotOverrides?.['↳ Description']).toEqual({ type: 'text', value: 'Confirm to continue.' })
+    expect(header?.slotOverrides?.['Description']).toEqual({ type: 'boolean', value: true })
+  })
+
+  it('hasCheckbox=true flips nested Footer Checkbox? variant to True', () => {
+    const hint = findRegisteredMapping('HModal', { size: 'md', hasCheckbox: true })
+    const footer = hint!.nestedOverrides!.find(n => n.layerName === 'Footer')
+    expect(footer?.variantOverrides?.['Checkbox?']).toBe('True')
+  })
+
+  it('hasCheckbox=false flips nested Footer Checkbox? variant to False', () => {
+    const hint = findRegisteredMapping('HModal', { size: 'md', hasCheckbox: false })
+    const footer = hint!.nestedOverrides!.find(n => n.layerName === 'Footer')
+    expect(footer?.variantOverrides?.['Checkbox?']).toBe('False')
+  })
+
+  it('title and description coexist on the same Header nested override', () => {
+    const hint = findRegisteredMapping('HModal', { size: 'md', title: 'T', description: 'D' })
+    const headers = hint!.nestedOverrides!.filter(n => n.layerName === 'Header')
+    expect(headers).toHaveLength(1)
+    expect(headers[0].slotOverrides?.['↳ Label']).toEqual({ type: 'text', value: 'T' })
+    expect(headers[0].slotOverrides?.['↳ Description']).toEqual({ type: 'text', value: 'D' })
+    expect(headers[0].slotOverrides?.['Description']).toEqual({ type: 'boolean', value: true })
+  })
+})
+
 describe('findRegisteredMapping — HAccordion Switch nested instance (Phase 0 round-2)', () => {
   it('switchLabel writes to nested Switch Label + hasLabel? boolean', () => {
     const hint = findRegisteredMapping('HAccordion', { hasSwitch: true, switchLabel: 'Enabled' })

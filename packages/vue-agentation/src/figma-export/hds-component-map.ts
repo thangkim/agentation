@@ -805,6 +805,15 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       // walker writes to the matched 'Footer' nested INSTANCE.
       { kind: 'nested-text', vueProp: 'leftText', nestedLayerName: 'Footer', figmaSlot: '↳ Left text' },
       { kind: 'nested-presence', vueProp: 'leftText', nestedLayerName: 'Footer', figmaProperty: 'Left text?', trueValue: 'True', falseValue: 'False' },
+      // Header nested-instance threading (Task 5.5.A — original Phase 5 anchor).
+      // The outer Modal cpd does not expose title/description/hasCheckbox; they
+      // resolve via `setProperties` on the nested Header / Footer instances.
+      // MCP-verified 2026-05-26 against _Modal/Header (23449:70112) and
+      // _Modal/Footer (23449:70361).
+      { kind: 'nested-text', vueProp: 'title', nestedLayerName: 'Header', figmaSlot: '↳ Label' },
+      { kind: 'nested-text', vueProp: 'description', nestedLayerName: 'Header', figmaSlot: '↳ Description' },
+      { kind: 'nested-boolean-presence', vueProp: 'description', nestedLayerName: 'Header', figmaSlot: 'Description' },
+      { kind: 'nested-variant', vueProp: 'hasCheckbox', nestedLayerName: 'Footer', figmaProperty: 'Checkbox?', values: BOOL_VARIANT_VALUES },
     ],
     silentProps: [
       'shown', 'position', 'fullHeight', 'maskTransparent', 'maskBlurred',
@@ -816,16 +825,13 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       'teleportTo', 'teleportDisabled', 'teleportDefer',
     ],
     deferredProps: {
-      title: 'Task 5.5.A — add nested-text propMap row on layerName="Header" → ↳ Label#23449:15 TEXT cpd. MCP-verified 2026-05-26 (Modal Header cpd: `label: string`, `label1: boolean` gate, `description: string`, `description1: boolean` gate).',
-      description: 'Task 5.5.A — add nested-text + nested-boolean-presence propMap rows on layerName="Header" → ↳ Description#23449:17 TEXT + Description#23449:18 BOOLEAN.',
-      hasCheckbox: 'Task 5.5.A — add nested-variant propMap row on layerName="Footer" → Checkbox? VARIANT (True/False).',
       noCloseButton: 'HDS gap (MCP-verified 2026-05-26): Modal Header always renders Close Button across all variants — no visibility cpd on _Modal/Header. Design follow-up needed (request `Close button?` BOOLEAN on `_Modal/Header`).',
       noHeader: 'Task 5.5.B — partial workaround exists (NOT an HDS gap). Setting nested Header `label1` BOOLEAN to False collapses the title+description block to a minimal close-button-only header (h-52 per MCP-verified ModalHeaderProps 2026-05-26). Add nested-variant propMap row: layerName="Header", figmaProperty="Label?" (or whatever the cpd suffix resolves to), values: { true: "False", false: "True" } (inverted). Note: this still renders the Close Button — full Header removal would need outer Modal `Header?` BOOLEAN (which does not exist; that part IS an HDS gap).',
       'dismissButton.label': 'NOT an HDS gap (corrected 2026-05-26 via fresh MCP). Footer Right Buttons are nested HButton instances (`↳ Right Buttons` layer 23449:70489 contains Secondary Action / Primary Action instances with `Label` TEXT cpd; data-node-id `I…;…;26730:339556` confirms instance overrides, not baked text). Resolution: _dismissLabel object-unwrap synthetic + two-level nested-text path (Modal → Footer → Right Buttons → Secondary Action.Label). Task 5.5.B + 5.2 walker work.',
       'resolveButton.label': 'Same shape as dismissButton.label — Primary Action nested instance Label TEXT at data-node-id `I…;…;26730:309224`. Task 5.5.B + 5.2.',
       checkboxLabel: 'Task 5.2 walker two-level nested recursion. Footer Checkbox?=True variant exposes a nested HCheckbox instance (23449:70580) with addressable Label TEXT (currently shows "Don\'t show again"). Walker path: Modal → Footer → Checkbox.Label.',
     },
-    notes: 'Per phase-05-audit/HModal.md (2026-05-26) + Tier 8 MCP refresh 2026-05-26 (_Modal/Header at 23449:70112 and _Modal/Footer at 23449:70361 drilled fresh). Outer Modal cpd exposes only Size + Footer? + Slot. Header/Footer addressed via nested-instance recursion. Right Buttons are NOT baked design text — they are nested HButton instances (Secondary Action / Primary Action). Correction from earlier audit which called them HDS gaps. Real HDS gaps are limited to noCloseButton (no visibility cpd on Close Button) and noHeader (no outer Header? BOOLEAN).',
+    notes: 'MCP refresh 2026-05-26 (_Modal/Header at 23449:70112 and _Modal/Footer at 23449:70361 drilled fresh). Outer Modal cpd exposes only Size + Footer? + Slot. title/description/hasCheckbox addressed via nested-instance recursion on Header / Footer (Task 5.5.A). Right Buttons are nested HButton instances (Secondary Action / Primary Action) — their Label TEXT cpd is the path for dismissButton.label / resolveButton.label (Task 5.5.B + 5.2). Real HDS gaps are limited to noCloseButton (no visibility cpd on Close Button) and noHeader (no outer Header? BOOLEAN; partial workaround via nested Header Label variant — Task 5.5.B).',
   },
 
   {
