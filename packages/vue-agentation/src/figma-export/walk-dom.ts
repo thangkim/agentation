@@ -1165,13 +1165,67 @@ function applyPropDerivedSynthetics(
   }
 
   if (name === 'HBreadcrumb') {
-    // _itemCount: items.length adjusted for showRoot=false (hides root crumb),
-    // clamped to master variant range [1, 4].
+    // Breadcrumb master (COMPONENT_SET 17878:304048) has cpd:
+    //   - `No. items` VARIANT: 1..4 (visible crumb count)
+    // Each variant bakes N Breadcrumb/Item INSTANCEs + (N-1) Separator
+    // INSTANCEs. Item layer naming depends on position-from-end:
+    //   No. items=4 → `Up 3 Level Item`, `Up 2 Level Item`, `Up 1 Level Item`, `Current Level Item`
+    //   No. items=3 → `Up 2 Level Item`, `Up 1 Level Item`, `Current Level Item`
+    //   No. items=2 → `Up 1 Level Item`, `Current Level Item`
+    //   No. items=1 → `Current Level Item`
+    // Each Item INSTANCE exposes `Label` (TEXT), `State` (VARIANT:
+    // Default/Hovered/Selected/Disabled), `Icon Only?` (VARIANT), `Icon Left?`
+    // (BOOLEAN), `↳ Icon Left` (INSTANCE_SWAP). Verified via use_figma on
+    // 17878:304048 (2026-05-27).
+    //
+    // Strategy: emit a length-4 `_breadcrumbSlots` array with leading empty
+    // entries so item[i] lands in the right "position-from-end" slot. The
+    // engine's nested-array-payload skips empty payloads, so left-padding
+    // works against the fixed `['Up 3', 'Up 2', 'Up 1', 'Current']` name list.
     const items = props.items
     if (Array.isArray(items)) {
-      const adjusted = items.length - (props.showRoot === false ? 1 : 0)
-      const n = Math.max(1, Math.min(4, adjusted))
-      props._itemCount = n.toString()
+      const MAX_CRUMBS = 4
+      const showRoot = props.showRoot !== false
+      const effective = showRoot ? items : items.slice(1)
+      const visibleCount = Math.max(1, Math.min(MAX_CRUMBS, effective.length))
+      props._itemCount = visibleCount.toString()
+
+      // Build slot array left-padded so items occupy the last `visibleCount`
+      // positions (matching the master's position-from-end convention).
+      const slots: Array<Record<string, unknown>> = []
+      const offset = MAX_CRUMBS - visibleCount
+      for (let i = 0; i < offset; i++) slots.push({})
+      for (let i = 0; i < visibleCount; i++) {
+        const item = effective[i] as Record<string, unknown> | undefined
+        if (!item || typeof item !== 'object') {
+          slots.push({})
+          continue
+        }
+        const variantOverrides: Record<string, string> = {}
+        const slotOverrides: Record<string, unknown> = {}
+
+        const label = typeof item.label === 'string' ? (item.label as string) : ''
+        if (label.length > 0) {
+          slotOverrides['Label'] = { type: 'text', value: label }
+        }
+
+        const iconName = typeof item.icon === 'string' ? (item.icon as string) : ''
+        if (iconName.length > 0) {
+          slotOverrides['Icon Left?'] = { type: 'boolean', value: true }
+          const resolved = HDS_ICON_NAME_ALIASES[iconName] ?? iconName
+          const iconKey = HDS_ICON_LIBRARY[resolved]
+          if (iconKey) slotOverrides['↳ Icon Left'] = { type: 'instance-swap', figmaKey: iconKey }
+        }
+
+        // State: Disabled wins, else last crumb is Selected, else Default.
+        const isLast = i === visibleCount - 1
+        if (item.disabled === true) variantOverrides['State'] = 'Disabled'
+        else if (isLast) variantOverrides['State'] = 'Selected'
+        else variantOverrides['State'] = 'Default'
+
+        slots.push({ variantOverrides, slotOverrides })
+      }
+      props._breadcrumbSlots = slots
     }
     return
   }

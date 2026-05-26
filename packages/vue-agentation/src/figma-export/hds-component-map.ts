@@ -1357,45 +1357,35 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     notes: 'Per phase-05-audit/HAvatarGroup.md (refreshed 2026-05-26). Outer cpd verified via use_figma on COMPONENT_SET 19991:263008: only `Size` (xl|lg|md|sm) — no `No. Avatar` variant. Each variant contains exactly 5 baked Avatar INSTANCEs sharing the layer name "Avatar"; per-position threading uses `_avatarSlots` + `nested-array-payload` against the 5.8.A index primitive. Per-avatar image-fill / initials-text content are not threaded (HAvatar has no per-instance Image fill cpd; per-position Initials TEXT cpd pending HDS follow-up).',
   },
 
-  // HBreadcrumb: two nested Button instances ("Up 1 Level Item", "Current
-  // Level Item"). Figma top variant sets visible item count via the
-  // walker-synthetic _itemCount.
+  // HBreadcrumb: each variant bakes N Breadcrumb/Item INSTANCEs with
+  // position-from-end layer names (`Up 3/2/1 Level Item` + `Current Level
+  // Item`). Each is addressable via setProperties — exposes Label (TEXT),
+  // State (VARIANT), Icon Only? (VARIANT), Icon Left? (BOOLEAN), ↳ Icon Left
+  // (INSTANCE_SWAP). Per-crumb threading uses `_breadcrumbSlots` + nested-
+  // array-payload with left-padding (5.8.B). Outer cpd verified via use_figma
+  // on COMPONENT_SET 17878:304048 (2026-05-27).
   {
     vueName: 'HBreadcrumb',
     figmaKey: '563b6f644b4706a4318f1919770b968e1cc6697a',
     mappingMode: 'full',
     propMap: [
       { kind: 'variant', vueProp: '_itemCount', figmaProperty: 'No. items', values: { '1': '1', '2': '2', '3': '3', '4': '4' } },
+      { kind: 'nested-array-payload', vueProp: '_breadcrumbSlots', nestedLayerName: ['Up 3 Level Item', 'Up 2 Level Item', 'Up 1 Level Item', 'Current Level Item'], maxIndex: 4 },
     ],
     silentProps: ['showRoot'],
     syntheticProps: {
       _itemCount: {
-        source: 'items.length (clamped to [1, 4])',
+        source: 'items.length adjusted for showRoot (clamped to [1, 4])',
         sourceProps: ['items'],
-        description: 'Visible crumb count, capped at the master variant ceiling. When showRoot=false, the root crumb is hidden — caller can either subtract before passing items, or the synthetic computes from rendered DOM count. Walker compute lands in Task 5.2.',
+        description: 'Visible crumb count, capped at the master variant ceiling. When showRoot=false, items[0] is subtracted before clamping.',
+      },
+      _breadcrumbSlots: {
+        source: 'items[i] → per-position { variantOverrides: { State }, slotOverrides: { Label, Icon Left?, ↳ Icon Left } }',
+        sourceProps: [],
+        description: 'Per-position payload for the 4 baked Breadcrumb/Item slots (`Up 3/2/1 Level Item`, `Current Level Item`). Left-padded so the visible items occupy the last `_itemCount` positions (matches the master\'s position-from-end naming). Resolves Label from items[i].label, Icon Left? + ↳ Icon Left from items[i].icon (via HDS_ICON_LIBRARY), State from items[i].disabled (Disabled) / last-crumb (Selected) / else (Default).',
       },
     },
-    deferredProps: {
-      // Verified via MCP 2026-05-26 — outer Breadcrumb master has no per-crumb cpd
-      // (variants only expose `No. items`), and the crumbs inside each variant are
-      // baked Frames named "Up 3/2/1 Level Item"/"Current Level Item", not INSTANCE
-      // nodes — so `setProperties` from outside can't reach them.
-      //
-      // The separate published `Breadcrumb / Item` component (key 17878:304002 in
-      // the design file; not yet in our registry) does expose `label: TEXT`,
-      // `iconLeft/iconLeft1` BOOLEAN+INSTANCE_SWAP, `iconRight/iconRight1`,
-      // `iconOnly`, and `state` (Default/Hovered/Selected/Disabled).
-      //
-      // Two paths to resolve, decision pending: (a) HDS adds per-crumb cpd to the
-      // outer master (HDS-side), or (b) walker emits one Breadcrumb/Item instance
-      // per items[i] + Breadcrumb/Separator between (code-side, Task 5.8 in
-      // phase-05-nested-instance-threading.md). Path (b) is verified viable via
-      // MCP — Breadcrumb/Item exposes label/iconLeft/iconLeft1/iconRight/state cpd.
-      'items[i].label': 'Outer Breadcrumb master has no per-crumb TEXT cpd. Resolution: (a) HDS adds per-crumb cpd, or (b) walker emits Breadcrumb/Item instances per items[i] (Task 5.8 — per-item array iteration synthesis).',
-      'items[i].icon': 'Same shape as items[i].label — outer master has no per-crumb icon-swap; Breadcrumb/Item exposes iconLeft/iconLeft1. Resolution via Task 5.8.',
-      'items[i].disabled': 'Same shape — outer master has no per-crumb State; Breadcrumb/Item exposes state variant (Default/Disabled). Resolution via Task 5.8.',
-    },
-    notes: 'Per phase-05-audit/HBreadcrumb.md (2026-05-26). Adds _itemCount synthetic → No. items variant; previously empty propMap meant smart-instance always rendered the 1-item master default. Per-crumb label/icon/disabled remain HDS design follow-ups (per-crumb cpd not yet exposed).',
+    notes: 'Per phase-05-audit/HBreadcrumb.md (refreshed 2026-05-27 via use_figma on COMPONENT_SET 17878:304048). Earlier audit incorrectly claimed nested crumbs were baked Frames not INSTANCEs — fresh drill confirms they are addressable Breadcrumb/Item instances with full per-crumb cpd (Label, State, Icon Only?, Icon Left?, ↳ Icon Left). Per-crumb label/icon/disabled now thread via `_breadcrumbSlots` + nested-array-payload (array-of-names form, left-padded for shorter variants). Item layer naming follows position-from-end: `Up N Level Item` for non-current, `Current Level Item` for the last. Breadcrumb / Separator and Breadcrumb / Ellipsis nested instances are decorative (no cpd) and inherit master defaults.',
   },
 
   // ---- Open-state menu wrappers (HSelect / HDropdown popover bodies) ------

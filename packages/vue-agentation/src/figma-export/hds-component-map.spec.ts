@@ -579,6 +579,59 @@ describe('findRegisteredMapping — nested overrides', () => {
     expect(tagEntries[2].layerName).toBe('#3 Tag')
   })
 
+  it('HBreadcrumb threads per-crumb payload across Up 3/2/1 Level Item + Current Level Item (5.8.B)', () => {
+    const hint = findRegisteredMapping('HBreadcrumb', {
+      _itemCount: '3',
+      _breadcrumbSlots: [
+        {}, // left-pad: visibleCount=3 → offset=1 empty leading slot
+        {
+          variantOverrides: { State: 'Default' },
+          slotOverrides: { Label: { type: 'text', value: 'Home' } },
+        },
+        {
+          variantOverrides: { State: 'Default' },
+          slotOverrides: { Label: { type: 'text', value: 'Reports' } },
+        },
+        {
+          variantOverrides: { State: 'Selected' },
+          slotOverrides: { Label: { type: 'text', value: 'Revenue' } },
+        },
+      ],
+    })
+    expect(hint?.mode).toBe('full')
+    expect(hint?.variantOverrides).toMatchObject({ 'No. items': '3' })
+    const itemEntries = hint!.nestedOverrides!.filter(
+      n => n.layerName.endsWith(' Item') && !n.layerName.startsWith('Up 3'),
+    )
+    // Up 3 Level Item slot got empty payload → skipped by engine.
+    // Remaining three layer names emit.
+    expect(itemEntries.map(n => n.layerName)).toEqual([
+      'Up 2 Level Item', 'Up 1 Level Item', 'Current Level Item',
+    ])
+    expect(itemEntries[0]).toEqual({
+      layerName: 'Up 2 Level Item',
+      variantOverrides: { State: 'Default' },
+      slotOverrides: { Label: { type: 'text', value: 'Home' } },
+    })
+    expect(itemEntries[2].variantOverrides).toEqual({ State: 'Selected' })
+  })
+
+  it('HBreadcrumb full-4 variant fills every slot (no left-pad)', () => {
+    const hint = findRegisteredMapping('HBreadcrumb', {
+      _itemCount: '4',
+      _breadcrumbSlots: [
+        { variantOverrides: { State: 'Default' }, slotOverrides: { Label: { type: 'text', value: 'A' } } },
+        { variantOverrides: { State: 'Default' }, slotOverrides: { Label: { type: 'text', value: 'B' } } },
+        { variantOverrides: { State: 'Default' }, slotOverrides: { Label: { type: 'text', value: 'C' } } },
+        { variantOverrides: { State: 'Selected' }, slotOverrides: { Label: { type: 'text', value: 'D' } } },
+      ],
+    })
+    const itemEntries = hint!.nestedOverrides!.filter(n => n.layerName.endsWith(' Item'))
+    expect(itemEntries.map(n => n.layerName)).toEqual([
+      'Up 3 Level Item', 'Up 2 Level Item', 'Up 1 Level Item', 'Current Level Item',
+    ])
+  })
+
   it('HTagList clamps _tagSlots at 5 (overflow handled by counter chip)', () => {
     const slots = new Array(7).fill(0).map((_, i) => ({
       variantOverrides: { Theme: 'Red' },

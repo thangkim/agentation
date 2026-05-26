@@ -982,6 +982,91 @@ describe('walkDom — Phase 5 Task 5.2 prop-derived synthetics', () => {
     expect((await walkAndGetProps(hidden))._itemCount).toBe('2')
   })
 
+  it('HBreadcrumb → _breadcrumbSlots resolves label/icon/state with left-pad (5.8.B)', async () => {
+    const bc = document.createElement('div')
+    document.body.appendChild(bc)
+    attachVueInstance(bc, 'HBreadcrumb', {
+      items: [
+        { id: '1', label: 'Home', icon: 'home' },
+        { id: '2', label: 'Reports' },
+        { id: '3', label: 'Revenue' },
+      ],
+    })
+    const slots = (await walkAndGetProps(bc))._breadcrumbSlots as Array<Record<string, unknown>>
+    expect(slots.length).toBe(4) // left-padded to MAX_CRUMBS
+    // Up 3 Level slot is empty (left-pad).
+    expect(slots[0]).toEqual({})
+    // Position 1: Home with icon
+    const home = slots[1] as { variantOverrides: Record<string, string>; slotOverrides: Record<string, unknown> }
+    expect(home.variantOverrides).toEqual({ State: 'Default' })
+    expect(home.slotOverrides['Label']).toEqual({ type: 'text', value: 'Home' })
+    expect(home.slotOverrides['Icon Left?']).toEqual({ type: 'boolean', value: true })
+    expect((home.slotOverrides['↳ Icon Left'] as { type: string }).type).toBe('instance-swap')
+    // Position 2: Reports, no icon
+    const reports = slots[2] as { variantOverrides: Record<string, string>; slotOverrides: Record<string, unknown> }
+    expect(reports.variantOverrides).toEqual({ State: 'Default' })
+    expect(reports.slotOverrides['Icon Left?']).toBeUndefined()
+    // Position 3 (last): Revenue → State=Selected
+    const revenue = slots[3] as { variantOverrides: Record<string, string>; slotOverrides: Record<string, unknown> }
+    expect(revenue.variantOverrides).toEqual({ State: 'Selected' })
+    expect(revenue.slotOverrides['Label']).toEqual({ type: 'text', value: 'Revenue' })
+  })
+
+  it('HBreadcrumb → disabled crumb resolves to State=Disabled (overrides last-crumb Selected)', async () => {
+    const bc = document.createElement('div')
+    document.body.appendChild(bc)
+    attachVueInstance(bc, 'HBreadcrumb', {
+      items: [
+        { id: '1', label: 'Home' },
+        { id: '2', label: 'Locked', disabled: true },
+      ],
+    })
+    const slots = (await walkAndGetProps(bc))._breadcrumbSlots as Array<Record<string, unknown>>
+    expect(slots.length).toBe(4)
+    expect(slots[0]).toEqual({})
+    expect(slots[1]).toEqual({})
+    const last = slots[3] as { variantOverrides: Record<string, string> }
+    expect(last.variantOverrides.State).toBe('Disabled')
+  })
+
+  it('HBreadcrumb → showRoot=false drops items[0] from slots', async () => {
+    const bc = document.createElement('div')
+    document.body.appendChild(bc)
+    attachVueInstance(bc, 'HBreadcrumb', {
+      showRoot: false,
+      items: [
+        { id: '1', label: 'root' },
+        { id: '2', label: 'a' },
+        { id: '3', label: 'b' },
+      ],
+    })
+    const props = await walkAndGetProps(bc)
+    expect(props._itemCount).toBe('2')
+    const slots = props._breadcrumbSlots as Array<Record<string, unknown>>
+    // visibleCount=2 → offset=2 leading empties, slots[2]=a, slots[3]=b
+    expect(slots[0]).toEqual({})
+    expect(slots[1]).toEqual({})
+    const a = slots[2] as { slotOverrides: Record<string, unknown> }
+    expect(a.slotOverrides['Label']).toEqual({ type: 'text', value: 'a' })
+    const b = slots[3] as { slotOverrides: Record<string, unknown>; variantOverrides: Record<string, string> }
+    expect(b.slotOverrides['Label']).toEqual({ type: 'text', value: 'b' })
+    expect(b.variantOverrides.State).toBe('Selected')
+  })
+
+  it('HBreadcrumb → 6 items clamp to 4 (last 4 visible, root dropped)', async () => {
+    const bc = document.createElement('div')
+    document.body.appendChild(bc)
+    attachVueInstance(bc, 'HBreadcrumb', {
+      items: new Array(6).fill(0).map((_, i) => ({ id: String(i), label: `L${i}` })),
+    })
+    const props = await walkAndGetProps(bc)
+    expect(props._itemCount).toBe('4')
+    const slots = props._breadcrumbSlots as Array<Record<string, unknown>>
+    // visibleCount=4 → no left-pad; first 4 items map (items.slice(0,4)).
+    expect((slots[0] as { slotOverrides: { Label: { value: string } } }).slotOverrides.Label.value).toBe('L0')
+    expect((slots[3] as { slotOverrides: { Label: { value: string } } }).slotOverrides.Label.value).toBe('L3')
+  })
+
   it('HTagList → _noTags + _tagSlots derives Text/Theme/Closable from props (5.8.G)', async () => {
     const list = document.createElement('div')
     document.body.appendChild(list)
