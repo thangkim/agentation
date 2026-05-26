@@ -1002,6 +1002,66 @@ describe('walkDom — Phase 5 Task 5.2 prop-derived synthetics', () => {
     expect((await walkAndGetProps(a))._imageFill).toBeUndefined()
   })
 
+  it('HDrawer → _hasActions=true when an `actions` named slot is provided', async () => {
+    const dr = document.createElement('div')
+    document.body.appendChild(dr)
+    const instance: any = {
+      type: { __name: 'HDrawer', name: 'HDrawer' },
+      vnode: { props: { title: 'Settings' }, el: dr },
+      slots: { actions: () => [{ type: 'div', children: 'Save' }] },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(dr as any).__vueParentComponent = instance
+    expect((await walkAndGetProps(dr))._hasActions).toBe(true)
+  })
+
+  it('HDrawer → _hasActions=false when actions slot is missing or empty', async () => {
+    const dr = document.createElement('div')
+    document.body.appendChild(dr)
+    const instance: any = {
+      type: { __name: 'HDrawer', name: 'HDrawer' },
+      vnode: { props: { title: 'Settings' }, el: dr },
+      slots: {},
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(dr as any).__vueParentComponent = instance
+    expect((await walkAndGetProps(dr))._hasActions).toBe(false)
+  })
+
+  it('HCopyBox → _hasAdditionalButtons=true when slot is provided', async () => {
+    const cb = document.createElement('div')
+    document.body.appendChild(cb)
+    const instance: any = {
+      type: { __name: 'HCopyBox', name: 'HCopyBox' },
+      vnode: { props: { text: 'npm install' }, el: cb },
+      slots: { additionalButtons: () => [{ type: 'button', children: 'Open' }] },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(cb as any).__vueParentComponent = instance
+    expect((await walkAndGetProps(cb))._hasAdditionalButtons).toBe(true)
+  })
+
+  it('HCopyBox → _hasAdditionalButtons=false when slot is absent', async () => {
+    const cb = document.createElement('div')
+    document.body.appendChild(cb)
+    const instance: any = {
+      type: { __name: 'HCopyBox', name: 'HCopyBox' },
+      vnode: { props: { text: 'npm install' }, el: cb },
+      slots: {},
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(cb as any).__vueParentComponent = instance
+    expect((await walkAndGetProps(cb))._hasAdditionalButtons).toBe(false)
+  })
+
   it('HPopoverOnboarding → _leftButtonLabel / _rightButtonLabel handles both forms', async () => {
     const pop = document.createElement('div')
     document.body.appendChild(pop)

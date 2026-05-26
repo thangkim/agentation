@@ -667,8 +667,53 @@ function enrichPropsWithSlotText(
   // function; DOM/slot/parent-propagation synthetics live alongside.
   applyPropDerivedSynthetics(entry.name, props)
   applyDomDerivedSynthetics(entry.name, props, el)
+  applySlotDerivedSynthetics(entry.name, props, entry.instance)
 
   return props
+}
+
+/**
+ * Phase 5 Task 5.2 — synthetic props read from named-slot presence on the
+ * resolved Vue instance. Slot content packets (kind: 'slot-content' propMap
+ * rows) are filled by the slot-content flow in walkNode; this helper only
+ * emits presence booleans that downstream BOOLEAN cpd rows consume.
+ */
+function applySlotDerivedSynthetics(
+  name: string,
+  props: Record<string, unknown>,
+  instance: unknown,
+): void {
+  const slots = (instance as { slots?: Record<string, unknown> } | null)?.slots
+  if (!slots || typeof slots !== 'object') return
+
+  function namedSlotIsPresent(slotName: string): boolean {
+    const slot = (slots as Record<string, unknown>)[slotName]
+    if (typeof slot !== 'function') return false
+    try {
+      const vnodes = (slot as () => unknown)()
+      return Array.isArray(vnodes) && vnodes.length > 0
+    } catch {
+      return false
+    }
+  }
+
+  if (name === 'HDrawer') {
+    // _hasActions gates the outer `hasActions?` BOOLEAN (registry row pending
+    // Task 5.5.B). Named slot is `actions` per HDrawer's Vue API.
+    if (props._hasActions === undefined) {
+      props._hasActions = namedSlotIsPresent('actions')
+    }
+    return
+  }
+
+  if (name === 'HCopyBox') {
+    // _hasAdditionalButtons gates the outer `2nd button?` BOOLEAN. Named slot
+    // is `additionalButtons` per HCopyBox's Vue API.
+    if (props._hasAdditionalButtons === undefined) {
+      props._hasAdditionalButtons = namedSlotIsPresent('additionalButtons')
+    }
+    return
+  }
 }
 
 /**
