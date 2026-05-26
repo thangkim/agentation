@@ -407,7 +407,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'presence', vueProp: 'disabled', figmaProperty: 'State', trueValue: 'Disabled', falseValue: 'Default' },
       { kind: 'presence', vueProp: 'unified', figmaProperty: 'Icon Only', trueValue: 'True', falseValue: 'False' },
     ],
-    notes: 'Unmapped Vue props (loading, iconSpin, block, href, to, nativeType) intentionally trip partial-coverage.',
+    silentProps: ['nativeType', 'href', 'to', 'replace', 'target', 'iconSpin', 'iconRightSpin', 'iconSize'],
+    notes: 'Per phase-05-audit/HButton.md (2026-05-26). Reference-shape full coverage. `block` is deferred to Phase 5.6 stretchPolicy heuristic (Vue `block=true` may want STRETCH against parent autolayout). `loading` stays a true gap — no Vue→Figma surface today, intentionally trips partial-coverage. `shortcut` text threads into nested HShortcut via walker recursion.',
   },
 
   // HSplitButton's Figma surface only exposes top-level `Type`, but its two
@@ -428,7 +429,12 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'nested-text', vueProp: '_leftButtonLabel', nestedLayerName: 'Left Button', figmaSlot: 'Label' },
       { kind: 'nested-text', vueProp: '_rightButtonLabel', nestedLayerName: 'Arrow Button', figmaSlot: 'Label' },
     ],
-    notes: 'Figma Split Button exposes only Type at the top level; size + type propagate to the two nested Button instances. Walker normalises leftButton/rightButton (string|ButtonProps) → _leftButtonLabel/_rightButtonLabel synthetic strings.',
+    deferredProps: {
+      'leftButton.icon': 'Object-form leftButton with icon → nested Button icon-swap not yet threaded. Requires deeper walker synthesis (object unwrap + nested-icon-swap).',
+      'rightButton.icon': 'Same as leftButton.icon.',
+      rightDropdown: 'Dropdown overlay — Phase 8 territory.',
+    },
+    notes: 'Figma Split Button exposes only Type at the top level; size + type propagate to the two nested Button instances. Walker normalises leftButton/rightButton (string|ButtonProps) → _leftButtonLabel/_rightButtonLabel synthetic strings. Per phase-05-audit/HSplitButton.md (2026-05-26): object-form button icon threading + rightDropdown overlay deferred.',
   },
 
   // ---- Icon (special-case sentinel) --------------------------------------
@@ -959,6 +965,18 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'boolean', vueProp: 'draggable', figmaSlot: 'Draggable?' },
       { kind: 'boolean', vueProp: 'closeable', figmaSlot: 'Closeable?' },
     ],
+    syntheticProps: {
+      _hasText: {
+        source: 'actions.some(a => Boolean(a.label))',
+        sourceProps: ['actions'],
+        description: 'True iff any action in the actions array carries a non-empty label. Drives the outer `has Text?` VARIANT.',
+      },
+    },
+    silentProps: ['position'],
+    deferredProps: {
+      'actions[i].*': 'HDS: no per-action cpd on outer master. Per-action label/icon/state threading would require nested-instance mapping into each rendered toolbar button.',
+    },
+    notes: 'Per phase-05-audit/HFloatingToolbar.md (2026-05-26). Adds _hasText synthetic. `↖ Text has right icon?` and `2nd button group?` BOOLEANs have no Vue counterpart — left at defaults.',
   },
 
   // ---- Navigation --------------------------------------------------------
@@ -971,7 +989,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       // we approximate from Vue's `max` (range select hint) and presence of
       // info slot — out of scope for static mapping, left unmapped.
     ],
-    notes: 'Vue surface (pages, modelValue) drives dynamic rendering with no Figma counterpart — instance shows default layout.',
+    silentProps: ['modelValue', 'pages', 'max', 'disabled'],
+    notes: 'Vue surface (pages, modelValue) drives dynamic rendering with no Figma counterpart — instance shows default layout. Per phase-05-audit/HPagination.md (2026-05-26): both Figma BOOLEAN cpds (hasInfo, hasRangeSelect) gate accessory elements Vue HPagination does not expose. Defaults are False, matching the Vue render.',
   },
 
   {
@@ -982,7 +1001,14 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     propMap: [
       { kind: 'variant', vueProp: 'multiline', figmaProperty: 'Type', values: COPYBOX_TYPE_VALUES },
     ],
-    notes: 'Text content (`text` prop) renders into the input but has no Figma TEXT slot — lossy by design.',
+    syntheticProps: {
+      _hasAdditionalButtons: {
+        source: 'named-slot presence: additionalButtons',
+        description: 'True when the prototype passes content into the named slot `additionalButtons`. Drives the outer `2nd button?` BOOLEAN. No Vue prop source — slot presence is walker-only.',
+      },
+    },
+    silentProps: ['text', 'autoSelect', 'selectOnClick', 'name', 'textClass', 'hideCopyBtn', 'customCopyText'],
+    notes: 'Text content (`text` prop) renders into the input but has no Figma TEXT slot — lossy by design. Per phase-05-audit/HCopyBox.md (2026-05-26): _hasAdditionalButtons synthetic from named-slot presence drives `2nd button?` BOOLEAN once the propMap row lands in Track C.',
   },
 
   // ---- Composite containers (use nested mappings) ------------------------
@@ -1016,6 +1042,11 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
         sourceProps: ['items'],
         description: 'Visible crumb count, capped at the master variant ceiling. When showRoot=false, the root crumb is hidden — caller can either subtract before passing items, or the synthetic computes from rendered DOM count. Walker compute lands in Task 5.2.',
       },
+    },
+    deferredProps: {
+      'items[i].label': 'HDS: no per-crumb TEXT cpd; per-crumb labels are master-baked placeholders.',
+      'items[i].icon': 'HDS: no per-crumb icon-swap cpd.',
+      'items[i].disabled': 'HDS: no per-crumb State cpd.',
     },
     notes: 'Per phase-05-audit/HBreadcrumb.md (2026-05-26). Adds _itemCount synthetic → No. items variant; previously empty propMap meant smart-instance always rendered the 1-item master default. Per-crumb label/icon/disabled remain HDS design follow-ups (per-crumb cpd not yet exposed).',
   },
