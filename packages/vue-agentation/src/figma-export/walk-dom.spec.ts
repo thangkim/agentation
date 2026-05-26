@@ -630,6 +630,48 @@ describe('walkDom — Phase 4 TreeNode synthetic prop enrichment', () => {
     if (!result.ok) return
     expect((result.root.vueComponent?.props as Record<string, unknown>)._nestLevel).toBe('0')
   })
+
+  it('pulls node data from `.hui-tree-node-content` descendant when TreeNode props lack it (real HDS shape)', async () => {
+    // Real HDS TreeNode receives only `index` from <Tree>'s v-for and
+    // resolves the node via context; the `node` data is bound onto
+    // TreeNodeContent at the descendant. The walker must fall back to
+    // reading that descendant's vnode props.
+    const row = document.createElement('div')
+    row.className = 'hui-tree-node'
+    const inner = document.createElement('div')
+    const content = document.createElement('div')
+    content.className = 'hui-tree-node-content'
+    inner.appendChild(content)
+    row.appendChild(inner)
+    document.body.appendChild(row)
+
+    attachVueInstance(row, 'TreeNode', { index: 0 })
+
+    const contentInst: any = {
+      type: { __name: 'TreeNodeContent', name: 'TreeNodeContent' },
+      vnode: {
+        props: {
+          node: {
+            label: 'Recents',
+            icon: 'clock',
+            children: [{ label: 'a' }, { label: 'b' }],
+          },
+        },
+        el: content,
+      },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(content as any).__vueParentComponent = contentInst
+
+    const result = await walkDom(row)
+    if (!result.ok) return
+    const props = result.root.vueComponent?.props as Record<string, unknown>
+    expect(props._label).toBe('Recents')
+    expect(props._icon).toBe('clock')
+    expect(props._hasChild).toBe(true)
+  })
 })
 
 describe('walkMultipleRoots — synthetic wrapper', () => {

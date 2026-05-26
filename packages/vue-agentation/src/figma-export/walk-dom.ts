@@ -643,7 +643,21 @@ function enrichPropsWithSlotText(
 }
 
 function enrichTreeNodeProps(props: Record<string, unknown>, el?: Walkable): void {
-  const nodeProp = props.node
+  // HDS shape: the row-level TreeNode component receives only `index` from
+  // its parent `<Tree>` v-for and resolves the actual node data through a
+  // tree-manager context. The full `node` value (label/icon/children) is
+  // bound onto the descendant `<TreeNodeContent>` element instead. When
+  // TreeNode's own vnode.props.node is missing, drill down to
+  // `.hui-tree-node-content`'s instance to pull the real node prop.
+  let nodeProp: unknown = props.node
+  if ((!nodeProp || typeof nodeProp !== 'object') && el && typeof (el as Element).querySelector === 'function') {
+    const contentEl = (el as Element).querySelector('.hui-tree-node-content') as Element | null
+    if (contentEl) {
+      const inst = (contentEl as unknown as { __vueParentComponent?: { vnode?: { props?: Record<string, unknown> } } }).__vueParentComponent
+      const contentNode = inst?.vnode?.props?.node
+      if (contentNode && typeof contentNode === 'object') nodeProp = contentNode
+    }
+  }
   if (nodeProp && typeof nodeProp === 'object') {
     const n = nodeProp as Record<string, unknown>
     if (props._label === undefined && typeof n.label === 'string') {
