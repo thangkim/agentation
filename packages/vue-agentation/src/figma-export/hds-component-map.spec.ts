@@ -273,8 +273,38 @@ describe('findRegisteredMapping — default-instance and fallback-only', () => {
     expect(findRegisteredMapping('HForm', {})).toBeNull()
   })
 
-  it('HField (fallback-only) returns null', () => {
-    expect(findRegisteredMapping('HField', { name: 'email' })).toBeNull()
+  it('HField maps Direction variant + nested Form Label text/booleans', () => {
+    const mapping = findRegisteredMapping('HField', {
+      name: 'email',
+      label: 'Email address',
+      labelPosition: 'top',
+      necessityIndicator: 'asterisk',
+      _hasAsterisk: true,
+      leftIcon: 'envelope',
+      tooltip: 'Your work email',
+      description: 'We never share this.',
+    })
+    expect(mapping).not.toBeNull()
+    expect(mapping?.figmaKey).toBe('e8046dd36fd1644da161ae3bc8751403a8b9a9b5')
+    expect(mapping?.variantOverrides?.Direction).toBe('Vertical')
+    const formLabel = mapping?.nestedOverrides?.find(n => n.layerName === 'Form Label')
+    expect(formLabel?.slotOverrides?.['Text Value#22531:31']).toEqual({ type: 'text', value: 'Email address' })
+    expect(formLabel?.slotOverrides?.['Required?#1014:17']).toEqual({ type: 'boolean', value: true })
+    expect(formLabel?.slotOverrides?.['hasIconLeft?#1014:4']).toEqual({ type: 'boolean', value: true })
+    expect(formLabel?.slotOverrides?.['hasHelperIcon?#1014:6']).toEqual({ type: 'boolean', value: true })
+    const textInput = mapping?.nestedOverrides?.find(n => n.layerName === 'Text Input')
+    expect(textInput?.slotOverrides?.['Bottom Helper Text#24375:96']).toEqual({ type: 'boolean', value: true })
+    expect(textInput?.slotOverrides?.['↳ Bottom Helper Text#24375:102']).toEqual({ type: 'text', value: 'We never share this.' })
+  })
+
+  it('HField omits asterisk when necessityIndicator is "never"', () => {
+    const mapping = findRegisteredMapping('HField', {
+      name: 'email',
+      necessityIndicator: 'never',
+      _hasAsterisk: false,
+    })
+    const formLabel = mapping?.nestedOverrides?.find(n => n.layerName === 'Form Label')
+    expect(formLabel?.slotOverrides?.['Required?#1014:17']).toEqual({ type: 'boolean', value: false })
   })
 
   it('unregistered component returns null', () => {

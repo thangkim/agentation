@@ -589,6 +589,60 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     ],
   },
 
+  // HField — form-field layout wrapper. Promoted from fallback-only per
+  // phase-05-audit/HField.md (2026-05-26). The dead `HFormField` duplicate
+  // (was pointing to the same figmaKey, never matched any Vue export) was
+  // deleted in the same audit pass.
+  //
+  // Nested-instance threading: Form Field's outer cpd exposes only
+  // `Direction` + `Input Type` INSTANCE_SWAP. The label / asterisk / icons /
+  // tooltip-icon all live on a nested 'Form Label' INSTANCE — which is a real
+  // library instance of the published "Title Text" component (figmaKey
+  // dc121697152cf59fbcd72d5488e70415d2f7ea18, see audit-output.json:844).
+  // Title Text has its own cpd (Text Value / Required? / hasIconLeft? +
+  // ↳ Icon Left / hasHelperIcon? + ↳ Helper Icon), so the existing
+  // nested-text / nested-boolean-presence / nested-icon-swap primitives
+  // address it through layerName 'Form Label' without any new walker shape.
+  //
+  // Description has no Form Field surface — the swapped child (Text Input,
+  // etc.) carries Bottom Helper Text. That threading lands when the walker
+  // recurses into the wrapped Vue input, which has its own registry entry.
+  //
+  // INSTANCE_SWAP wiring for `Input Type` is a separate Task 5.5 workstream.
+  {
+    vueName: 'HField',
+    figmaKey: 'e8046dd36fd1644da161ae3bc8751403a8b9a9b5',
+    mappingMode: 'full',
+    propMap: [
+      { kind: 'variant', vueProp: 'labelPosition', figmaProperty: 'Direction', values: { top: 'Vertical', left: 'Horizontal' } },
+      // Nested 'Form Label' is a Title Text instance with its own cpd.
+      { kind: 'nested-text', vueProp: 'label', nestedLayerName: 'Form Label', figmaSlot: 'Text Value#22531:31' },
+      // necessityIndicator is `'asterisk' | 'never'`; walker synthesises
+      // `_hasAsterisk` so only the explicit asterisk case flips Required?.
+      { kind: 'nested-boolean-presence', vueProp: '_hasAsterisk', nestedLayerName: 'Form Label', figmaSlot: 'Required?#1014:17' },
+      { kind: 'nested-boolean-presence', vueProp: 'leftIcon', nestedLayerName: 'Form Label', figmaSlot: 'hasIconLeft?#1014:4' },
+      { kind: 'nested-icon-swap', vueProp: 'leftIcon', nestedLayerName: 'Form Label', figmaSlot: '↳ Icon Left#1014:0', iconLibraryKeyByName: HDS_ICON_LIBRARY },
+      // tooltip flips the Title Text helper-icon (which renders the info
+      // affordance designers click to read the tooltip body in static design).
+      { kind: 'nested-boolean-presence', vueProp: 'tooltip', nestedLayerName: 'Form Label', figmaSlot: 'hasHelperIcon?#1014:6' },
+      // description threads into the SWAPPED child (Input Type INSTANCE_SWAP)
+      // — Form Field has no description area of its own. The default swap is
+      // Text Input, whose Bottom Helper Text is the canonical landing slot.
+      // errorLabel writes to the SAME slot (the State variant decides which
+      // text is rendered) so it's not duplicated as a propMap row — runtime
+      // already collapses description/errorLabel into one DOM text node, and
+      // the Figma instance follows.
+      //
+      // Multi-swap-target threading (Textarea / Select / Switch / Checkbox /
+      // Radio): each swap target uses different cpd suffix IDs. Add per-
+      // target rows when their audits land — Phase 5 Task 5.5 INSTANCE_SWAP
+      // wiring will unify these once it materialises.
+      { kind: 'nested-boolean-presence', vueProp: 'description', nestedLayerName: 'Text Input', figmaSlot: 'Bottom Helper Text#24375:96' },
+      { kind: 'nested-text', vueProp: 'description', nestedLayerName: 'Text Input', figmaSlot: '↳ Bottom Helper Text#24375:102' },
+    ],
+    notes: 'Per phase-05-audit/HField.md (2026-05-26). Label / asterisk / icons / tooltip thread into the nested Form Label (Title Text) instance. Description threads into the swapped child input — default Text Input only; Select / Textarea / etc. need additional propMap rows once their audits land. errorLabel reuses description\'s Bottom Helper Text slot (State variant gates visibility). `name`, `aria-describedby`, `validationMode`, `labelAlign` carry no Figma signal — kept silent per audit doc.',
+  },
+
   // HSelect Trigger entry — the closed-state instance. Open-state Options
   // are emitted separately by phase 3 walker via DOM-as-truth, and resolved
   // through the Option-subcomponent default-instance entry below.
@@ -1065,9 +1119,6 @@ const DEFAULT_INSTANCE_ENTRIES: ComponentMapEntry[] = [
   { vueName: 'HDropdownOptionGroup', figmaKey: 'c932e01d9b3ed4a7d44145c975aa79dab9a3560c', mappingMode: 'default-instance', propMap: [], notes: 'Group header option. Figma side TBD — currently renders as default instance.' },
   { vueName: 'HDropdownOptionDivider', figmaKey: 'c932e01d9b3ed4a7d44145c975aa79dab9a3560c', mappingMode: 'default-instance', propMap: [], notes: 'Divider option. Figma side TBD.' },
 
-  // INSTANCE_SWAP input-type slot strategy still open.
-  { vueName: 'HFormField', figmaKey: 'e8046dd36fd1644da161ae3bc8751403a8b9a9b5', mappingMode: 'default-instance', propMap: [], notes: 'Input Type INSTANCE_SWAP wiring deferred.' },
-
   // HTable, HTree, HTagList moved to FALLBACK_ONLY_ENTRIES (Phase 0 audit).
   // HTree's per-row template maps via the new TreeNode entry above.
 ]
@@ -1078,7 +1129,7 @@ const DEFAULT_INSTANCE_ENTRIES: ComponentMapEntry[] = [
 
 const FALLBACK_ONLY_ENTRIES: ComponentMapEntry[] = [
   { vueName: 'HCodeBlock', figmaKey: '', mappingMode: 'fallback-only', propMap: [] },
-  { vueName: 'HField', figmaKey: '', mappingMode: 'fallback-only', propMap: [] },
+  // HField promoted to FULL_ENTRIES per phase-05-audit/HField.md (2026-05-26).
   { vueName: 'HFileDropZone', figmaKey: '', mappingMode: 'fallback-only', propMap: [] },
   { vueName: 'HForm', figmaKey: '', mappingMode: 'fallback-only', propMap: [], notes: 'Composable, no UI surface.' },
   { vueName: 'HHotspot', figmaKey: '', mappingMode: 'fallback-only', propMap: [] },

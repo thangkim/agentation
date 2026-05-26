@@ -639,6 +639,16 @@ function enrichPropsWithSlotText(
     enrichTreeNodeProps(props, el)
   }
 
+  // HField: `necessityIndicator` is a tri-state enum (`'asterisk' | 'never' |
+  // undefined`) but the Figma Form Field's nested Title Text instance only
+  // exposes a BOOLEAN `Required?` toggle. `isPresent` would treat both
+  // `'asterisk'` and `'never'` as truthy, flipping the asterisk on in both
+  // cases. Synthesise `_hasAsterisk` so the registry's nested-boolean-presence
+  // entry only flips when the user explicitly opted in.
+  if (entry.name === 'HField') {
+    props._hasAsterisk = props.necessityIndicator === 'asterisk'
+  }
+
   return props
 }
 
