@@ -647,7 +647,7 @@ function enrichPropsWithSlotText(
   // row's DOM `data-state` attribute for the State variant. Without this hook
   // the registry resolves but emits empty overrides.
   if (entry.name === 'TreeNode') {
-    enrichTreeNodeProps(props, el)
+    enrichTreeNodeProps(props, el, entry.instance)
   }
 
   // HField: `necessityIndicator` is a tri-state enum (`'asterisk' | 'never' |
@@ -1184,29 +1184,24 @@ function unwrapButtonLabel(value: unknown): string | undefined {
   return undefined
 }
 
-function enrichTreeNodeProps(props: Record<string, unknown>, el?: Walkable): void {
+function enrichTreeNodeProps(
+  props: Record<string, unknown>,
+  el?: Walkable,
+  instance?: unknown,
+): void {
   // HDS shape (per node_modules/.../Tree/TreeNode.vue.d.ts):
-  //   - TreeNode receives `node: TmNode<N>` — the TREE-MANAGER wrapper with
-  //     `.level`, `.key`, `.rawNode`, etc.
+  //   - TreeNode receives `node: TmNode<N>` — the treemate wrapper with
+  //     `.level`, `.key`, `.rawNode`, parent/siblings, etc.
   //   - TreeNodeContent receives `node: N` (the RAW node) — NO `.level`.
   //
-  // The prop serializer drops TmNode at TreeNode's vnode.props.node because
-  // TmNode is a class instance (prototype !== Object.prototype). And the
-  // previous drill went into .hui-tree-node-content → TreeNodeContent →
-  // rawNode, which loses .level entirely.
-  //
-  // Fix: read the LIVE TmNode from TreeNode's own __vueParentComponent (no
-  // serialization), then access TmNode.level for nest depth + TmNode.rawNode
-  // for label/icon/children.
-  let liveTmNode: any = undefined
-  if (el) {
-    const inst = (el as unknown as { __vueParentComponent?: { vnode?: { props?: { node?: unknown } } } }).__vueParentComponent
-    const own = inst?.vnode?.props?.node
-    if (own && typeof own === 'object') liveTmNode = own
-  }
-  // Fallback to TreeNodeContent's rawNode if TmNode isn't reachable (e.g.,
-  // test fixtures that attach a shape-only instance without descendants).
-  let nodeProp: unknown = liveTmNode ?? props.node
+  // The prop serializer can lose TmNode internals (depth limit + function
+  // values). Read the LIVE TmNode directly off the entry's own instance —
+  // NOT `el.__vueParentComponent`, which for descendant elements may
+  // resolve to a child component (e.g., TreeNodeContent) and lose the
+  // wrapper. Falls back to drilling .hui-tree-node-content for test
+  // fixtures where the instance is shape-only.
+  const ownTmNode = (instance as { vnode?: { props?: { node?: unknown } } } | undefined)?.vnode?.props?.node
+  let nodeProp: unknown = (ownTmNode && typeof ownTmNode === 'object') ? ownTmNode : props.node
   if ((!nodeProp || typeof nodeProp !== 'object') && el && typeof (el as Element).querySelector === 'function') {
     const contentEl = (el as Element).querySelector('.hui-tree-node-content') as Element | null
     if (contentEl) {
