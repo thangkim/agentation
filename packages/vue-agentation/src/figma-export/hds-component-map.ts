@@ -462,6 +462,11 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'boolean-presence', vueProp: 'dismissable', figmaSlot: 'isDismissable?' },
       { kind: 'boolean-presence', vueProp: 'button', figmaSlot: 'hasButton?' },
     ],
+    silentProps: ['hideIcon', 'duration'],
+    deferredProps: {
+      'button.label': 'Object-form button label not threaded to nested HButton instance. Resolution: _buttonLabel object-unwrap synthetic + nested-text on the nested HButton (same pattern as HHeroBanner _buttonLabel/_secondaryButtonLabel). Task 5.5.B + 5.2 walker work.',
+    },
+    notes: 'Per phase-05-audit/HAlert.md (2026-05-26). `↳ Decription` Figma typo preserved verbatim. hideIcon + duration silent; object-form button label deferred to Task 5.5.B (mirrors HHeroBanner pattern).',
   },
 
   {
@@ -479,6 +484,11 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'boolean-presence', vueProp: 'button', figmaSlot: 'hasButton?' },
       { kind: 'variant', vueProp: 'theme', figmaProperty: 'is Full width?', values: BANNER_WIDTH_VALUES },
     ],
+    silentProps: ['hideIcon'],
+    deferredProps: {
+      'button.label': 'Same gap as HAlert — object-form button label needs _buttonLabel object-unwrap synthetic + nested-text on the nested HButton. Task 5.5.B + 5.2.',
+    },
+    notes: 'Per phase-05-audit/HBanner.md (2026-05-26). Same shape as HAlert (`theme → is Full width?` is the only added axis). hideIcon silent; object-form button label deferred to Task 5.5.B.',
   },
 
   {
@@ -933,8 +943,13 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     defaultVariant: { Direction: 'Horizontal', Color: 'White' },
     propMap: [
       { kind: 'text', vueProp: 'title', figmaSlot: 'Title' },
-      { kind: 'boolean-presence', vueProp: 'description', figmaSlot: 'hasDescription?' },
-      { kind: 'text', vueProp: 'description', figmaSlot: '↳ Description' },
+      // HHeroBanner has NO `description` Vue prop. The description content is
+      // the DEFAULT SLOT children (e.g. `<HHeroBanner :title>Description text
+      // here</HHeroBanner>`). Drive hasDescription? + ↳ Description from a
+      // _descriptionText walker synthetic (default-slot text capture) — same
+      // pattern as HShortcut's _shortcutText. Walker compute lands in Task 5.2.
+      { kind: 'boolean-presence', vueProp: '_descriptionText', figmaSlot: 'hasDescription?' },
+      { kind: 'text', vueProp: '_descriptionText', figmaSlot: '↳ Description' },
       { kind: 'variant', vueProp: 'color', figmaProperty: 'Color', values: HERO_COLOR_VALUES },
       { kind: 'variant', vueProp: 'direction', figmaProperty: 'Direction', values: ORIENTATION_VALUES },
       { kind: 'boolean', vueProp: 'decoration', figmaSlot: 'Background decor?' },
@@ -954,6 +969,27 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       // Maps to Vue's NAMED `image` slot — walker synthesises `_imageSlot`.
       { kind: 'slot-content', vueProp: '_imageSlot', slotIdentifier: 'Image Slot#34529:53' },
     ],
+    syntheticProps: {
+      _buttonLabel: {
+        source: 'button (object-unwrap: typeof button === "object" ? button.label : button)',
+        sourceProps: ['button'],
+        description: 'Primary button label. Threads into nested HButton instance (layerName="Primary Button") `Label` TEXT. Compute in Task 5.2.',
+      },
+      _secondaryButtonLabel: {
+        source: 'secondaryButton (string only — HHeroBanner does not accept object-form for secondary)',
+        sourceProps: ['secondaryButton'],
+        description: 'Secondary button label. Threads into nested HButton instance (layerName="Secondary Button") `Label` TEXT. Compute in Task 5.2.',
+      },
+      _imageSlot: {
+        source: 'named-slot presence: image',
+        description: 'Captures the named `image` slot VNode children for the outer `Image Slot#34529:53` SLOT. Walker emits slot-content packet. No Vue prop source — slot-only.',
+      },
+      _descriptionText: {
+        source: 'default-slot text content (HHeroBanner has no `description` Vue prop — description is default slot children)',
+        description: 'Captures default-slot text content. Drives both `hasDescription?` BOOLEAN (presence) and `↳ Description` TEXT (content). Same pattern as HShortcut _shortcutText. Compute in Task 5.2.',
+      },
+    },
+    notes: 'Per phase-05-audit/HHeroBanner.md (2026-05-26) — corrected 2026-05-26: HHeroBanner has NO `description` prop; description content is the default slot children (`<HHeroBanner>Description here</HHeroBanner>`). Previously-dead `description` propMap rows rewired to _descriptionText synthetic (default-slot text capture, mirrors HShortcut _shortcutText pattern). title/color/direction/decoration/dismissible mapped directly; button/secondaryButton via _<prop>Label nested-text synthetics; image SLOT via _imageSlot.',
   },
 
   {

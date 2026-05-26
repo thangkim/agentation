@@ -439,8 +439,10 @@ describe('findRegisteredMapping — outer TEXT additions (Phase 0 round-2)', () 
     expect(hint?.slotOverrides?.['↳ Step']).toEqual({ type: 'text', value: 'Step 1 of 3' })
   })
 
-  it('HHeroBanner description fires hasDescription? AND writes ↳ Description text', () => {
-    const hint = findRegisteredMapping('HHeroBanner', { title: 'Welcome', description: 'Build dashboards' })
+  it('HHeroBanner _descriptionText (default-slot capture) fires hasDescription? AND writes ↳ Description text', () => {
+    // HHeroBanner has NO `description` Vue prop — description content is the
+    // default slot children, captured by walker as `_descriptionText` synthetic.
+    const hint = findRegisteredMapping('HHeroBanner', { title: 'Welcome', _descriptionText: 'Build dashboards' })
     expect(hint?.slotOverrides?.['hasDescription?']).toEqual({ type: 'boolean', value: true })
     expect(hint?.slotOverrides?.['↳ Description']).toEqual({ type: 'text', value: 'Build dashboards' })
   })
