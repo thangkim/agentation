@@ -674,6 +674,244 @@ describe('walkDom — Phase 4 TreeNode synthetic prop enrichment', () => {
   })
 })
 
+describe('walkDom — Phase 5 Task 5.2 prop-derived synthetics', () => {
+  function attachVueInstance(el: HTMLElement, name: string, props: Record<string, unknown>): void {
+    const instance: any = {
+      type: { __name: name, name },
+      vnode: { props: { ...props }, el },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(el as any).__vueParentComponent = instance
+  }
+
+  async function walkAndGetProps(root: HTMLElement): Promise<Record<string, unknown>> {
+    const result = await walkDom(root)
+    if (!result.ok) throw new Error('walkDom failed')
+    return result.root.vueComponent?.props as Record<string, unknown>
+  }
+
+  it('HTag → _isDashed=true when borderStyle=dashed', async () => {
+    const tag = document.createElement('div')
+    document.body.appendChild(tag)
+    attachVueInstance(tag, 'HTag', { tag: 'Beta', theme: 'red', borderStyle: 'dashed' })
+    expect((await walkAndGetProps(tag))._isDashed).toBe(true)
+  })
+
+  it('HTag → _isDashed=false for non-dashed borderStyle', async () => {
+    const tag = document.createElement('div')
+    document.body.appendChild(tag)
+    attachVueInstance(tag, 'HTag', { tag: 'Beta', borderStyle: 'solid' })
+    expect((await walkAndGetProps(tag))._isDashed).toBe(false)
+  })
+
+  it('HSelect → _hasTag=true when multiple AND 2+ resolved options', async () => {
+    const sel = document.createElement('div')
+    document.body.appendChild(sel)
+    attachVueInstance(sel, 'HSelect', {
+      multiple: true,
+      modelValue: ['a', 'b'],
+      options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }, { value: 'c', label: 'C' }],
+    })
+    expect((await walkAndGetProps(sel))._hasTag).toBe(true)
+  })
+
+  it('HSelect → _hasTag=false for single-select trigger', async () => {
+    const sel = document.createElement('div')
+    document.body.appendChild(sel)
+    attachVueInstance(sel, 'HSelect', { modelValue: 'a', options: [{ value: 'a', label: 'A' }] })
+    expect((await walkAndGetProps(sel))._hasTag).toBe(false)
+  })
+
+  it('HSelect → _hasTag=false for multiple with only 1 resolved match', async () => {
+    const sel = document.createElement('div')
+    document.body.appendChild(sel)
+    attachVueInstance(sel, 'HSelect', {
+      multiple: true,
+      modelValue: ['a'],
+      options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }],
+    })
+    expect((await walkAndGetProps(sel))._hasTag).toBe(false)
+  })
+
+  it('HFloatingToolbar → _hasText=true when any action has a label', async () => {
+    const toolbar = document.createElement('div')
+    document.body.appendChild(toolbar)
+    attachVueInstance(toolbar, 'HFloatingToolbar', {
+      actions: [{ icon: 'configuration' }, { label: 'Save' }],
+    })
+    expect((await walkAndGetProps(toolbar))._hasText).toBe(true)
+  })
+
+  it('HFloatingToolbar → _hasText=false when all actions are icon-only', async () => {
+    const toolbar = document.createElement('div')
+    document.body.appendChild(toolbar)
+    attachVueInstance(toolbar, 'HFloatingToolbar', {
+      actions: [{ icon: 'configuration' }, { icon: 'trash-alt' }],
+    })
+    expect((await walkAndGetProps(toolbar))._hasText).toBe(false)
+  })
+
+  it('HSegmentedControl → _segmentCount clamps items.length to [2, 6]', async () => {
+    const ctl = document.createElement('div')
+    document.body.appendChild(ctl)
+    attachVueInstance(ctl, 'HSegmentedControl', {
+      items: [{ value: 1 }, { value: 2 }, { value: 3 }, { value: 4 }],
+    })
+    expect((await walkAndGetProps(ctl))._segmentCount).toBe('4')
+
+    const big = document.createElement('div')
+    document.body.appendChild(big)
+    attachVueInstance(big, 'HSegmentedControl', {
+      items: new Array(20).fill(0).map((_, i) => ({ value: i })),
+    })
+    expect((await walkAndGetProps(big))._segmentCount).toBe('6')
+
+    const tiny = document.createElement('div')
+    document.body.appendChild(tiny)
+    attachVueInstance(tiny, 'HSegmentedControl', { items: [{ value: 1 }] })
+    expect((await walkAndGetProps(tiny))._segmentCount).toBe('2')
+  })
+
+  it('HTabs → _tabCount clamps Horizontal to [2, 10]', async () => {
+    const tabs = document.createElement('div')
+    document.body.appendChild(tabs)
+    attachVueInstance(tabs, 'HTabs', {
+      orientation: 'horizontal',
+      tabs: new Array(15).fill(0).map((_, i) => ({ id: String(i), label: `T${i}` })),
+    })
+    expect((await walkAndGetProps(tabs))._tabCount).toBe('10')
+  })
+
+  it('HTabs → _tabCount clamps Vertical to [1, 15]', async () => {
+    const tabs = document.createElement('div')
+    document.body.appendChild(tabs)
+    attachVueInstance(tabs, 'HTabs', {
+      orientation: 'vertical',
+      tabs: [{ id: 'a', label: 'A' }],
+    })
+    expect((await walkAndGetProps(tabs))._tabCount).toBe('1')
+  })
+
+  it('HBreadcrumb → _itemCount clamps to [1, 4] and adjusts when showRoot=false', async () => {
+    const bc = document.createElement('div')
+    document.body.appendChild(bc)
+    attachVueInstance(bc, 'HBreadcrumb', { items: [{ label: 'a' }, { label: 'b' }, { label: 'c' }] })
+    expect((await walkAndGetProps(bc))._itemCount).toBe('3')
+
+    const hidden = document.createElement('div')
+    document.body.appendChild(hidden)
+    attachVueInstance(hidden, 'HBreadcrumb', {
+      showRoot: false,
+      items: [{ label: 'root' }, { label: 'a' }, { label: 'b' }],
+    })
+    expect((await walkAndGetProps(hidden))._itemCount).toBe('2')
+  })
+
+  it('HDropdownOptionGroup → _groupLabel pulled from option.label', async () => {
+    const grp = document.createElement('div')
+    document.body.appendChild(grp)
+    attachVueInstance(grp, 'HDropdownOptionGroup', {
+      option: { type: 'group', label: 'Recently used', children: [] },
+    })
+    expect((await walkAndGetProps(grp))._groupLabel).toBe('Recently used')
+  })
+
+  it('HDropdownOptionDefault → unpacks option to top-level props + emits _hasChildren/_icon2/_icon3', async () => {
+    const opt = document.createElement('div')
+    document.body.appendChild(opt)
+    attachVueInstance(opt, 'HDropdownOptionDefault', {
+      option: {
+        label: 'Save',
+        description: 'Persist changes',
+        shortcut: '⌘S',
+        icons: ['floppy', 'cloud', 'check'],
+        children: [{ label: 'child' }],
+      },
+    })
+    const props = await walkAndGetProps(opt)
+    expect(props.label).toBe('Save')
+    expect(props.description).toBe('Persist changes')
+    expect(props.shortcut).toBe('⌘S')
+    expect(props.icons).toEqual(['floppy', 'cloud', 'check'])
+    expect(props._hasChildren).toBe(true)
+    expect(props._icon2).toBe('cloud')
+    expect(props._icon3).toBe('check')
+  })
+
+  it('HDropdownOptionDefault → _hasChildren=false when option.children is missing or empty', async () => {
+    const opt = document.createElement('div')
+    document.body.appendChild(opt)
+    attachVueInstance(opt, 'HDropdownOptionDefault', { option: { label: 'Solo' } })
+    expect((await walkAndGetProps(opt))._hasChildren).toBe(false)
+  })
+
+  it('HSelectOption → unpacks node.rawNode + emits _isAccordionParent/_hasSubmenu', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstance(row, 'HSelectOption', {
+      node: {
+        rawNode: { label: 'Folder', icon: 'folder', children: [{ value: 'c1', label: 'c1' }] },
+      },
+      selected: false,
+      expanded: false,
+      focused: false,
+    })
+    const props = await walkAndGetProps(row)
+    expect(props.label).toBe('Folder')
+    expect(props.icon).toBe('folder')
+    expect(props._isAccordionParent).toBe(true)
+    expect(props._hasSubmenu).toBe(false)
+  })
+
+  it('HSelectOption → _hasSubmenu=true when childrenAsSubmenu', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstance(row, 'HSelectOption', {
+      node: {
+        rawNode: {
+          label: 'More',
+          children: [{ value: 'c1', label: 'c1' }],
+          childrenAsSubmenu: true,
+        },
+      },
+      selected: false,
+      expanded: false,
+      focused: false,
+    })
+    const props = await walkAndGetProps(row)
+    expect(props._isAccordionParent).toBe(false)
+    expect(props._hasSubmenu).toBe(true)
+  })
+
+  it('HHeroBanner → _buttonLabel handles string and object form', async () => {
+    const banner = document.createElement('div')
+    document.body.appendChild(banner)
+    attachVueInstance(banner, 'HHeroBanner', {
+      title: 'Welcome',
+      button: 'Get started',
+      secondaryButton: { label: 'Learn more', icon: 'info' },
+    })
+    const props = await walkAndGetProps(banner)
+    expect(props._buttonLabel).toBe('Get started')
+    expect(props._secondaryButtonLabel).toBe('Learn more')
+  })
+
+  it('HPopoverOnboarding → _leftButtonLabel / _rightButtonLabel handles both forms', async () => {
+    const pop = document.createElement('div')
+    document.body.appendChild(pop)
+    attachVueInstance(pop, 'HPopoverOnboarding', {
+      title: 'Step 1',
+      leftButton: { label: 'Skip' },
+      rightButton: 'Next',
+    })
+    const props = await walkAndGetProps(pop)
+    expect(props._leftButtonLabel).toBe('Skip')
+    expect(props._rightButtonLabel).toBe('Next')
+  })
+})
+
 describe('walkMultipleRoots — synthetic wrapper', () => {
   it('returns walkDom directly when only one root is supplied', async () => {
     const child = document.createElement('span')

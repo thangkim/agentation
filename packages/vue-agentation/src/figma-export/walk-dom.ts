@@ -649,7 +649,206 @@ function enrichPropsWithSlotText(
     props._hasAsterisk = props.necessityIndicator === 'asterisk'
   }
 
+  // Phase 5 Task 5.2 — registry-declared synthetic compute. Each component's
+  // `syntheticProps` map in hds-component-map.ts declares the `_<prop>` keys
+  // it expects; the walker derives them here from `entry.props`, the captured
+  // DOM, or the resolved slot vnodes. Pure prop-derivation lives in this
+  // function; DOM/slot/parent-propagation synthetics live alongside.
+  applyPropDerivedSynthetics(entry.name, props)
+
   return props
+}
+
+/**
+ * Phase 5 Task 5.2 — synthetic props computed purely from `entry.props`.
+ * Mutates `props` in place; emits `_<prop>` keys consumed by the registry.
+ * Side-effect free re. DOM/parent/slot context (those live in their own
+ * helpers).
+ */
+function applyPropDerivedSynthetics(
+  name: string,
+  props: Record<string, unknown>,
+): void {
+  if (name === 'HTag') {
+    // borderStyle='dashed' → _isDashed=true. Other styles (solid/dotted/double/
+    // hidden/none) → false. Drives the future `Dashed border?` VARIANT row.
+    if (props.borderStyle !== undefined) {
+      props._isDashed = props.borderStyle === 'dashed'
+    }
+    return
+  }
+
+  if (name === 'HSelect') {
+    // _hasTag: multi-select trigger flips to tag-chip layout once ≥2 options
+    // resolve from modelValue. Single-select or fewer matches → false.
+    const multiple = props.multiple === true
+    if (multiple) {
+      const modelValue = props.modelValue
+      const options = props.options
+      if (Array.isArray(modelValue) && Array.isArray(options)) {
+        let matched = 0
+        for (const opt of options) {
+          if (opt && typeof opt === 'object' && 'value' in (opt as object)) {
+            const v = (opt as { value: unknown }).value
+            if (modelValue.some(m => m === v)) matched++
+          }
+        }
+        props._hasTag = matched >= 2
+      } else {
+        props._hasTag = false
+      }
+    } else {
+      props._hasTag = false
+    }
+    return
+  }
+
+  if (name === 'HFloatingToolbar') {
+    // _hasText: any action.label present → True. Drives outer `has Text?` VARIANT.
+    const actions = props.actions
+    props._hasText = Array.isArray(actions) && actions.some(
+      a => a && typeof a === 'object' && Boolean((a as { label?: unknown }).label),
+    )
+    return
+  }
+
+  if (name === 'HSegmentedControl') {
+    // _segmentCount: items.length clamped to the master variant range [2, 6].
+    const items = props.items
+    if (Array.isArray(items)) {
+      const n = Math.max(2, Math.min(6, items.length))
+      props._segmentCount = n.toString()
+    }
+    return
+  }
+
+  if (name === 'HTabs') {
+    // _tabCount: tabs.length clamped per orientation. Horizontal=[2,10],
+    // Vertical=[1,15]. Orientation is a Vue prop on HTabs.
+    const tabs = props.tabs
+    if (Array.isArray(tabs)) {
+      const isVertical = props.orientation === 'vertical'
+      const min = isVertical ? 1 : 2
+      const max = isVertical ? 15 : 10
+      const n = Math.max(min, Math.min(max, tabs.length))
+      props._tabCount = n.toString()
+    }
+    return
+  }
+
+  if (name === 'HBreadcrumb') {
+    // _itemCount: items.length adjusted for showRoot=false (hides root crumb),
+    // clamped to master variant range [1, 4].
+    const items = props.items
+    if (Array.isArray(items)) {
+      const adjusted = items.length - (props.showRoot === false ? 1 : 0)
+      const n = Math.max(1, Math.min(4, adjusted))
+      props._itemCount = n.toString()
+    }
+    return
+  }
+
+  if (name === 'HDropdownOptionGroup') {
+    // HDropdownOptionGroup receives the group definition as a single `option`
+    // prop. Surface `option.label` as `_groupLabel` for the nested-text row.
+    const option = props.option
+    if (option && typeof option === 'object') {
+      const label = (option as { label?: unknown }).label
+      if (typeof label === 'string') props._groupLabel = label
+    }
+    return
+  }
+
+  if (name === 'HDropdownOptionDefault') {
+    // HDropdownOptionDefault receives the option as a single `option` prop.
+    // Promote option fields to top-level so the registry's `vueProp: 'label'`
+    // / `'description'` / `'icons'` / `'shortcut'` / `'disabled'` rows fire.
+    // Then derive _hasChildren / _icon2 / _icon3 from the same source.
+    const option = props.option
+    if (option && typeof option === 'object') {
+      const opt = option as Record<string, unknown>
+      if (props.label === undefined && typeof opt.label === 'string') props.label = opt.label
+      if (props.description === undefined && typeof opt.description === 'string') props.description = opt.description
+      if (props.shortcut === undefined && typeof opt.shortcut === 'string') props.shortcut = opt.shortcut
+      if (props.disabled === undefined && typeof opt.disabled === 'boolean') props.disabled = opt.disabled
+      if (props.icons === undefined && opt.icons !== undefined) props.icons = opt.icons
+      // Array.isArray as the parent signal — see HSelectOption comment;
+      // props serializer caps at MAX_DEPTH and may truncate child items.
+      props._hasChildren = Array.isArray(opt.children)
+      const icons = opt.icons
+      if (Array.isArray(icons)) {
+        if (typeof icons[1] === 'string') props._icon2 = icons[1]
+        if (typeof icons[2] === 'string') props._icon3 = icons[2]
+      }
+    }
+    return
+  }
+
+  if (name === 'HSelectOption') {
+    // HSelectOption receives a SelectTmNode wrapper (`node`); the consumer-
+    // passed option lives in `node.rawNode`. Promote rawNode fields to top-
+    // level for the registry's label/description/icon/shortcut/disabled rows,
+    // and derive parent/submenu indicators.
+    const node = props.node
+    const rawOption = (() => {
+      if (!node || typeof node !== 'object') return undefined
+      const raw = (node as { rawNode?: unknown }).rawNode
+      return raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : undefined
+    })()
+    if (rawOption) {
+      if (props.label === undefined && typeof rawOption.label === 'string') props.label = rawOption.label
+      if (props.description === undefined && typeof rawOption.description === 'string') props.description = rawOption.description
+      if (props.icon === undefined && typeof rawOption.icon === 'string') props.icon = rawOption.icon
+      if (props.shortcut === undefined && typeof rawOption.shortcut === 'string') props.shortcut = rawOption.shortcut
+      // disabled may live on HSelectOption's own props (selected/disabled are
+      // SelectSlotOptionProps) OR on the rawNode itself. Prefer the prop.
+      if (props.disabled === undefined && typeof rawOption.disabled === 'boolean') props.disabled = rawOption.disabled
+      // Treat `Array.isArray(children)` as the parent signal — the props
+      // serializer caps at MAX_DEPTH=3 and may truncate children items to []
+      // for deeply-nested SelectTmNode shapes. Leaf options omit the field
+      // entirely (undefined → Array.isArray=false).
+      const hasChildren = Array.isArray(rawOption.children)
+      const asSubmenu = rawOption.childrenAsSubmenu === true
+      props._isAccordionParent = hasChildren && !asSubmenu
+      props._hasSubmenu = hasChildren && asSubmenu
+    } else {
+      props._isAccordionParent = false
+      props._hasSubmenu = false
+    }
+    return
+  }
+
+  if (name === 'HHeroBanner') {
+    // button / secondaryButton: Vue accepts string | ButtonPropsPreTyped.
+    // Unwrap to a label string for the nested-text rows targeting the inner
+    // Primary Button / Secondary Button HButton instances.
+    props._buttonLabel = unwrapButtonLabel(props.button)
+    props._secondaryButtonLabel = unwrapButtonLabel(props.secondaryButton)
+    return
+  }
+
+  if (name === 'HPopoverOnboarding') {
+    props._leftButtonLabel = unwrapButtonLabel(props.leftButton)
+    props._rightButtonLabel = unwrapButtonLabel(props.rightButton)
+    return
+  }
+}
+
+/**
+ * Vue's `button` / `leftButton` / `rightButton` / `secondaryButton` props
+ * accept either a string label or a `ButtonPropsPreTyped` object. Walker
+ * synthetics targeting nested HButton instances need just the label, so
+ * unwrap object form and return the `.label` string. Returns `undefined`
+ * when the value is missing or has no usable label — the consumer can then
+ * fall through to defaults / boolean-presence gating elsewhere.
+ */
+function unwrapButtonLabel(value: unknown): string | undefined {
+  if (typeof value === 'string') return value
+  if (value && typeof value === 'object') {
+    const label = (value as { label?: unknown }).label
+    if (typeof label === 'string') return label
+  }
+  return undefined
 }
 
 function enrichTreeNodeProps(props: Record<string, unknown>, el?: Walkable): void {
