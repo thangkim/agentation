@@ -1291,6 +1291,66 @@ describe('walkDom — Phase 5 Task 5.2.E parent-propagation synthetics', () => {
     expect((await walkAndGetProps(row))._hasEmptyGap).toBe(false)
   })
 
+  it('TreeNode → _isExpanded=true when parent HTree.expandedKeys includes the row key', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'TreeNode',
+      {},
+      'HTree',
+      { expandedKeys: ['section-a', 'section-b'] },
+      { node: { key: 'section-a', label: 'A', isLeaf: false, children: [{}], tmNode: { level: 0 } } },
+    )
+    expect((await walkAndGetProps(row))._isExpanded).toBe(true)
+  })
+
+  it('TreeNode → _isExpanded=false when key absent from parent expandedKeys (avoids defaultVariant leak)', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'TreeNode',
+      {},
+      'HTree',
+      { expandedKeys: ['some-other'] },
+      { node: { key: 'section-a', label: 'A', isLeaf: false, children: [{}], tmNode: { level: 0 } } },
+    )
+    expect((await walkAndGetProps(row))._isExpanded).toBe(false)
+  })
+
+  it('TreeNode → _isExpanded=false when no parent HTree (defensive)', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    const instance: any = {
+      type: { __name: 'TreeNode', name: 'TreeNode' },
+      props: {},
+      vnode: { props: { node: { key: 'orphan', label: 'Orphan', isLeaf: true, tmNode: { level: 0 } } }, el: row },
+      parent: null,
+      root: null,
+      appContext: undefined,
+    }
+    ;(row as any).__vueParentComponent = instance
+    expect((await walkAndGetProps(row))._isExpanded).toBe(false)
+  })
+
+  it('TreeNode → _nestLevel reads .level directly when node is a TmNode wrapper', async () => {
+    const row = document.createElement('div')
+    document.body.appendChild(row)
+    attachVueInstanceWithParent(
+      row,
+      'TreeNode',
+      {},
+      'HTree',
+      { showLine: true },
+      { node: { key: 'child', level: 2, rawNode: { label: 'Child', isLeaf: true } } },
+    )
+    const props = await walkAndGetProps(row)
+    expect(props._nestLevel).toBe('2')
+    expect(props._label).toBe('Child')
+    expect(props._showVerticalLine).toBe(true)
+  })
+
   it('TreeNode → _showVerticalLine=false on level-0 row even when parent.showLine', async () => {
     const row = document.createElement('div')
     document.body.appendChild(row)

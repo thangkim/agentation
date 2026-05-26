@@ -1563,7 +1563,7 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     ],
     syntheticProps: {
       _state: { source: 'parent HTree runtime state (selectedKeys / hover / renaming)', description: 'Per-row runtime state (default/hovered/active/renaming) → State VARIANT.' },
-      _isExpanded: { source: 'props.node.expanded (TmNode) — False when isLeaf', description: 'Drives is Expanded VARIANT.' },
+      _isExpanded: { source: 'parent HTree.expandedKeys.includes(row.node.key)', description: 'Drives is Expanded VARIANT. Walker walks up to parent HTree, reads expandedKeys, matches against the row\'s node.key. Always emitted (never undefined) so the cpd default (True) cannot leak through and make every row look expanded.' },
       _nestLevel: { source: 'props.node.level (TmNode .level)', description: 'Clamped to "0"/"1"/"2"/"3".' },
       _icon: { source: 'Boolean(props.node.rawNode.icon)', description: 'Drives show Icon BOOLEAN gate.' },
       _hasChild: { source: '!props.node.rawNode.isLeaf && Boolean(props.node.rawNode.children?.length)', description: 'Drives has Child BOOLEAN gate (the angle-down chevron).' },

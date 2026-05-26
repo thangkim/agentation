@@ -756,6 +756,18 @@ function applyParentPropagationSynthetics(
 
   if (name === 'TreeNode') {
     const parent = findParentInstance(instance, HTREE_PARENT_NAMES)
+    // _isExpanded — derived from parent HTree.expandedKeys + this row's node
+    // key. Figma cpd defaults `is Expanded` to True; without an explicit
+    // override, ALL rows would render as expanded — the cause of the user-
+    // reported "all expanded by default" regression.
+    if (props._isExpanded === undefined) {
+      const rowKey = readTreeNodeKey(instance, el)
+      const expandedKeys = parent ? (parent.props ?? {}).expandedKeys : undefined
+      const isExpanded = Array.isArray(expandedKeys) && rowKey !== undefined
+        ? expandedKeys.some(k => k === rowKey)
+        : false
+      props._isExpanded = isExpanded
+    }
     if (parent) {
       const parentProps = (parent.props ?? {}) as Record<string, unknown>
       if (props._showCheckbox === undefined) {
@@ -781,6 +793,33 @@ function applyParentPropagationSynthetics(
   // synthetic consumes it (e.g. HDropdownOptionDefault _state propagation
   // from parent state machine — currently DOM-derived is enough).
   void HDROPDOWN_PARENT_NAMES
+}
+
+/**
+ * Read the per-row TreeNode `node.key` for parent-expanded-keys matching.
+ * Tries the row instance's own vnode.props first, then drills the
+ * `.hui-tree-node-content` descendant where the real HDS shape parks the
+ * node prop (TreeNode receives only `index` from <Tree>'s v-for).
+ */
+function readTreeNodeKey(instance: unknown, el?: Walkable): unknown {
+  const ownProps = (instance as { vnode?: { props?: { node?: { key?: unknown } } } } | null)?.vnode?.props
+  const ownNode = ownProps?.node
+  if (ownNode && typeof ownNode === 'object' && 'key' in ownNode) {
+    return (ownNode as { key?: unknown }).key
+  }
+  if (el && typeof (el as Element).querySelector === 'function') {
+    const contentEl = (el as Element).querySelector('.hui-tree-node-content') as Element | null
+    if (contentEl) {
+      const inst = (contentEl as unknown as {
+        __vueParentComponent?: { vnode?: { props?: { node?: { key?: unknown } } } }
+      }).__vueParentComponent
+      const node = inst?.vnode?.props?.node
+      if (node && typeof node === 'object' && 'key' in node) {
+        return (node as { key?: unknown }).key
+      }
+    }
+  }
+  return undefined
 }
 
 /**
@@ -812,14 +851,20 @@ function computeHasEmptyGap(
   }
   if (!liveNode || typeof liveNode !== 'object') return false
 
-  const tmNode = (liveNode as { tmNode?: { parent?: { children?: unknown[] } } }).tmNode
-  const parentChildren = tmNode?.parent?.children
+  // Dual-shape: TreeNode.vnode.props.node IS the TmNode (parent.children at
+  // top level). TreeNodeContent.vnode.props.node is the rawNode (parent
+  // sits on .tmNode.parent.children). Read both paths.
+  const direct = (liveNode as { parent?: { children?: unknown[] } }).parent
+  const wrapped = (liveNode as { tmNode?: { parent?: { children?: unknown[] } } }).tmNode?.parent
+  const parentChildren = direct?.children ?? wrapped?.children
   if (!Array.isArray(parentChildren)) return false
 
   return parentChildren.some(sib => {
     if (!sib || typeof sib !== 'object') return false
-    const raw = (sib as { rawNode?: { isLeaf?: boolean; children?: unknown[] } }).rawNode
-    if (!raw) return false
+    // Siblings may be TmNodes (with .rawNode) OR rawNodes. Read either.
+    const raw = ((sib as { rawNode?: unknown }).rawNode && typeof (sib as { rawNode?: unknown }).rawNode === 'object'
+      ? (sib as { rawNode: { isLeaf?: boolean; children?: unknown[] } }).rawNode
+      : (sib as { isLeaf?: boolean; children?: unknown[] }))
     if (raw.isLeaf === true) return false
     return Array.isArray(raw.children) && raw.children.length > 0
   })
@@ -1140,13 +1185,28 @@ function unwrapButtonLabel(value: unknown): string | undefined {
 }
 
 function enrichTreeNodeProps(props: Record<string, unknown>, el?: Walkable): void {
-  // HDS shape: the row-level TreeNode component receives only `index` from
-  // its parent `<Tree>` v-for and resolves the actual node data through a
-  // tree-manager context. The full `node` value (label/icon/children) is
-  // bound onto the descendant `<TreeNodeContent>` element instead. When
-  // TreeNode's own vnode.props.node is missing, drill down to
-  // `.hui-tree-node-content`'s instance to pull the real node prop.
-  let nodeProp: unknown = props.node
+  // HDS shape (per node_modules/.../Tree/TreeNode.vue.d.ts):
+  //   - TreeNode receives `node: TmNode<N>` — the TREE-MANAGER wrapper with
+  //     `.level`, `.key`, `.rawNode`, etc.
+  //   - TreeNodeContent receives `node: N` (the RAW node) — NO `.level`.
+  //
+  // The prop serializer drops TmNode at TreeNode's vnode.props.node because
+  // TmNode is a class instance (prototype !== Object.prototype). And the
+  // previous drill went into .hui-tree-node-content → TreeNodeContent →
+  // rawNode, which loses .level entirely.
+  //
+  // Fix: read the LIVE TmNode from TreeNode's own __vueParentComponent (no
+  // serialization), then access TmNode.level for nest depth + TmNode.rawNode
+  // for label/icon/children.
+  let liveTmNode: any = undefined
+  if (el) {
+    const inst = (el as unknown as { __vueParentComponent?: { vnode?: { props?: { node?: unknown } } } }).__vueParentComponent
+    const own = inst?.vnode?.props?.node
+    if (own && typeof own === 'object') liveTmNode = own
+  }
+  // Fallback to TreeNodeContent's rawNode if TmNode isn't reachable (e.g.,
+  // test fixtures that attach a shape-only instance without descendants).
+  let nodeProp: unknown = liveTmNode ?? props.node
   if ((!nodeProp || typeof nodeProp !== 'object') && el && typeof (el as Element).querySelector === 'function') {
     const contentEl = (el as Element).querySelector('.hui-tree-node-content') as Element | null
     if (contentEl) {
@@ -1157,23 +1217,35 @@ function enrichTreeNodeProps(props: Record<string, unknown>, el?: Walkable): voi
   }
   if (nodeProp && typeof nodeProp === 'object') {
     const n = nodeProp as Record<string, unknown>
-    if (props._label === undefined && typeof n.label === 'string') {
-      props._label = n.label
+    // HDS shape variance: `node` may be the TmNode wrapper (label/icon/etc.
+    // live on `.rawNode`) OR the rawNode directly. Read both.
+    const raw = (n.rawNode && typeof n.rawNode === 'object'
+      ? (n.rawNode as Record<string, unknown>)
+      : n) as Record<string, unknown>
+    if (props._label === undefined && typeof raw.label === 'string') {
+      props._label = raw.label
     }
-    if (props._icon === undefined && typeof n.icon === 'string') {
-      props._icon = n.icon
+    if (props._icon === undefined && typeof raw.icon === 'string') {
+      props._icon = raw.icon
     }
-    if (props._description === undefined && typeof n.description === 'string') {
-      props._description = n.description
+    if (props._description === undefined && typeof raw.description === 'string') {
+      props._description = raw.description
     }
     if (props._hasChild === undefined) {
-      const isLeaf = n.isLeaf === true
-      const childCount = Array.isArray(n.children) ? (n.children as unknown[]).length : 0
+      const isLeaf = raw.isLeaf === true
+      const childCount = Array.isArray(raw.children) ? (raw.children as unknown[]).length : 0
       props._hasChild = !isLeaf && childCount > 0
     }
     if (props._nestLevel === undefined) {
+      // HDS shape variance: `.hui-tree-node-content` may receive the TmNode
+      // wrapper directly (`n.level`) OR a rawNode-shaped object whose
+      // `.tmNode.level` carries the depth. Read both — without the dual
+      // path, child rows beyond root all collapse to level 0 and the
+      // vertical line cpd (gated on nestLevel > 0) never fires.
+      const directLevel = typeof n.level === 'number' ? n.level : undefined
       const tmNode = n.tmNode as { level?: number } | undefined
-      const rawLevel = typeof tmNode?.level === 'number' ? tmNode.level : 0
+      const wrappedLevel = typeof tmNode?.level === 'number' ? tmNode.level : undefined
+      const rawLevel = directLevel ?? wrappedLevel ?? 0
       const clamped = Math.max(0, Math.min(3, rawLevel))
       props._nestLevel = clamped.toString()
     }
