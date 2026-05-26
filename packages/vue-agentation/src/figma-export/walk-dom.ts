@@ -94,6 +94,81 @@ function pxVal(raw: string): number {
   return Number.isFinite(n) ? n : 0
 }
 
+// Resolve a CSS length string against a base dimension. Handles px and %.
+// Returns null when the value is `auto`, empty, or unparseable so callers
+// branch (stretch-by-insets, fall back to measurement, etc.).
+function resolveLengthOrPercent(value: string | undefined, base: number): number | null {
+  if (!value || value === 'auto') return null
+  if (value.endsWith('%')) {
+    const pct = parseFloat(value)
+    if (Number.isNaN(pct)) return null
+    return (pct / 100) * base
+  }
+  const px = pxVal(value)
+  return Number.isFinite(px) ? px : null
+}
+
+function resolveTranslateAxis(value: string, base: number): number {
+  if (value.endsWith('%')) {
+    const pct = parseFloat(value)
+    return Number.isNaN(pct) ? 0 : (pct / 100) * base
+  }
+  const px = pxVal(value)
+  return Number.isFinite(px) ? px : 0
+}
+
+// Parse CSS `transform` for translate offsets only. Returns (tx, ty) in px,
+// resolving percent values against the element's OWN width/height per CSS
+// spec. rotate/scale/skew/matrix-without-translate are out of scope here.
+function parseTranslateForRect(
+  transform: string | undefined,
+  elementWidth: number,
+  elementHeight: number,
+): { tx: number; ty: number } {
+  if (!transform || transform === 'none') return { tx: 0, ty: 0 }
+  let tx = 0
+  let ty = 0
+  const matrix = transform.match(/^matrix(3d)?\(([^)]+)\)/)
+  if (matrix) {
+    const parts = matrix[2]!.split(',').map((s) => parseFloat(s.trim()))
+    if (matrix[1]) {
+      if (parts.length >= 14) { tx = parts[12]!; ty = parts[13]! }
+    } else if (parts.length >= 6) {
+      tx = parts[4]!; ty = parts[5]!
+    }
+    return { tx: Number.isFinite(tx) ? tx : 0, ty: Number.isFinite(ty) ? ty : 0 }
+  }
+  const re = /translate(X|Y)?\(([^)]+)\)/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(transform)) !== null) {
+    const axis = m[1]
+    const args = m[2]!.split(',').map((s) => s.trim())
+    if (axis === 'X') {
+      tx += resolveTranslateAxis(args[0]!, elementWidth)
+    } else if (axis === 'Y') {
+      ty += resolveTranslateAxis(args[0]!, elementHeight)
+    } else {
+      tx += resolveTranslateAxis(args[0]!, elementWidth)
+      if (args.length > 1) ty += resolveTranslateAxis(args[1]!, elementHeight)
+    }
+  }
+  return { tx, ty }
+}
+
+// Strip translate*() and matrix*() components from a CSS transform string,
+// keeping any remaining rotate / scale / skew. Returns undefined when
+// nothing remains. matrix(a,b,c,d,tx,ty) bakes translate into the matrix —
+// no surgical removal possible, so we drop the entire matrix call.
+function stripTranslateFromTransform(transform: string | undefined): string | undefined {
+  if (!transform || transform === 'none') return undefined
+  if (/^matrix(3d)?\(/.test(transform)) return undefined
+  const stripped = transform
+    .replace(/translate(X|Y)?\([^)]+\)/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+  return stripped.length === 0 ? undefined : stripped
+}
+
 /**
  * Normalize CSS color for comparison — browsers return various formats
  * (rgb(), rgba(), hex, named) so we need consistent comparison. Rounds
@@ -1810,13 +1885,20 @@ function walkPseudoElement(
     return null
   }
 
-  const rect = resolvePseudoRect(parentEl, ps, contentClass, parentRect)
-  if (!rect) return null
+  const resolved = resolvePseudoRect(parentEl, ps, contentClass, parentRect)
+  if (!resolved) return null
+  const { translateApplied, ...rect } = resolved
 
   // Boxes with empty content need positive paint signal to be worth emitting.
   if (contentClass.kind === 'box' && !hasPositivePaintSignal(ps, rect)) return null
 
   const computed = extractComputedStylesFromDeclaration(ps)
+  // translate(...) offsets are baked into x/y above; strip them from the
+  // computed transform so the renderer's applyTransform doesn't double-apply
+  // an offset that's now part of the absolute rect.
+  if (translateApplied) {
+    computed.transform = stripTranslateFromTransform(computed.transform)
+  }
 
   const node: FigmaExportNode = {
     id: nextNodeId(),
@@ -1915,74 +1997,101 @@ function unescapeCssString(s: string): string {
  * the pseudo has zero rendered area (width=0 AND height=0 with nothing to
  * paint).
  */
-function resolvePseudoRect(
+// Exported for unit tests; not part of the public API surface.
+export function resolvePseudoRect(
   parentEl: Walkable,
   ps: CSSStyleDeclaration,
   content: PseudoContentKind,
   parentRect: DOMRect,
-): { x: number; y: number; w: number; h: number } | null {
+): { x: number; y: number; w: number; h: number; translateApplied: boolean } | null {
   const pos = ps.position
   const isAbsolute = pos === 'absolute' || pos === 'fixed' || pos === 'sticky'
 
+  // ── Initial width / height ────────────────────────────────────────────
   let w = pxVal(ps.width)
   let h = pxVal(ps.height)
-  // `width: auto` reads back literally for pseudos with no explicit width;
-  // we fall back to text/image measurement.
-  if (w <= 0 || ps.width === 'auto') {
-    w = measurePseudoWidth(ps, content)
+  const widthIsAuto = ps.width === 'auto' || w <= 0
+  const heightIsAuto = ps.height === 'auto' || h <= 0
+  if (widthIsAuto) w = measurePseudoWidth(ps, content)
+  if (heightIsAuto) h = measurePseudoHeight(ps, content, w)
+
+  // ── Inset resolution (px + %) ─────────────────────────────────────────
+  const leftPx = resolveLengthOrPercent(ps.left, parentRect.width)
+  const rightPx = resolveLengthOrPercent(ps.right, parentRect.width)
+  const topPx = resolveLengthOrPercent(ps.top, parentRect.height)
+  const bottomPx = resolveLengthOrPercent(ps.bottom, parentRect.height)
+
+  // ── Stretch-by-insets (CSS spec: absolute + auto + both insets) ───────
+  // When width:auto and BOTH left + right are set, the box fills the
+  // containing block: w = cb.width - left - right. Margins approximated 0
+  // — pseudos rarely declare margin. Same rule for height.
+  const stretchedX = isAbsolute && widthIsAuto && leftPx !== null && rightPx !== null
+  const stretchedY = isAbsolute && heightIsAuto && topPx !== null && bottomPx !== null
+  if (stretchedX) {
+    w = Math.max(0, Math.round(parentRect.width) - leftPx - rightPx)
   }
-  if (h <= 0 || ps.height === 'auto') {
-    h = measurePseudoHeight(ps, content, w)
+  if (stretchedY) {
+    h = Math.max(0, Math.round(parentRect.height) - topPx - bottomPx)
   }
 
-  // Account for borders the renderer will paint (CSS box model adds border
-  // outside the content rect; Figma's strokesIncludedInLayout matches that).
-  const borderH =
-    pxVal(ps.borderLeftWidth) + pxVal(ps.borderRightWidth)
-  const borderV =
-    pxVal(ps.borderTopWidth) + pxVal(ps.borderBottomWidth)
+  // ── Borders (CSS box model + Figma strokesIncludedInLayout) ───────────
+  // Skip the border addition on stretched axes — the stretched value
+  // already represents the OUTSIDE of the box, so adding border would
+  // double-count. Figma renders the border inside that bound.
+  const borderH = pxVal(ps.borderLeftWidth) + pxVal(ps.borderRightWidth)
+  const borderV = pxVal(ps.borderTopWidth) + pxVal(ps.borderBottomWidth)
   if (content.kind === 'box') {
-    w = Math.max(w, 0) + borderH
-    h = Math.max(h, 0) + borderV
+    if (!stretchedX) w = Math.max(w, 0) + borderH
+    if (!stretchedY) h = Math.max(h, 0) + borderV
   }
 
+  // ── X / Y ─────────────────────────────────────────────────────────────
   let x: number, y: number
   if (isAbsolute) {
-    // CSS absolute uses the nearest positioned ancestor. The walker emits the
-    // pseudo as a child of `parentEl`, so coords are parent-relative.
-    if (ps.left !== 'auto') {
-      x = pxVal(ps.left)
-    } else if (ps.right !== 'auto') {
-      x = Math.round(parentRect.width) - pxVal(ps.right) - w
+    if (leftPx !== null) {
+      x = leftPx
+    } else if (rightPx !== null) {
+      x = Math.round(parentRect.width) - rightPx - w
     } else {
       x = 0
     }
-    if (ps.top !== 'auto') {
-      y = pxVal(ps.top)
-    } else if (ps.bottom !== 'auto') {
-      y = Math.round(parentRect.height) - pxVal(ps.bottom) - h
+    if (topPx !== null) {
+      y = topPx
+    } else if (bottomPx !== null) {
+      y = Math.round(parentRect.height) - bottomPx - h
     } else {
       y = 0
     }
   } else {
-    // Static/relative: the pseudo is rendered inline by the browser. We can't
-    // measure its exact inline position without injecting a measurement
-    // element, so we anchor at (0,0) and let the renderer flow it via
-    // auto-layout. Pseudos appear at the start of the parent for ::before
-    // and end for ::after — that ordering happens in walkNode where we
-    // push synthetic children AFTER the real ones (so ::before would land
-    // last in flow, opposite of CSS). Fix up by emitting ::before BEFORE
-    // real children if needed — see walkNode site for the order.
+    // Static/relative: the pseudo flows inline. We anchor at (0,0); the
+    // renderer's auto-layout places it. Pseudo ordering for ::before vs
+    // ::after is handled at the walkNode call site.
     x = 0
     y = 0
     if (pos === 'relative') {
-      if (ps.left !== 'auto') x += pxVal(ps.left)
-      if (ps.top !== 'auto') y += pxVal(ps.top)
+      if (leftPx !== null) x += leftPx
+      if (topPx !== null) y += topPx
     }
   }
 
+  // ── Apply transform translate(...) to x/y ─────────────────────────────
+  // The canonical centring idiom (`left: 50%; transform: translateX(-50%)`)
+  // is what most decorative absolute pseudos use. Percent translates are
+  // resolved against the element's OWN size (CSS spec), so this runs after
+  // w/h are final.
+  const { tx, ty } = parseTranslateForRect(ps.transform, w, h)
+  if (tx !== 0) x += tx
+  if (ty !== 0) y += ty
+  const translateApplied = tx !== 0 || ty !== 0
+
   if (w <= 0 && h <= 0) return null
-  return { x: Math.round(x), y: Math.round(y), w: Math.round(Math.max(w, 0)), h: Math.round(Math.max(h, 0)) }
+  return {
+    x: Math.round(x),
+    y: Math.round(y),
+    w: Math.round(Math.max(w, 0)),
+    h: Math.round(Math.max(h, 0)),
+    translateApplied,
+  }
 }
 
 let _measureCanvas: HTMLCanvasElement | null = null

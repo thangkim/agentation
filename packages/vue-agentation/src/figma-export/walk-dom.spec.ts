@@ -766,6 +766,137 @@ describe('walkDom — pseudo-element handling under jsdom', () => {
 })
 
 // =============================================================================
+// resolvePseudoRect — absolute positioning fidelity. Covers Phase 4f:
+//   - percentage offsets (left: 50%, etc.)
+//   - stretch-by-insets (top:0; bottom:0; height:auto)
+//   - transform: translate(...) baked into emitted x/y
+//   - composite: the canonical HTreeNode indent-line shape
+// =============================================================================
+
+import { resolvePseudoRect } from './walk-dom'
+
+function fakePseudoStyles(overrides: Partial<Record<string, string>>): CSSStyleDeclaration {
+  const defaults: Record<string, string> = {
+    position: 'absolute',
+    width: 'auto',
+    height: 'auto',
+    left: 'auto',
+    right: 'auto',
+    top: 'auto',
+    bottom: 'auto',
+    borderLeftWidth: '0px',
+    borderRightWidth: '0px',
+    borderTopWidth: '0px',
+    borderBottomWidth: '0px',
+    fontWeight: '400',
+    fontSize: '16px',
+    fontFamily: 'sans-serif',
+    lineHeight: 'normal',
+    transform: 'none',
+    content: '',
+  }
+  const merged = { ...defaults, ...overrides }
+  // Cast through `unknown` — we only consume string fields, not the full
+  // CSSStyleDeclaration interface.
+  return merged as unknown as CSSStyleDeclaration
+}
+
+function fakeParentRect(width: number, height: number): DOMRect {
+  return { left: 0, top: 0, right: width, bottom: height, width, height, x: 0, y: 0, toJSON() { return {} } } as DOMRect
+}
+
+describe('resolvePseudoRect — absolute positioning fidelity', () => {
+  it('(a) resolves percentage left against parent width', () => {
+    const parentRect = fakeParentRect(200, 40)
+    const ps = fakePseudoStyles({
+      position: 'absolute',
+      left: '50%',
+      top: '0px',
+      width: '10px',
+      height: '10px',
+    })
+    const r = resolvePseudoRect({} as never, ps, { kind: 'box' }, parentRect)
+    expect(r).not.toBeNull()
+    if (!r) return
+    expect(r.x).toBe(100)
+    expect(r.y).toBe(0)
+    expect(r.w).toBe(10)
+    expect(r.h).toBe(10)
+  })
+
+  it('(b) stretches height when top:0 + bottom:0 + height:auto', () => {
+    const parentRect = fakeParentRect(200, 40)
+    const ps = fakePseudoStyles({
+      position: 'absolute',
+      top: '0px',
+      bottom: '0px',
+      left: '0px',
+      width: '4px',
+      height: 'auto',
+    })
+    const r = resolvePseudoRect({} as never, ps, { kind: 'box' }, parentRect)
+    if (!r) return
+    expect(r.y).toBe(0)
+    expect(r.h).toBe(40)
+  })
+
+  it('(c) bakes transform: translateX(-50%) into the emitted x', () => {
+    const parentRect = fakeParentRect(200, 40)
+    const ps = fakePseudoStyles({
+      position: 'absolute',
+      left: '50%',
+      top: '0px',
+      width: '20px',
+      height: '10px',
+      transform: 'translateX(-50%)',
+    })
+    const r = resolvePseudoRect({} as never, ps, { kind: 'box' }, parentRect)
+    if (!r) return
+    // left:50% of 200 = 100; translateX(-50% of 20) = -10 → x = 90.
+    expect(r.x).toBe(90)
+    expect(r.translateApplied).toBe(true)
+  })
+
+  it('(d) composite: HTreeNode indent line (top:0; bottom:0; left:50%; translateX(-50%); border-left)', () => {
+    const parentRect = fakeParentRect(16, 24)
+    const ps = fakePseudoStyles({
+      position: 'absolute',
+      top: '0px',
+      bottom: '0px',
+      left: '50%',
+      width: 'auto',
+      height: 'auto',
+      borderLeftWidth: '1px',
+      transform: 'translateX(-50%)',
+    })
+    const r = resolvePseudoRect({} as never, ps, { kind: 'box' }, parentRect)
+    if (!r) return
+    // height stretches to parent (24); width is 0 (auto, no insets, no
+    // content) + border-left 1 → 1; x = left:50% (8) + translateX(-50% of 1)
+    // ≈ 8 - 0.5 → rounds to 8 (or 7 depending on rounding); y = 0.
+    expect(r.h).toBe(24)
+    expect(r.w).toBe(1)
+    expect(r.y).toBe(0)
+    expect([7, 8]).toContain(r.x)
+    expect(r.translateApplied).toBe(true)
+  })
+
+  it('does not set translateApplied when transform is none', () => {
+    const parentRect = fakeParentRect(200, 40)
+    const ps = fakePseudoStyles({
+      position: 'absolute',
+      left: '10px',
+      top: '5px',
+      width: '20px',
+      height: '20px',
+    })
+    const r = resolvePseudoRect({} as never, ps, { kind: 'box' }, parentRect)
+    if (!r) return
+    expect(r.translateApplied).toBe(false)
+  })
+})
+
+// =============================================================================
 // classifyPseudoContent — pure CSS `content` value classifier.
 // =============================================================================
 
