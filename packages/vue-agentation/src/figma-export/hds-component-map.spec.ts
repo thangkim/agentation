@@ -267,9 +267,9 @@ describe('findRegisteredMapping — default-instance and fallback-only', () => {
     expect(findRegisteredMapping('HTable', { rowData: [], columnDefs: [] })).toBeNull()
   })
 
-  it('HShortcut returns default-instance (slot content not capturable)', () => {
+  it('HShortcut returns full after Tier 2 promotion (slot text via _shortcutText synthetic)', () => {
     const hint = findRegisteredMapping('HShortcut', {})
-    expect(hint?.mode).toBe('default-instance')
+    expect(hint?.mode).toBe('full')
   })
 
   it('HForm (fallback-only) returns null', () => {

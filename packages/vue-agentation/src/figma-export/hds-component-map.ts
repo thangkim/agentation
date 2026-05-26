@@ -1467,6 +1467,142 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     silentProps: ['node', 'index', 'virtualForwardRef', 'virtualStyle'],
     notes: 'Per phase-05-audit/TreeNode.md (2026-05-26) + MCP refresh 2026-05-26 (Tree per-row template — drilled level-0 variant 13492:320188 AND level-1 variant 19867:267548). Per-row template — HDS published "Tree" component-set IS the per-row template, NOT the wrapper. HTree wrapper is fallback-only. Fresh MCP TreeProps cpd: state/isExpanded/nestLevel + hasChild/hasEmptyGap/showCheckbox/showIcon/showNotiDot/showGitStatus/showButton1/showButton2/showButton3 — plus `showVerticalLine` BOOLEAN that ONLY exists on `nest Level=1/2/3` variants (level-0 variant does not expose it; absence in cpd type is variant-conditional). Ownership split: TreeNode owns label/icon/description/hasChild/nestLevel via node object (already synthesised). HTree wrapper owns checkable → _showCheckbox per-row synthetic, AND showLine → _showVerticalLine per-row synthetic gated on nestLevel > 0. _hasEmptyGap requires sibling context — set when this row lacks children but a same-level sibling has them (alignment with chevron column). HDS visual extras with no Vue counterpart: showNotiDot, showGitStatus, showButton1-3 — designers toggle manually in Figma. DRIFT (Task 5.5.B): existing `isExpanded` propMap row references a non-existent TreeNode Vue prop; rename to `_isExpanded` walker synthetic. Nested Checkbox state threading (isChecked?/isIndeterminate?/isDisabled? from HTree.selectedKeys/indeterminateKeys propagation) is Task 5.2 future work.',
   },
+
+  // ---- Tier 2 promotions ------------------------------------------------
+  // Components promoted from default-instance to full per Task 5.1 sweep.
+  // Each has its audit doc reference inline.
+
+  // HShortcut — slot-text-only component. Walker captures default-slot text
+  // into _shortcutText synthetic so the outer Shortcut TEXT cpd can receive it.
+  {
+    vueName: 'HShortcut',
+    figmaKey: 'be149a1bee55643c49b50771e389314d2d9ebdae',
+    mappingMode: 'full',
+    propMap: [
+      { kind: 'variant', vueProp: 'theme', figmaProperty: 'Theme', values: { Dark: 'Dark', Light: 'Light', Semantic: 'Semantic' } },
+      { kind: 'variant', vueProp: 'outline', figmaProperty: 'Outline', values: BOOL_VARIANT_VALUES },
+      { kind: 'text', vueProp: '_shortcutText', figmaSlot: 'Shortcut' },
+    ],
+    syntheticProps: {
+      _shortcutText: {
+        source: 'default-slot text content',
+        description: 'Captures the rendered default-slot text (e.g. "⌘K", "Ctrl+Shift+P") into a synthetic so the outer Shortcut TEXT cpd can receive it. Task 5.2 walker compute.',
+      },
+    },
+    notes: 'Per phase-05-audit/HShortcut.md (2026-05-26). Promoted from default-instance. Default-slot text threads through walker synthetic _shortcutText (Task 5.2 framework — collectDefaultSlotText recurses VNode default-slot children).',
+  },
+
+  // HSegmentedControl — items.length drives No. Segments via _segmentCount.
+  // Per-segment items rendered inside are nested INSTANCES with their own cpd
+  // (label/icon/state) — addressable via Task 5.8 per-item array iteration,
+  // NOT baked design. modelValue (active segment) needs walker synthesis from
+  // matching items[i].value against modelValue.
+  {
+    vueName: 'HSegmentedControl',
+    figmaKey: '907d1e1aeb9a33562d54d420fdf5355e10e06d85',
+    mappingMode: 'full',
+    propMap: [
+      { kind: 'variant', vueProp: '_segmentCount', figmaProperty: 'No. Segments', values: { '2': '2', '3': '3', '4': '4', '5': '5', '6': '6' } },
+    ],
+    syntheticProps: {
+      _segmentCount: {
+        source: 'items.length',
+        sourceProps: ['items'],
+        description: 'Visible segment count, clamped to [2, 6] to match the master variant ceiling. Task 5.2 walker compute.',
+      },
+    },
+    deferredProps: {
+      modelValue: 'Task 5.8 + 5.2. Active-segment styling: walker matches items[i].value against modelValue to identify the selected segment, then sets that nested segment instance to its Selected state variant.',
+      size: 'Task 5.5.B if HDS adds a Size variant to the master; today the master has no Size cpd, but the inner segment instances may.',
+    },
+    notes: 'Per phase-05-audit/HSegmentedControl.md (2026-05-26) + MCP refresh 2026-05-26 (variant 26725:183605 drilled fresh — cpd is just `noSegments` VARIANT). Promoted from default-instance to drive No. Segments via _segmentCount synthetic. Per-segment items are nested INSTANCEs (NOT baked text) — each `_Segmented Item` / `#N Item` is addressable via setProperties on the nested instance Label TEXT cpd. Per-item label/icon/active-state threading is Task 5.8 per-item array iteration work (items[].label/icon/disabled threaded into matching nested instance). The Figma source has a typo "No. Segments6" duplicate at the 6 slot; value translator filters it.',
+  },
+
+  // HTabs (Horizontal) — tabs.length drives No. Tabs via _tabCount synthetic.
+  // Per-tab items are nested INSTANCEs (likely Tab component) with their own
+  // cpd — Task 5.8 per-item array iteration threads label/icon/active state.
+  {
+    vueName: 'HTabs',
+    figmaKey: 'f4feb4b9fc5a19b22fe5465c6af9192e28fe3cb3',
+    figmaSubcomponent: 'Horizontal',
+    mappingMode: 'full',
+    propMap: [
+      { kind: 'variant', vueProp: '_tabCount', figmaProperty: 'No. Tabs', values: { '2': '2', '3': '3', '4': '4', '5': '5', '6': '6', '7': '7', '8': '8', '9': '9', '10': '10' } },
+    ],
+    syntheticProps: {
+      _tabCount: {
+        source: 'tabs.length',
+        sourceProps: ['tabs'],
+        description: 'Visible tab count, clamped to [2, 10] for Horizontal orientation. Task 5.2 walker compute (orientation-specific clamp shared with Vertical).',
+      },
+    },
+    silentProps: ['fillWidth', 'maxWidth', 'minWidth'],
+    deferredProps: {
+      selected: 'Task 5.8 + 5.2. Active-tab styling: walker matches tabs[i].id against selected to identify the active tab, then sets that nested tab instance to its Selected state variant.',
+    },
+    notes: 'Per phase-05-audit/HTabs.md (2026-05-26) + MCP refresh 2026-05-26 (variant 26823:247402 drilled fresh — cpd is just `noTabs` VARIANT). Promoted from default-instance to drive No. Tabs via _tabCount synthetic. Horizontal orientation — count caps at 10 and floors at 2. Per-tab items are nested INSTANCEs of the published `Tab` component (NOT baked text) — each `#N Tab` is addressable via setProperties on the nested Tab Label TEXT cpd. Per-item label/icon/active-state threading is Task 5.8 per-item array iteration work (tabs[].label/icon/disabled threaded into matching nested instance).',
+  },
+
+  // HTabs (Vertical) — same shape as Horizontal but caps at 15 and floors at 1.
+  {
+    vueName: 'HTabs',
+    figmaKey: 'b3cfeb3cf061d06df5bdcf512814b16a0c2b4adf',
+    figmaSubcomponent: 'Vertical',
+    mappingMode: 'full',
+    propMap: [
+      { kind: 'variant', vueProp: '_tabCount', figmaProperty: 'No. Tabs', values: { '1': '1', '2': '2', '3': '3', '4': '4', '5': '5', '6': '6', '7': '7', '8': '8', '9': '9', '10': '10', '11': '11', '12': '12', '13': '13', '14': '14', '15': '15' } },
+    ],
+    syntheticProps: {
+      _tabCount: {
+        source: 'tabs.length',
+        sourceProps: ['tabs'],
+        description: 'Visible tab count, clamped to [1, 15] for Vertical orientation. Shared synthetic with Horizontal entry; walker picks bounds based on orientation prop.',
+      },
+    },
+    silentProps: ['fillWidth', 'maxWidth', 'minWidth'],
+    deferredProps: {
+      selected: 'Task 5.8 + 5.2. Same shape as Horizontal — walker matches tabs[i].id against selected.',
+    },
+    notes: 'Per phase-05-audit/HTabs.md (2026-05-26). Vertical orientation — same shape as Horizontal but No. Tabs caps at 15 and starts at 1. Per-tab items are nested INSTANCEs — per-item label/icon/active-state threading is Task 5.8 per-item array iteration work.',
+  },
+
+  // HDropdownOptionGroup — group-header row inside an HDropdown. Pulls
+  // option.label via _groupLabel synthetic. Children render as sibling
+  // option VNodes (walker recurses), not nested in the Group.
+  // figmaKey re-pointed from the placeholder Dropdown / Option key (c932e01d…)
+  // to the dedicated Dropdown / Group component (8723e38…).
+  {
+    vueName: 'HDropdownOptionGroup',
+    figmaKey: '8723e38240d094541d9e1b3fed94a2c6dc610b50',
+    mappingMode: 'full',
+    propMap: [
+      { kind: 'text', vueProp: '_groupLabel', figmaSlot: 'groupLabel' },
+    ],
+    syntheticProps: {
+      _groupLabel: {
+        source: 'option.label',
+        sourceProps: ['option'],
+        description: 'Object-unwrap from option.label — needed because the text-mapping primitive does not traverse object props. Task 5.2 walker compute.',
+      },
+    },
+    deferredProps: {
+      'option.icons': 'HDS follow-up: Dropdown / Group master has no icon swap cpd today. Add ↳ Icon Left INSTANCE_SWAP if/when needed.',
+    },
+    notes: 'Per phase-05-audit/HDropdownOptionGroup.md (2026-05-26). Re-pointed from the shared Dropdown / Option key (c932e01d…) to the dedicated Dropdown / Group component (8723e38…) — the prior key was inherited from a pre-publish placeholder. Children of the group render as sibling option VNodes via walker recursion, not as nested instances of the Group.',
+  },
+
+  // HDropdownOptionDivider — visual separator row inside an HDropdown.
+  // figmaKey re-pointed from the placeholder Dropdown / Option key (c932e01d…)
+  // to the published Divider component (f207e4bb…) — same COMPONENT_SET HDivider uses.
+  // Locked to Horizontal + Compact?=True for dropdown-row use.
+  {
+    vueName: 'HDropdownOptionDivider',
+    figmaKey: 'f207e4bb1630720aa2f6f122c5ac320fbd4cafc0',
+    mappingMode: 'full',
+    defaultVariant: { Orientation: 'Horizontal', 'Compact?': 'True' },
+    propMap: [],
+    notes: 'Per phase-05-audit/HDropdownOptionDivider.md (2026-05-26). Re-pointed from the shared Dropdown / Option key (c932e01d…) to the published Divider component (f207e4bb…) — the same COMPONENT_SET HDivider uses. Locked to Horizontal + Compact?=True for dropdown-row use. Vue surface is a single object prop (`option: { type: "divider", key }`) with no addressable visual signal.',
+  },
 ]
 
 // =============================================================================
@@ -1474,20 +1610,19 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
 // =============================================================================
 
 const DEFAULT_INSTANCE_ENTRIES: ComponentMapEntry[] = [
-  // Slot-content-only — no Vue prop carries the keyboard key text.
-  { vueName: 'HShortcut', figmaKey: 'be149a1bee55643c49b50771e389314d2d9ebdae', mappingMode: 'default-instance', propMap: [], notes: 'Slot text not capturable from Vue props — phase 3 would need synthetic _textContent.' },
-
   // Dynamic state — Vue exposes only async-derived state, no static prop.
-  { vueName: 'HCopyButton', figmaKey: '238b4dbd81aa241098e883ba9f81456637961ded', mappingMode: 'default-instance', propMap: [], notes: 'Only Figma variant is State Default/Copied — derived from runtime, not props.' },
-
-  // HSegmentedControl: items.length → No. Segments needs a phase-3 synthetic.
-  { vueName: 'HSegmentedControl', figmaKey: '907d1e1aeb9a33562d54d420fdf5355e10e06d85', mappingMode: 'default-instance', propMap: [], notes: 'No. Segments variant caps at 6 with typo "No. Segments6"; mapping items.length requires phase-3 synthetic prop.' },
-  { vueName: 'HTabs', figmaKey: 'f4feb4b9fc5a19b22fe5465c6af9192e28fe3cb3', figmaSubcomponent: 'Horizontal', mappingMode: 'default-instance', propMap: [], notes: 'No per-tab TEXT property on Figma; No. Tabs variant caps at 10.' },
-  { vueName: 'HTabs', figmaKey: 'b3cfeb3cf061d06df5bdcf512814b16a0c2b4adf', figmaSubcomponent: 'Vertical', mappingMode: 'default-instance', propMap: [], notes: 'No. Tabs variant caps at 15.' },
-
-  // Group / divider option variants — Figma renders these as visual separators / non-interactive headers; no direct Figma cpd to populate for now.
-  { vueName: 'HDropdownOptionGroup', figmaKey: 'c932e01d9b3ed4a7d44145c975aa79dab9a3560c', mappingMode: 'default-instance', propMap: [], notes: 'Group header option. Figma side TBD — currently renders as default instance.' },
-  { vueName: 'HDropdownOptionDivider', figmaKey: 'c932e01d9b3ed4a7d44145c975aa79dab9a3560c', mappingMode: 'default-instance', propMap: [], notes: 'Divider option. Figma side TBD.' },
+  // Stays default-instance per phase-05-audit/HCopyButton.md (2026-05-26):
+  // outer cpd is `State` VARIANT (Default/Copied), runtime-derived; no Vue
+  // prop drives it. All Vue props either propagate to the inner HButton
+  // (walker recurses) or are runtime/tooltip behaviour.
+  {
+    vueName: 'HCopyButton',
+    figmaKey: '238b4dbd81aa241098e883ba9f81456637961ded',
+    mappingMode: 'default-instance',
+    propMap: [],
+    silentProps: ['showLabel', 'showCheckIcon', 'itemName', 'tooltip', 'tooltipPlacement', 'textForCopy', 'btnClass'],
+    notes: 'Per phase-05-audit/HCopyButton.md (2026-05-26). Stays default-instance — outer cpd is `State` VARIANT (Default/Copied) runtime-derived; smart-instance always lands Default. Inner HButton receives type/icon/disabled/btnSize via walker DOM recursion through its own registry entry.',
+  },
 
   // HTable, HTree, HTagList moved to FALLBACK_ONLY_ENTRIES (Phase 0 audit).
   // HTree's per-row template maps via the new TreeNode entry above.
