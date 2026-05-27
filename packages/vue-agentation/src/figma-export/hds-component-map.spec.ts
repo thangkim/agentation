@@ -377,6 +377,29 @@ describe('findRegisteredMapping — HModal/HDrawer (size pixel/rem suffix)', () 
     const hint = findRegisteredMapping('HModal', { size: 'md', _hasFooter: true })
     expect(hint?.slotOverrides?.Footer).toEqual({ type: 'boolean', value: true })
   })
+
+  it('HModal threads _dismissLabel/_resolveLabel to footer button instances', () => {
+    // The walker unwraps dismissButton/resolveButton (string | {label}) into
+    // these synthetics; the registry threads them to the nested Secondary
+    // Action / Primary Action HButton Label TEXT cpd.
+    const hint = findRegisteredMapping('HModal', {
+      size: 'md',
+      title: 'Add AI block',
+      _hasFooter: true,
+      _dismissLabel: 'Cancel',
+      _resolveLabel: 'Save',
+    })
+    const secondary = hint?.nestedOverrides?.find(n => n.layerName === 'Secondary Action')
+    const primary = hint?.nestedOverrides?.find(n => n.layerName === 'Primary Action')
+    expect(secondary?.slotOverrides?.Label).toEqual({ type: 'text', value: 'Cancel' })
+    expect(primary?.slotOverrides?.Label).toEqual({ type: 'text', value: 'Save' })
+  })
+
+  it('HModal omits footer label overrides when labels are absent', () => {
+    const hint = findRegisteredMapping('HModal', { size: 'md', title: 'X', _hasFooter: true })
+    expect(hint?.nestedOverrides?.find(n => n.layerName === 'Secondary Action')).toBeUndefined()
+    expect(hint?.nestedOverrides?.find(n => n.layerName === 'Primary Action')).toBeUndefined()
+  })
 })
 
 describe('findRegisteredMapping — HTextInput (icon presence + state)', () => {
