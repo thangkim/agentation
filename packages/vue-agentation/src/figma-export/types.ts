@@ -307,6 +307,17 @@ export type SlotOverride =
    * each captured child via the clone path.
    */
   | { type: 'slot-content'; slotIdentifier: string; nodes: FigmaExportNode[] }
+  /**
+   * Set a TEXT property AND restyle its bound TextNode with per-range styling.
+   * Used for rich slot content that must land on an existing TEXT cpd rather
+   * than as standalone nodes — e.g. HModal's `#description` slot, which can
+   * carry inline links/bold. The plugin sets the cpd to the concatenated
+   * segment text (so characters + cpd binding + visibility resolve normally),
+   * then locates the TextNode bound to that cpd and applies each segment's
+   * color/weight/decoration as a character range. A plain TEXT cpd can't hold
+   * per-range styling, so the styling is layered on after.
+   */
+  | { type: 'rich-text'; segments: TextSegment[] }
 
 /**
  * Rich-text content emitted by the walker for inline-flow containers

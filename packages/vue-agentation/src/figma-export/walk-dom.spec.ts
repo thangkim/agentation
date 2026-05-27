@@ -461,6 +461,46 @@ describe('walkDom — Phase 4 slot-content emission', () => {
     expect(slotOverride.nodes[1].tag).toBe('p')
   })
 
+  it('routes the #description slot to a Header rich-text override and excludes it from the body slot', async () => {
+    // description slot = a paragraph with an inline text-link <button>. The
+    // walker should fold the link into segments, route them onto the Header's
+    // `↳ Description`, and keep that paragraph out of the body Slot.
+    const link = document.createElement('button')
+    link.appendChild(document.createTextNode('Learn more'))
+    ;(link.style as unknown as Record<string, string>).display = 'inline-block'
+    const descP = document.createElement('p')
+    descP.appendChild(document.createTextNode('A text block. '))
+    descP.appendChild(link)
+    const bodyChild = document.createElement('p')
+    bodyChild.appendChild(document.createTextNode('Body line'))
+    const modal = el('div', { children: [descP, bodyChild] })
+    attachVueInstance(modal, 'HModal', { size: 'md', title: 'Add AI block' }, [descP, bodyChild])
+    const inst: any = (modal as any).__vueParentComponent
+    // Fresh slot calls carry the authored text on vnode.children (NOT .el),
+    // mirroring how the walker reads named-slot text without a rendered el.
+    inst.slots = { description: () => [{ children: [{ children: 'A text block.' }] }] }
+
+    const result = await walkDom(modal, { includeTextContent: true })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const header = result.root.mapping?.nestedOverrides?.find(n => n.layerName === 'Header')
+    const descOverride = header?.slotOverrides?.['↳ Description']
+    expect(descOverride?.type).toBe('rich-text')
+    if (!descOverride || descOverride.type !== 'rich-text') return
+    const joined = descOverride.segments.map(s => s.text).join('')
+    expect(joined).toContain('A text block')
+    expect(joined).toContain('Learn more')
+
+    // The description paragraph must NOT also land in the body Slot.
+    const bodySlot = result.root.mapping?.slotOverrides?.['Slot#33638:5']
+    if (bodySlot && bodySlot.type === 'slot-content') {
+      const bodyText = JSON.stringify(bodySlot.nodes)
+      expect(bodyText).not.toContain('Learn more')
+      expect(bodyText).toContain('Body line')
+    }
+  })
+
   it('emits empty slotOverride.nodes when the default slot has no content', async () => {
     // Designer used `<HModal>` without body content — no slot vnodes are
     // authored by the consumer. The plugin removes the default placeholder
@@ -2311,8 +2351,23 @@ describe('isTextRangeEligible', () => {
     expect(isTextRangeEligible(img, window.getComputedStyle(img))).toBe(false)
   })
 
-  it('returns false for button', () => {
+  it('returns true for a bare text-only button (inline text link)', () => {
+    // A <button> used as an inline link — only text, no box paint — folds
+    // into a styled text run rather than a standalone node.
+    const button = el('button', { text: 'Learn more' })
+    expect(isTextRangeEligible(button, window.getComputedStyle(button))).toBe(true)
+  })
+
+  it('returns false for a button with visible box styling', () => {
     const button = el('button', { text: 'Save' })
+    ;(button.style as unknown as Record<string, string>).backgroundColor = 'rgb(27, 124, 228)'
+    expect(isTextRangeEligible(button, window.getComputedStyle(button))).toBe(false)
+  })
+
+  it('returns false for a button containing a non-text element (icon)', () => {
+    const button = el('button', { text: 'Filter' })
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    button.appendChild(svg as unknown as Node)
     expect(isTextRangeEligible(button, window.getComputedStyle(button))).toBe(false)
   })
 
