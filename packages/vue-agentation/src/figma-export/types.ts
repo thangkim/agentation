@@ -169,6 +169,16 @@ export type ComputedStyles = {
   textTransform: string
   textDecoration: string
   opacity: number
+  /**
+   * Absolute-pixel min/max sizing constraints, captured only when CSS resolves
+   * them to a fixed bound (percentage / viewport / keyword constraints are
+   * dropped). The plugin maps these to Figma's native minWidth / maxWidth /
+   * minHeight / maxHeight so resizable auto-layout frames honour the clamp.
+   */
+  minWidth?: number
+  maxWidth?: number
+  minHeight?: number
+  maxHeight?: number
   /** Raw CSS value; the plugin parses the shadow list. */
   boxShadow: string
   filter?: string

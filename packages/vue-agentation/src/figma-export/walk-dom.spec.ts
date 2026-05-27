@@ -281,6 +281,37 @@ describe('walkDom — sizing tokens dropped (Phase 1.4)', () => {
   })
 })
 
+describe('walkDom — min/max sizing constraints', () => {
+  it('captures pixel min/max width/height into computed', async () => {
+    const target = el('div')
+    const s = target.style as unknown as Record<string, string>
+    s.minWidth = '120px'
+    s.maxWidth = '480px'
+    s.maxHeight = '600px'
+
+    const result = await walkDom(target)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.computed.minWidth).toBe(120)
+    expect(result.root.computed.maxWidth).toBe(480)
+    expect(result.root.computed.maxHeight).toBe(600)
+  })
+
+  it('drops percentage / none constraints (not representable as Figma px bounds)', async () => {
+    const target = el('div')
+    const s = target.style as unknown as Record<string, string>
+    s.maxWidth = '50%'
+    // minWidth/minHeight/maxHeight left at their CSS defaults (none/auto/0)
+
+    const result = await walkDom(target)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.root.computed.maxWidth).toBeUndefined()
+    expect(result.root.computed.minWidth).toBeUndefined()
+    expect(result.root.computed.maxHeight).toBeUndefined()
+  })
+})
+
 describe('walkDom — unseal mapped nodes (Phase 1.2)', () => {
   function attachVueInstance(el: HTMLElement, name: string, props: Record<string, unknown>): void {
     const instance: any = {

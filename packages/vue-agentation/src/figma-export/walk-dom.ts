@@ -96,6 +96,25 @@ function pxVal(raw: string): number {
   return Number.isFinite(n) ? n : 0
 }
 
+/**
+ * Parse a min/max sizing constraint into an absolute pixel number, or
+ * undefined when there's no usable constraint. Figma's minWidth/maxWidth/
+ * minHeight/maxHeight are absolute pixels, so we drop the CSS no-constraint
+ * keywords (`none`, `auto`), percentage/viewport units (not representable as a
+ * fixed bound), and non-positive values (`0px` min is the default; `0` max is
+ * degenerate).
+ */
+function pxConstraint(raw: string | undefined): number | undefined {
+  if (!raw) return undefined
+  if (raw === 'none' || raw === 'auto') return undefined
+  // getComputedStyle leaves %, vw/vh, and other relative units unresolved for
+  // min/max-* — parseFloat would silently treat '50%' as 50px.
+  if (/[%]|v[wh]|fit-content|max-content|min-content/.test(raw)) return undefined
+  const n = parseFloat(raw)
+  if (!Number.isFinite(n) || n <= 0) return undefined
+  return n
+}
+
 // Resolve a CSS length string against a base dimension. Handles px and %.
 // Returns null when the value is `auto`, empty, or unparseable so callers
 // branch (stretch-by-insets, fall back to measurement, etc.).
@@ -347,6 +366,14 @@ function extractComputedStylesFromDeclaration(styles: CSSStyleDeclaration): Comp
     overflow: styles.overflow,
     ...(transform && { transform }),
     ...(zIndex !== undefined && !isNaN(zIndex) && { zIndex }),
+    // Min/max sizing constraints — captured only when they resolve to an
+    // absolute pixel bound (see pxConstraint). Applied as Figma's native
+    // minWidth/maxWidth/minHeight/maxHeight so resizable auto-layout frames
+    // honour the CSS clamp instead of freezing at the captured pixel size.
+    ...(pxConstraint(styles.minWidth) !== undefined && { minWidth: pxConstraint(styles.minWidth) }),
+    ...(pxConstraint(styles.maxWidth) !== undefined && { maxWidth: pxConstraint(styles.maxWidth) }),
+    ...(pxConstraint(styles.minHeight) !== undefined && { minHeight: pxConstraint(styles.minHeight) }),
+    ...(pxConstraint(styles.maxHeight) !== undefined && { maxHeight: pxConstraint(styles.maxHeight) }),
   }
 }
 
