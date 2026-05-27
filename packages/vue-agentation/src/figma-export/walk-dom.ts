@@ -2773,7 +2773,7 @@ export async function measureLines(
   }
 
   buckets.sort((a, b) => a.rect.top - b.rect.top)
-  return buckets.map(b => {
+  return buckets.filter(bucketHasRenderableContent).map(b => {
     // Sort items left-to-right within the bucket so the rendered order
     // matches document inline-flow order.
     const sortedItems = [...b.items].sort((a, c) => a.rect.left - c.rect.left)
@@ -2797,6 +2797,21 @@ export async function measureLines(
         },
       } as TextLineItem)),
     }
+  })
+}
+
+/**
+ * A line bucket is renderable when it has at least one inline item or one text
+ * item carrying a non-whitespace glyph. Wrapped list items (and other
+ * marker/whitespace artifacts) can produce a leading line box whose only item
+ * is empty/whitespace text — emitting it as a `lines` entry makes the renderer
+ * create a phantom empty TextNode at the top of the paragraph, pushing the
+ * real content down and misaligning the block. Drop those buckets here.
+ */
+function bucketHasRenderableContent(b: LineBucket): boolean {
+  return b.items.some(({ item }) => {
+    if (item.kind !== 'text') return true
+    return item.segments.some(s => s.text.trim().length > 0)
   })
 }
 
