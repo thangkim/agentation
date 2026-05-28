@@ -1565,9 +1565,16 @@ function applyPropDerivedSynthetics(
     // fillWidth: only meaningful for Horizontal (Vertical Tabs already lay
     // tabs out at uniform counter-axis width). Signal to the registry +
     // plugin via `_tabsFillHorizontal` — the registry maps it to
-    // `nestedChildFill: { layerName: "Tab", axis: "horizontal" }` so the
-    // plugin distributes the N tabs across the Tabs width after creation.
-    if (props.orientation !== 'vertical' && props.fillWidth === true) {
+    // `nestedChildFill` so the plugin distributes the N tabs across the
+    // Tabs width after creation.
+    //
+    // Bare boolean coercion: Vue serializes `<HTabs fillWidth>` as the empty
+    // string (vnode.props.fillWidth === ''), NOT `true`. Same idiom the
+    // registry's `resolveVariantValue` already handles for VARIANT-typed
+    // boolean props. Accept both forms here so `<HTabs fillWidth>` and
+    // `<HTabs :fillWidth="true">` produce the same result.
+    const fillWidth = props.fillWidth
+    if (props.orientation !== 'vertical' && (fillWidth === true || fillWidth === '')) {
       props._tabsFillHorizontal = true
     }
     return
