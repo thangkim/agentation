@@ -96,6 +96,25 @@ function pxVal(raw: string): number {
   return Number.isFinite(n) ? n : 0
 }
 
+/**
+ * Parse a min/max sizing constraint into an absolute pixel number, or
+ * undefined when there's no usable constraint. Figma's minWidth/maxWidth/
+ * minHeight/maxHeight are absolute pixels, so we drop the CSS no-constraint
+ * keywords (`none`, `auto`), percentage/viewport units (not representable as a
+ * fixed bound), and non-positive values (`0px` min is the default; `0` max is
+ * degenerate).
+ */
+function pxConstraint(raw: string | undefined): number | undefined {
+  if (!raw) return undefined
+  if (raw === 'none' || raw === 'auto') return undefined
+  // getComputedStyle leaves %, vw/vh, and other relative units unresolved for
+  // min/max-* — parseFloat would silently treat '50%' as 50px.
+  if (/[%]|v[wh]|fit-content|max-content|min-content/.test(raw)) return undefined
+  const n = parseFloat(raw)
+  if (!Number.isFinite(n) || n <= 0) return undefined
+  return n
+}
+
 // Resolve a CSS length string against a base dimension. Handles px and %.
 // Returns null when the value is `auto`, empty, or unparseable so callers
 // branch (stretch-by-insets, fall back to measurement, etc.).
@@ -347,6 +366,14 @@ function extractComputedStylesFromDeclaration(styles: CSSStyleDeclaration): Comp
     overflow: styles.overflow,
     ...(transform && { transform }),
     ...(zIndex !== undefined && !isNaN(zIndex) && { zIndex }),
+    // Min/max sizing constraints — captured only when they resolve to an
+    // absolute pixel bound (see pxConstraint). Applied as Figma's native
+    // minWidth/maxWidth/minHeight/maxHeight so resizable auto-layout frames
+    // honour the CSS clamp instead of freezing at the captured pixel size.
+    ...(pxConstraint(styles.minWidth) !== undefined && { minWidth: pxConstraint(styles.minWidth) }),
+    ...(pxConstraint(styles.maxWidth) !== undefined && { maxWidth: pxConstraint(styles.maxWidth) }),
+    ...(pxConstraint(styles.minHeight) !== undefined && { minHeight: pxConstraint(styles.minHeight) }),
+    ...(pxConstraint(styles.maxHeight) !== undefined && { maxHeight: pxConstraint(styles.maxHeight) }),
   }
 }
 
@@ -597,6 +624,116 @@ function findFirstEl(vn: unknown): Element | null {
     }
   }
   return null
+}
+
+/**
+ * Plain text authored into a named slot, read straight off the slot vnodes'
+ * string children. Mirrors `extractDefaultSlotText` (handoff/component-
+ * detection) — it deliberately avoids `.el`, which is null on a freshly-
+ * invoked slot function (see `getDefaultSlotEls`'s note), so this survives the
+ * re-invocation we need at export time. Inline element children (e.g. a link
+ * `<button>`) contribute no text here; the returned string is therefore a
+ * stable *substring* of the rendered element's full textContent — enough to
+ * locate that element in the already-walked subtree.
+ */
+function extractNamedSlotPlainText(instance: unknown, slotName: string): string {
+  const slots = (instance as { slots?: Record<string, unknown> } | null)?.slots
+  const fn = slots?.[slotName]
+  if (typeof fn !== 'function') return ''
+  let vnodes: unknown
+  try {
+    vnodes = (fn as () => unknown)()
+  } catch {
+    return ''
+  }
+  const parts: string[] = []
+  collectVNodeText(vnodes, parts)
+  return parts.join(' ').replace(/\s+/g, ' ').trim()
+}
+
+function collectVNodeText(vn: unknown, parts: string[]): void {
+  if (Array.isArray(vn)) {
+    for (const c of vn) collectVNodeText(c, parts)
+    return
+  }
+  if (!vn || typeof vn !== 'object') return
+  const node = vn as { children?: unknown }
+  if (typeof node.children === 'string') {
+    const t = node.children.trim()
+    if (t) parts.push(t)
+    return
+  }
+  if (Array.isArray(node.children)) collectVNodeText(node.children, parts)
+}
+
+/**
+ * Find the captured node in `root`'s subtree whose OWN text content (direct
+ * text or richText, not a descendant's) contains `needle`. Container nodes
+ * (which carry element children, not own text) never match, so this resolves
+ * to the leaf paragraph that rendered the slot — not an ancestor wrapper.
+ */
+function findOwnTextNode(root: FigmaExportNode, needle: string): FigmaExportNode | undefined {
+  const segs = collectNodeTextSegments(root)
+  if (segs) {
+    const joined = segs.map(s => s.text).join('').replace(/\s+/g, ' ').trim()
+    if (joined.includes(needle)) return root
+  }
+  for (const child of root.children) {
+    const found = findOwnTextNode(child, needle)
+    if (found) return found
+  }
+  return undefined
+}
+
+/**
+ * Pull a flat TextSegment[] from a captured node so it can be threaded into a
+ * TEXT cpd's bound TextNode with per-range styling. Prefers the node's
+ * richText (path A `segments` directly; path B `lines` flattened to their
+ * text runs, dropping inline non-text items which a TEXT node can't host).
+ * Falls back to a single segment synthesised from the node's own text +
+ * computed style when no richText is present.
+ */
+function collectNodeTextSegments(node: FigmaExportNode | undefined): TextSegment[] | undefined {
+  if (!node) return undefined
+  const rt = node.richText
+  if (rt) {
+    if (rt.kind === 'segments') return rt.segments
+    if (rt.kind === 'lines') {
+      const segs: TextSegment[] = []
+      for (const line of rt.lines) {
+        for (const item of line.items) {
+          if (item.kind === 'text') segs.push(...item.segments)
+        }
+      }
+      return segs.length > 0 ? segs : undefined
+    }
+  }
+  if (typeof node.text === 'string' && node.text.length > 0) {
+    return [{ text: node.text, computed: node.computed, tokens: node.tokens }]
+  }
+  return undefined
+}
+
+/**
+ * Attach a rich-text slot override to the mapped node's nested Header instance.
+ * Reuses an existing Header NestedOverride (e.g. the one carrying the title's
+ * `↳ Label`) so a single setProperties batch + restyle covers the header.
+ */
+function attachHeaderRichTextOverride(
+  node: FigmaExportNode,
+  figmaSlot: string,
+  segments: TextSegment[],
+): void {
+  const mapping = node.mapping
+  if (!mapping) return
+  const nested = (mapping.nestedOverrides = mapping.nestedOverrides ?? [])
+  let header = nested.find(n => n.layerName === 'Header' && n.index === undefined)
+  if (!header) {
+    header = { layerName: 'Header' }
+    nested.push(header)
+  }
+  header.slotOverrides = header.slotOverrides ?? {}
+  header.slotOverrides[figmaSlot] = { type: 'rich-text', segments: structuredClone(segments) }
 }
 
 // Shared Figma component key for the Menu Container (HSelectOptions /
@@ -942,6 +1079,20 @@ function applySlotDerivedSynthetics(
     }
     return
   }
+
+  if (name === 'HModal') {
+    // The Header `↳ Description` TEXT cpd is normally fed by the `description`
+    // prop (a plain string). HModal also exposes a `#description` slot for
+    // rich content (inline links/bold) — when used, there's no prop, so the
+    // prop-derived `_hasDescription` is false and the header description would
+    // be hidden. Flip it on from slot presence; the rich content itself is
+    // threaded post-walk (rich-text override on the Header), since the slot's
+    // rendered element isn't available until its subtree is walked.
+    if (props._hasDescription !== true && namedSlotIsPresent('description')) {
+      props._hasDescription = true
+    }
+    return
+  }
 }
 
 /**
@@ -1104,6 +1255,13 @@ function applyPropDerivedSynthetics(
     // slot to false — otherwise the Figma placeholder leaks through.
     const desc = props.description
     props._hasDescription = typeof desc === 'string' ? desc.length > 0 : desc != null
+    // dismissButton / resolveButton accept either a bare label string or a
+    // ButtonProps object ({ label, type, disabled, ... }). The footer's
+    // Secondary Action / Primary Action button instances expose a `Label`
+    // TEXT cpd — unwrap the label so nested-text rows can thread it. Without
+    // this the Figma footer keeps its baked default labels (Cancel / Save).
+    props._dismissLabel = unwrapButtonLabel(props.dismissButton)
+    props._resolveLabel = unwrapButtonLabel(props.resolveButton)
     return
   }
 
@@ -1810,7 +1968,26 @@ export function isTextRangeEligible(
   el: Element,
   styles: CSSStyleDeclaration,
 ): boolean {
-  if (NON_TEXT_ELEMENTS.has(el.tagName.toLowerCase())) return false
+  const tag = el.tagName.toLowerCase()
+  if (NON_TEXT_ELEMENTS.has(tag)) {
+    // Carve-out: a <button> used as an inline text link — purely textual
+    // content with no box paint (transparent bg, no padding / border /
+    // radius / shadow) — folds into a per-range styled text run rather than
+    // becoming its own Figma node. The browser renders such a link as part
+    // of the surrounding sentence; a real action button (HButton) carries
+    // bg / padding / radius, so hasVisibleBoxStyling traps it on the
+    // standalone path. Other intrinsic surfaces (svg/img/input/select/
+    // textarea) never qualify. allInlineChildrenAreTextRangeEligible keeps
+    // a button with a nested icon (svg) on the standalone path.
+    if (
+      tag === 'button' &&
+      !hasVisibleBoxStyling(styles) &&
+      allInlineChildrenAreTextRangeEligible(el)
+    ) {
+      return true
+    }
+    return false
+  }
   if (hasVisibleBoxStyling(styles)) return false
   return true
 }
@@ -2390,6 +2567,28 @@ async function walkNode(
   // the instance's SlotNode and may also clone the same subtree on bbox
   // mismatch; mutating shared refs (e.g. assigning Figma node ids) during one
   // render would corrupt the other.
+  // HModal `#description` slot → Header `↳ Description` rich-text override.
+  // The Header description TEXT cpd is normally fed by the `description` prop;
+  // when rich content is passed via the slot instead, thread its captured
+  // richText (segments) onto the Header so the link/bold styling lands in the
+  // header rather than as standalone body nodes. We locate the rendered
+  // paragraph by matching the slot's plain text against the already-walked
+  // subtree (the slot's `.el` is unavailable on a fresh slot call). Computed
+  // before the default-slot capture so the same node is excluded from the body.
+  let descriptionNode: FigmaExportNode | undefined
+  if (mapping && resolved && resolved.name === 'HModal') {
+    const descText = extractNamedSlotPlainText(resolved.instance, 'description')
+    if (descText) {
+      descriptionNode = findOwnTextNode(node, descText)
+      if (descriptionNode) {
+        const segments = collectNodeTextSegments(descriptionNode)
+        if (segments && segments.length > 0) {
+          attachHeaderRichTextOverride(node, '↳ Description', segments)
+        }
+      }
+    }
+  }
+
   if (mapping && resolved && mapping.slotOverrides) {
     const slotContentMappings = findSlotContentMappings(resolved.name)
     if (slotContentMappings.length > 0) {
@@ -2399,7 +2598,12 @@ async function walkNode(
       // and `default()` returns vnodes in template order).
       for (const slotEl of slotEls) {
         const slotNode = opts._elNodeMap?.get(slotEl)
-        if (slotNode) slotChildren.push(slotNode)
+        if (!slotNode) continue
+        // The `#description` slot can surface in this consumer-ctx set too —
+        // it's routed to the Header description above, so keep it out of the
+        // body Slot to avoid rendering it twice.
+        if (slotNode === descriptionNode) continue
+        slotChildren.push(slotNode)
       }
       // Menu Container (HSelectOptions / HDropdownOptions / HDropdown) renders
       // its rows internally from `options[]` (a prop, not a user-authored
@@ -2573,7 +2777,7 @@ export async function measureLines(
   }
 
   buckets.sort((a, b) => a.rect.top - b.rect.top)
-  return buckets.map(b => {
+  return buckets.filter(bucketHasRenderableContent).map(b => {
     // Sort items left-to-right within the bucket so the rendered order
     // matches document inline-flow order.
     const sortedItems = [...b.items].sort((a, c) => a.rect.left - c.rect.left)
@@ -2597,6 +2801,21 @@ export async function measureLines(
         },
       } as TextLineItem)),
     }
+  })
+}
+
+/**
+ * A line bucket is renderable when it has at least one inline item or one text
+ * item carrying a non-whitespace glyph. Wrapped list items (and other
+ * marker/whitespace artifacts) can produce a leading line box whose only item
+ * is empty/whitespace text — emitting it as a `lines` entry makes the renderer
+ * create a phantom empty TextNode at the top of the paragraph, pushing the
+ * real content down and misaligning the block. Drop those buckets here.
+ */
+function bucketHasRenderableContent(b: LineBucket): boolean {
+  return b.items.some(({ item }) => {
+    if (item.kind !== 'text') return true
+    return item.segments.some(s => s.text.trim().length > 0)
   })
 }
 
