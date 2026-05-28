@@ -286,6 +286,27 @@ export type MappingHint = {
    * `ComponentMapEntry.suppressTokens`.
    */
   suppressTokens?: boolean
+  /**
+   * After the smart instance is created and prepared, walk its nested
+   * descendants by `layerName` and apply `layoutSizingHorizontal: FILL`
+   * (axis: 'horizontal') or `layoutSizingVertical: FILL` (axis: 'vertical')
+   * to each one. Used by HTabs with `fillWidth=true`: the outer Tabs/Horizontal
+   * cpd has no `Fill?` toggle, so distributing N tabs across the captured
+   * Tabs width has to happen at autolayout-fit time on the nested instances.
+   * Honoured iff the resolved nested instance's parent has compatible
+   * autolayout — same guards as `applyInstanceLayoutFit`.
+   */
+  nestedChildFill?: { layerName: string; axis: 'horizontal' | 'vertical' }
+  /**
+   * Min/max width or height constraints to apply to the smart instance via
+   * Figma's autolayout `minWidth` / `maxWidth` / `minHeight` / `maxHeight`
+   * properties. Used by HTabs to honour Vue's `minWidth` / `maxWidth` props —
+   * a vertical Tabs container kept at the master's intrinsic 248px should
+   * clamp between user-provided bounds when those props are set. Applied
+   * after `instanceSize` so explicit constraints win over the captured-rect
+   * default.
+   */
+  instanceConstraints?: { minW?: number; maxW?: number; minH?: number; maxH?: number }
 }
 
 /**
