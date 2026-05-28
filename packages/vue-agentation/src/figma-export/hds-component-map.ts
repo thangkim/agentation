@@ -113,6 +113,16 @@ export type ComponentMapEntry = {
    *   aspect lock + tag's pill radius both break under FILL).
    */
   stretchPolicy?: 'auto' | 'never' | 'fill'
+  /**
+   * When true, skip the `bindTokens` step entirely on the smart instance.
+   * Use for components whose Figma master owns its visible chrome on
+   * INNER layers (not the outer frame the captured tokens would target).
+   * The published Divider master is the canonical example: its visible
+   * 1px line is an inner Rectangle with its own bound color; applying
+   * the captured `border-color` token to the outer Frame paints a stroke
+   * on the wrong layer and produces a doubled / mis-coloured render.
+   */
+  suppressTokens?: boolean
   notes?: string
 }
 
@@ -1122,6 +1132,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'variant', vueProp: 'orientation', figmaProperty: 'Orientation', values: ORIENTATION_VALUES },
       { kind: 'variant', vueProp: 'compact', figmaProperty: 'Compact?', values: BOOL_VARIANT_VALUES },
     ],
+    suppressTokens: true,
+    notes: 'Divider master owns its visible 1px line on an INNER Rectangle with its own bound color. Vue `<hr>` carries `border-gray-300` which captures as a `border-color: Light/Gray/300` token on the FigmaExportNode; binding that to the outer Frame paints a stroke on the wrong layer (doubled or mis-coloured render). `suppressTokens` skips token binding entirely on this instance — the master\'s authored color is correct.',
   },
 
   {
@@ -1840,7 +1852,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     defaultVariant: { Orientation: 'Horizontal', 'Compact?': 'False' },
     propMap: [],
     stretchPolicy: 'fill',
-    notes: 'Per phase-05-audit/HDropdownOptionDivider.md (2026-05-26). Re-pointed from the shared Dropdown / Option key (c932e01d…) to the published Divider component (f207e4bb…) — the same COMPONENT_SET HDivider uses. Locked to Horizontal + Compact?=False; the Compact? variant on the Divider master shortens it for inline use, but in a dropdown the divider should span the full menu width. `stretchPolicy: fill` enforces that span at the autolayout level. Vue surface is a single object prop (`option: { type: "divider", key }`) with no addressable visual signal.',
+    suppressTokens: true,
+    notes: 'Per phase-05-audit/HDropdownOptionDivider.md (2026-05-26). Re-pointed from the shared Dropdown / Option key (c932e01d…) to the published Divider component (f207e4bb…) — the same COMPONENT_SET HDivider uses. Locked to Horizontal + Compact?=False; the Compact? variant on the Divider master shortens it for inline use, but in a dropdown the divider should span the full menu width. `stretchPolicy: fill` enforces that span at the autolayout level. `suppressTokens` matches HDivider: the Vue `<hr class="border-gray-300">` captures a `border-color` token that would paint a stroke on the wrong layer (the master owns its visible line on an inner Rectangle). Vue surface is a single object prop (`option: { type: "divider", key }`) with no addressable visual signal.',
   },
 ]
 
@@ -1992,6 +2005,7 @@ export function findRegisteredMapping(
       unmappedProps: Object.keys(props).filter((p) => !isGloballySilent(p)),
     }
     if (entry.stretchPolicy) hint.stretchPolicy = entry.stretchPolicy
+    if (entry.suppressTokens) hint.suppressTokens = true
     return hint
   }
 
@@ -2019,6 +2033,7 @@ export function findRegisteredMapping(
       instanceSize: { w: px, h: px },
     }
     if (entry.stretchPolicy) hint.stretchPolicy = entry.stretchPolicy
+    if (entry.suppressTokens) hint.suppressTokens = true
     return hint
   }
 
@@ -2219,6 +2234,7 @@ export function findRegisteredMapping(
     hint.imageFill = props._imageFill
   }
   if (entry.stretchPolicy) hint.stretchPolicy = entry.stretchPolicy
+  if (entry.suppressTokens) hint.suppressTokens = true
   return hint
 }
 
