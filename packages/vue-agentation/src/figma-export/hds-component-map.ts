@@ -680,7 +680,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       },
     },
     silentProps: ['name', 'value', 'required'],
-    notes: 'Indeterminate state is DOM-only on Vue HCheckbox — walker synthesises _isIndeterminate from input.indeterminate / aria-checked. Per phase-05-audit/HCheckbox.md (2026-05-26).',
+    suppressTokens: true,
+    notes: 'Indeterminate state is DOM-only on Vue HCheckbox — walker synthesises _isIndeterminate from input.indeterminate / aria-checked. Per phase-05-audit/HCheckbox.md (2026-05-26). `suppressTokens`: the captured `<label>`/`<input>` wrapper carries text-color and border-color tokens that target the outer frame; the Figma master\'s chrome (box, checkmark, label spacing) lives on inner layers with their own bound colors. Outer-frame token application produced double-painted strokes and mis-tinted labels.',
   },
 
   {
@@ -704,7 +705,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       },
     },
     silentProps: ['value'],
-    notes: 'Per phase-05-audit/HRadio.md (2026-05-26). `_isChecked` is a Task 5.2 walker synthetic — until it lands, smart-instanced radios all render as unchecked.',
+    suppressTokens: true,
+    notes: 'Per phase-05-audit/HRadio.md (2026-05-26). `_isChecked` is a Task 5.2 walker synthetic — until it lands, smart-instanced radios all render as unchecked. `suppressTokens`: same reasoning as HCheckbox/HSwitch — radio chrome (circle + dot + label) lives on inner layers with their own bound colors; captured outer-frame tokens mis-paint.',
   },
 
   {
@@ -720,7 +722,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'text', vueProp: 'label', figmaSlot: 'Label' },
     ],
     silentProps: ['name', 'value', 'required'],
-    notes: 'Per phase-05-audit/HSwitch.md (2026-05-26). Bottom Helper Text + hasInfo? Figma cpds have no Vue counterpart — defaults are False, matching Vue render.',
+    suppressTokens: true,
+    notes: 'Per phase-05-audit/HSwitch.md (2026-05-26). Bottom Helper Text + hasInfo? Figma cpds have no Vue counterpart — defaults are False, matching Vue render. `suppressTokens`: the captured wrapper carries text-color and surface-color tokens that target the outer frame; the master\'s track + thumb + label live on inner layers with their own bound colors, and applying the outer tokens overrode every internal paint (user-reported regression — switch chrome appeared fully tinted).',
   },
 
   {
@@ -1767,9 +1770,14 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     notes: 'Per phase-05-audit/HSegmentedControl.md (2026-05-26); per-segment threading re-drilled 2026-05-27 on COMPONENT_SET 26725:183604. Outer cpd is just `No. Segments` VARIANT. Per-segment items are nested INSTANCEs `#1 Item` … `#6 Item` (position-from-start, now consistently named), each exposing Label/hasLeftIcon?/↳ Icon/State/Size — threaded via `_segmentItems` + nested-array-payload. Active segment = items[i].value === modelValue → State=Selected. Parent `size` ("sm"/"md") propagates to every segment Size variant. The Figma source has a stray "No. Segments6" duplicate at the 6 slot; the value translator only emits canonical "2".."6".',
   },
 
-  // HTabs (Horizontal) — tabs.length drives No. Tabs via _tabCount synthetic.
-  // Per-tab items are nested INSTANCEs (likely Tab component) with their own
-  // cpd — Task 5.8 per-item array iteration threads label/icon/active state.
+  // HTabs (Horizontal) — tabs.length drives No. Tabs via _tabCount; per-tab
+  // payload via _tabItems threads label / icon / state / disabled onto the
+  // nested Tab instances (all named "Tab", disambiguated by index 0..N-1).
+  // MCP-verified 2026-05-28: Tab COMPONENT_SET 20589:262772 cpd is
+  //   Label#20851:0 (TEXT), hasIcon?#26797:78 (BOOLEAN),
+  //   ↳ Icon#26797:83 (INSTANCE_SWAP), hasInfo?/hasBadge?/isOverflow? (no Vue
+  //   counterpart — left at master defaults), State / Size / Orientation /
+  //   isDisabled? VARIANTs.
   {
     vueName: 'HTabs',
     figmaKey: 'f4feb4b9fc5a19b22fe5465c6af9192e28fe3cb3',
@@ -1777,6 +1785,7 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     mappingMode: 'full',
     propMap: [
       { kind: 'variant', vueProp: '_tabCount', figmaProperty: 'No. Tabs', values: { '2': '2', '3': '3', '4': '4', '5': '5', '6': '6', '7': '7', '8': '8', '9': '9', '10': '10' } },
+      { kind: 'nested-array-payload', vueProp: '_tabItems', nestedLayerName: 'Tab', maxIndex: 10 },
     ],
     syntheticProps: {
       _tabCount: {
@@ -1784,15 +1793,18 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
         sourceProps: ['tabs'],
         description: 'Visible tab count, clamped to [2, 10] for Horizontal orientation. Task 5.2 walker compute (orientation-specific clamp shared with Vertical).',
       },
+      _tabItems: {
+        source: 'tabs[i] → { Label, hasIcon?/↳ Icon, State (Selected when id===selected), isDisabled? }',
+        sourceProps: ['tabs', 'selected'],
+        description: 'Per-tab payload for nested-array-payload. tabs[i].label → Label TEXT; tabs[i].icon → hasIcon?=true + ↳ Icon swap; selected===tabs[i].id → State=Selected; tabs[i].disabled → isDisabled?=True. Walker normalises HTabs.modelValue or v-model:selected on the way in.',
+      },
     },
-    silentProps: ['fillWidth', 'maxWidth', 'minWidth'],
-    deferredProps: {
-      selected: 'Task 5.8 + 5.2. Active-tab styling: walker matches tabs[i].id against selected to identify the active tab, then sets that nested tab instance to its Selected state variant.',
-    },
-    notes: 'Per phase-05-audit/HTabs.md (2026-05-26) + MCP refresh 2026-05-26 (variant 26823:247402 drilled fresh — cpd is just `noTabs` VARIANT). Promoted from default-instance to drive No. Tabs via _tabCount synthetic. Horizontal orientation — count caps at 10 and floors at 2. Per-tab items are nested INSTANCEs of the published `Tab` component (NOT baked text) — each `#N Tab` is addressable via setProperties on the nested Tab Label TEXT cpd. Per-item label/icon/active-state threading is Task 5.8 per-item array iteration work (tabs[].label/icon/disabled threaded into matching nested instance).',
+    notes: 'Per phase-05-audit/HTabs.md (2026-05-26) + MCP refresh 2026-05-28 (Tab COMPONENT_SET 20589:262772 cpd drilled fresh). Horizontal orientation — count caps at 10 and floors at 2. Per-tab items are nested INSTANCEs all named "Tab" — disambiguated by index in the nested-array-payload primitive. `stretchPolicy: fill` because HTabs is a layout-block element (renders as a flex column wrapper that naturally spans its parent\'s width); in an autolayout parent it fills the counter-axis, outside autolayout the walker also emits `instanceSize.w` from the captured rect (via CAPTURE_WIDTH_FIGMA_KEYS). `fillWidth=true` adds `nestedChildFill: { layerName: "Tab", axis: "horizontal" }` so the plugin distributes the N tabs across the Tabs width after creation. `minWidth` / `maxWidth` props thread through as Figma autolayout constraints via `instanceConstraints`.',
+    stretchPolicy: 'fill',
   },
 
   // HTabs (Vertical) — same shape as Horizontal but caps at 15 and floors at 1.
+  // Tab nested-instance cpd is shared with the Horizontal variant.
   {
     vueName: 'HTabs',
     figmaKey: 'b3cfeb3cf061d06df5bdcf512814b16a0c2b4adf',
@@ -1800,6 +1812,7 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     mappingMode: 'full',
     propMap: [
       { kind: 'variant', vueProp: '_tabCount', figmaProperty: 'No. Tabs', values: { '1': '1', '2': '2', '3': '3', '4': '4', '5': '5', '6': '6', '7': '7', '8': '8', '9': '9', '10': '10', '11': '11', '12': '12', '13': '13', '14': '14', '15': '15' } },
+      { kind: 'nested-array-payload', vueProp: '_tabItems', nestedLayerName: 'Tab', maxIndex: 15 },
     ],
     syntheticProps: {
       _tabCount: {
@@ -1807,12 +1820,14 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
         sourceProps: ['tabs'],
         description: 'Visible tab count, clamped to [1, 15] for Vertical orientation. Shared synthetic with Horizontal entry; walker picks bounds based on orientation prop.',
       },
+      _tabItems: {
+        source: 'tabs[i] → { Label, hasIcon?/↳ Icon, State (Selected when id===selected), isDisabled? }',
+        sourceProps: ['tabs', 'selected'],
+        description: 'Same per-tab payload as Horizontal — walker computes once based on orientation, both entries consume.',
+      },
     },
-    silentProps: ['fillWidth', 'maxWidth', 'minWidth'],
-    deferredProps: {
-      selected: 'Task 5.8 + 5.2. Same shape as Horizontal — walker matches tabs[i].id against selected.',
-    },
-    notes: 'Per phase-05-audit/HTabs.md (2026-05-26). Vertical orientation — same shape as Horizontal but No. Tabs caps at 15 and starts at 1. Per-tab items are nested INSTANCEs — per-item label/icon/active-state threading is Task 5.8 per-item array iteration work.',
+    silentProps: ['fillWidth'],
+    notes: 'Per phase-05-audit/HTabs.md (2026-05-26) + MCP refresh 2026-05-28. Vertical orientation — same Tab cpd as Horizontal, count caps at 15 and starts at 1. `fillWidth` is silent for Vertical (the master already lays each tab out at the same counter-axis width). No `stretchPolicy: fill` — vertical Tabs should NOT auto-fill the parent\'s counter-axis. Instead, the walker emits `instanceSize.w` from the captured browser rect (via CAPTURE_WIDTH_FIGMA_KEYS) so the Figma instance matches the developer\'s actual container width instead of the master\'s baked 248px. `minWidth` / `maxWidth` Vue props clamp that via `instanceConstraints`.',
   },
 
   // HDropdownOptionGroup — group-header row inside an HDropdown. Pulls
@@ -2232,6 +2247,24 @@ export function findRegisteredMapping(
   // Type=Image (applier hook lands in Task 5.2.G).
   if (entry.vueName === 'HAvatar' && typeof props._imageFill === 'string' && props._imageFill.length > 0) {
     hint.imageFill = props._imageFill
+  }
+  // HTabs non-cpd payload: `fillWidth=true` on a Horizontal HTabs distributes
+  // the nested Tab instances across the parent's width. The Tabs/Horizontal
+  // master has no Fill? variant so this has to happen at autolayout-fit time
+  // on the nested instances — surfaced as `nestedChildFill` for the plugin.
+  if (entry.vueName === 'HTabs' && props._tabsFillHorizontal === true) {
+    hint.nestedChildFill = { layerName: 'Tab', axis: 'horizontal' }
+  }
+  // HTabs min/max width — Vue props are numbers in px. Apply as Figma
+  // autolayout constraints on the smart instance; both orientations consume.
+  if (entry.vueName === 'HTabs') {
+    const minW = typeof props.minWidth === 'number' && props.minWidth > 0 ? props.minWidth : undefined
+    const maxW = typeof props.maxWidth === 'number' && props.maxWidth > 0 ? props.maxWidth : undefined
+    if (minW !== undefined || maxW !== undefined) {
+      hint.instanceConstraints = {}
+      if (minW !== undefined) hint.instanceConstraints.minW = minW
+      if (maxW !== undefined) hint.instanceConstraints.maxW = maxW
+    }
   }
   if (entry.stretchPolicy) hint.stretchPolicy = entry.stretchPolicy
   if (entry.suppressTokens) hint.suppressTokens = true
