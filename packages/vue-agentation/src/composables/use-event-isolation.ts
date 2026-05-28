@@ -32,13 +32,29 @@ export function useEventIsolation(_options: {
   isDrawMode: Ref<boolean>
   isMeasurementMode: Ref<boolean>
 }) {
-  /** Toolbar + popups + markers — UI chrome that should never trigger HDS dismiss */
+  /** All agentation chrome that should never trigger HDS dismiss. Mirrors the
+   *  bail list in use-overlay-interaction's click handler so any element
+   *  agentation treats as "its own UI" also skips HDS DismissibleLayer's
+   *  capture-phase pointerdown check.
+   *
+   *  Notably includes the targeting shield (catches every pointerdown while a
+   *  targeting mode is active) and [data-agentation-root] (covers teleported
+   *  chrome like the inspect spec card, toasts, context menu) — without
+   *  those, clicking the inspect card while a popover is open would dismiss
+   *  the popover because HDS sees target = shield/card (outside the layer).
+   *
+   *  [data-feedback-toolbar] is intentionally omitted — measurement/design
+   *  overlays use pointerdown for guide creation and dragging. */
   function isToolbarElement(el: Element | null): boolean {
     if (!el) return false
     return !!(
       closestCrossingShadow(el, '[data-agentation-toolbar]') ||
       closestCrossingShadow(el, '[data-annotation-popup]') ||
-      closestCrossingShadow(el, '[data-annotation-marker]')
+      closestCrossingShadow(el, '[data-annotation-marker]') ||
+      closestCrossingShadow(el, '[data-agentation-shield]') ||
+      closestCrossingShadow(el, '[data-agentation-root]') ||
+      closestCrossingShadow(el, '[data-control-panel-dropdown]') ||
+      closestCrossingShadow(el, '[data-agentation-context-menu]')
     )
   }
 

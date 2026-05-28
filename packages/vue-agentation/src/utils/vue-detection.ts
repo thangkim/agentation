@@ -111,6 +111,24 @@ const DEFAULT_SKIP_PATTERNS: RegExp[] = [
   /^_/,                       // Internal components starting with _
 ]
 
+/**
+ * Single source of truth for "is this name a framework/internal component
+ * that should never surface to a user-facing chain". Mirrors the filter the
+ * chain walker applies in `filtered` mode (skip lists + minified-name guard
+ * + `index`-from-index.vue + `_`-prefixed internals). Exported so peers like
+ * `handoff/component-detection.ts` keep their own walks in sync without
+ * duplicating these lists.
+ */
+export function isFrameworkInternalName(name: string | null | undefined): boolean {
+  if (!name) return true
+  if (name === 'index') return true
+  if (name.startsWith('_')) return true
+  if (isMinifiedName(name)) return true
+  if (DEFAULT_SKIP_EXACT.has(name)) return true
+  if (DEFAULT_SKIP_PATTERNS.some((re) => re.test(name))) return true
+  return false
+}
+
 const DEFAULT_USER_PATTERNS: RegExp[] = [
   /Page$/,
   /View$/,
@@ -534,14 +552,33 @@ function getInstanceRootEl(
   hintEl?: HTMLElement | null,
 ): HTMLElement | null {
   if (!instance) return null
-  // 1. DOM walk — most reliable. Returns the exact element Vue tagged with
-  //    this instance.
+  // 1. DOM walk — most reliable. Vue sets `__vueParentComponent` on EVERY
+  //    element a component renders, all pointing to the same instance. So
+  //    walking up from a click target inside HCollapsibleSection's template
+  //    finds matches at the click target, its parents, … all the way up to
+  //    the section's rendered root. We want the OUTERMOST match — the
+  //    actual component root — not the innermost (the click target itself,
+  //    which would re-lock on the button instead of the section).
+  //
+  //    Walk up until either (a) we leave the body, or (b) we hit an element
+  //    whose `__vueParentComponent` is a DIFFERENT instance (the parent
+  //    component's territory). The last matching element on the way is the
+  //    outermost.
   if (hintEl) {
     let current: HTMLElement | null = hintEl
+    let lastMatch: HTMLElement | null = null
     while (current && current !== document.body) {
-      if ((current as any).__vueParentComponent === instance) return current
+      const owner = (current as any).__vueParentComponent
+      if (owner === instance) {
+        lastMatch = current
+      } else if (owner && lastMatch) {
+        // Crossed into another component's territory — lastMatch is the
+        // outermost element owned by `instance`.
+        return lastMatch
+      }
       current = current.parentElement
     }
+    if (lastMatch) return lastMatch
   }
   // 2. Single-root template: vnode.el IS the rendered root.
   const vnodeEl = instance.vnode?.el

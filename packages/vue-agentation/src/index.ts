@@ -208,6 +208,27 @@ export { getElementContext } from './handoff/element-context'
 export type { GetElementContextOptions } from './handoff/element-context'
 
 // =============================================================================
+// Figma export — packet contract travelling from source pipeline to plugin
+// =============================================================================
+
+export {
+  FIGMA_EXPORT_LIMITS,
+  validateFigmaExportPacket,
+  HDS_ICON_LIBRARY,
+  HDS_ICON_NAME_ALIASES,
+} from './figma-export'
+export type {
+  FigmaExportPacket,
+  FigmaExportNode,
+  ComputedStyles as FigmaExportComputedStyles,
+  BoxSides as FigmaExportBoxSides,
+  TokenRef as FigmaExportTokenRef,
+  MappingHint as FigmaExportMappingHint,
+  SlotOverride as FigmaExportSlotOverride,
+  FigmaExportValidationResult,
+} from './figma-export'
+
+// =============================================================================
 // Adapter API (Phase 03A — Cloudflare D1 + Pages Functions)
 // =============================================================================
 
@@ -228,6 +249,15 @@ export type {
 } from './composables/use-annotation-context'
 export { useFeedbackPolling } from './composables/use-feedback-polling'
 export { useAuthReplay } from './composables/use-auth-replay'
+
+// Figma export — copy DOM subtrees as FigmaExportPackets for paste into the
+// Holistics Design Figma plugin.
+export { useFigmaExport } from './composables/use-figma-export'
+export type {
+  FigmaExportPreferences,
+  UseFigmaExportOptions,
+  UseFigmaExportReturn,
+} from './composables/use-figma-export'
 
 // Components (Phase 03B — production feedback)
 export { default as FeedbackOverlay } from './components/feedback/FeedbackOverlay.vue'
