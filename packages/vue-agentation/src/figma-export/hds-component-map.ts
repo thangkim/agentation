@@ -732,6 +732,12 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     mappingMode: 'full',
     defaultVariant: { State: 'Default', 'hasTag?': 'False' },
     propMap: [
+      // Placeholder is the Figma `Value` slot's content when the input is in
+      // its Default (empty) state — write it first, then let modelValue
+      // overwrite when the consumer has actual content. The text mapping
+      // skips empty / undefined values, so placeholder stays through when
+      // modelValue is absent.
+      { kind: 'text', vueProp: 'placeholder', figmaSlot: 'Value' },
       { kind: 'text', vueProp: 'modelValue', figmaSlot: 'Value' },
       { kind: 'boolean-presence', vueProp: 'iconLeft', figmaSlot: 'Icon Left?' },
       { kind: 'icon-swap', vueProp: 'iconLeft', figmaSlot: '↳ Icon Left', iconLibraryKeyByName: HDS_ICON_LIBRARY },
@@ -741,11 +747,22 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'text', vueProp: 'topText', figmaSlot: '↳ Top Helper Text' },
       { kind: 'boolean-presence', vueProp: 'bottomText', figmaSlot: 'Bottom Helper Text' },
       { kind: 'text', vueProp: 'bottomText', figmaSlot: '↳ Bottom Helper Text' },
+      // State order matters — later presence mappings overwrite earlier ones
+      // when both fire. Inputted (walker-synthetic, non-empty modelValue)
+      // sits first so Error / Disabled still win when also set.
+      { kind: 'presence', vueProp: '_isInputted', figmaProperty: 'State', trueValue: 'Inputted', falseValue: 'Default' },
       { kind: 'presence', vueProp: 'isInvalid', figmaProperty: 'State', trueValue: 'Error', falseValue: 'Default' },
       { kind: 'presence', vueProp: 'disabled', figmaProperty: 'State', trueValue: 'Disabled', falseValue: 'Default' },
     ],
+    syntheticProps: {
+      _isInputted: {
+        source: 'modelValue (non-empty after String() coercion)',
+        sourceProps: ['modelValue'],
+        description: 'True iff modelValue is a defined non-empty scalar — flips the State variant to Inputted so the Figma master renders the entered-value styling instead of the Default placeholder. Empty string explicitly does NOT trigger Inputted (it\'s the natural "no input yet" form, even though Vue\'s bare-boolean idiom treats empty string as present elsewhere).',
+      },
+    },
     silentProps: ['id', 'containerClass'],
-    notes: 'Per phase-05-audit/HTextInput.md (2026-05-26). Reference-shape full coverage. hasTag?=True is driven by the HTagInput alias entry; HTextInput itself locks at False.',
+    notes: 'Per phase-05-audit/HTextInput.md (2026-05-26). Reference-shape full coverage. hasTag?=True is driven by the HTagInput alias entry; HTextInput itself locks at False. `placeholder` writes to the `Value` slot first; `modelValue` overrides when the consumer has actual content — gives the Figma master\'s Default-state placeholder rendering when no value is set, real text otherwise. When modelValue is non-empty the walker also emits `_isInputted` which flips State=Inputted (still overridden by Error / Disabled when applicable).',
   },
 
   {
@@ -754,6 +771,9 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     mappingMode: 'full',
     defaultVariant: { State: 'Default', 'hasTag?': 'False' },
     propMap: [
+      // Same placeholder → modelValue ordering and Inputted state logic as
+      // HTextInput; see that entry for the full rationale.
+      { kind: 'text', vueProp: 'placeholder', figmaSlot: 'Value' },
       { kind: 'text', vueProp: 'modelValue', figmaSlot: 'Value' },
       { kind: 'boolean-presence', vueProp: 'iconLeft', figmaSlot: 'Icon Left?' },
       { kind: 'icon-swap', vueProp: 'iconLeft', figmaSlot: '↳ Icon Left', iconLibraryKeyByName: HDS_ICON_LIBRARY },
@@ -763,11 +783,19 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
       { kind: 'text', vueProp: 'topText', figmaSlot: '↳ Top Helper Text' },
       { kind: 'boolean-presence', vueProp: 'bottomText', figmaSlot: 'Bottom Helper Text' },
       { kind: 'text', vueProp: 'bottomText', figmaSlot: '↳ Bottom Helper Text' },
+      { kind: 'presence', vueProp: '_isInputted', figmaProperty: 'State', trueValue: 'Inputted', falseValue: 'Default' },
       { kind: 'presence', vueProp: 'isInvalid', figmaProperty: 'State', trueValue: 'Error', falseValue: 'Default' },
       { kind: 'presence', vueProp: 'disabled', figmaProperty: 'State', trueValue: 'Disabled', falseValue: 'Default' },
     ],
+    syntheticProps: {
+      _isInputted: {
+        source: 'modelValue (non-empty after String() coercion)',
+        sourceProps: ['modelValue'],
+        description: 'See HTextInput entry — same synthesis. Flips State=Inputted when modelValue has content.',
+      },
+    },
     silentProps: ['id', 'containerClass'],
-    notes: 'Per phase-05-audit/HTextArea.md (2026-05-26). Identical Vue surface + Figma cpd to HTextInput — see that audit for full breakdown. Only difference is the rendered HTML element (`<textarea>` vs `<input>`).',
+    notes: 'Per phase-05-audit/HTextArea.md (2026-05-26). Identical Vue surface + Figma cpd to HTextInput — see that audit for full breakdown. Only difference is the rendered HTML element (`<textarea>` vs `<input>`). Placeholder / modelValue / Inputted state behave identically.',
   },
 
   // HField — form-field layout wrapper. Promoted from fallback-only per
