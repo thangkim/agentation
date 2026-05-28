@@ -112,7 +112,7 @@ export type ComponentMapEntry = {
    *   autolayout — stretching them produces visible distortion (the icon's
    *   aspect lock + tag's pill radius both break under FILL).
    */
-  stretchPolicy?: 'auto' | 'never'
+  stretchPolicy?: 'auto' | 'never' | 'fill'
   notes?: string
 }
 
@@ -1554,7 +1554,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     deferredProps: {
       withDivider: 'SelectOption field (Select/types.d.ts: `withDivider?: boolean — render a divider at the top of this option`). Resolution: walker injects a sibling HDivider before the option when true (Task 5.5.B sibling emission), OR HDS adds `withDivider?` cpd on Option master.',
     },
-    notes: 'Per phase-05-audit/HSelectOption.md (2026-05-26). Per-option render inside HSelectOptions. Walker enriches _state/_isChecked/_checkable/_isAccordionParent/_hasSubmenu (Task 5.2 compute). Shortcut threading uses nested-text on layerName="Shortcut" (HShortcut INSTANCE at depth 1+). withDivider is a SelectOption field awaiting walker work. tooltip is a runtime-only hover affordance (silent). Figma exposes `Icon Right?` + `↳ Icon Right` swap cpd but SelectOption interface has no `iconRight` field (Figma-side cpd with no Vue counterpart — designers toggle manually in Figma).',
+    stretchPolicy: 'fill',
+    notes: 'Per phase-05-audit/HSelectOption.md (2026-05-26). Per-option render inside HSelectOptions. Walker enriches _state/_isChecked/_checkable/_isAccordionParent/_hasSubmenu (Task 5.2 compute). Shortcut threading uses nested-text on layerName="Shortcut" (HShortcut INSTANCE at depth 1+). withDivider is a SelectOption field awaiting walker work. tooltip is a runtime-only hover affordance (silent). Figma exposes `Icon Right?` + `↳ Icon Right` swap cpd but SelectOption interface has no `iconRight` field (Figma-side cpd with no Vue counterpart — designers toggle manually in Figma). `stretchPolicy: fill` so the option row spans the Menu Container width — the auto heuristic misses because the Figma master padding differs from the captured `p-1`.',
   },
 
   // HDropdownOptionDefault — per-option HDropdown row rendered inside
@@ -1621,7 +1622,8 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     deferredProps: {
       children: 'Task 8.6 / 5.8 per-item array iteration. Walker emits a nested Menu Container as a secondary Figma frame when option.children?.length > 0 (submenu rendering).',
     },
-    notes: 'Per-option render inside HDropdownOptions / HDropdown. cpd drilled via use_figma on COMPONENT_SET 12096:131134 (2026-05-26). Walker enriches _state, _hasChildren, and _icon1/_icon2/_icon3 (normalises the IconName | IconName[] union into three positions). Shortcut text threads through a nested HShortcut INSTANCE via `nested-text` on layerName="Shortcut". Figma exposes `Icon Right?` + `↳ Icon Right` swap cpd but DropdownOption interface has no iconRight field — designers toggle manually in Figma. tooltip is runtime-only hover affordance (silent).',
+    stretchPolicy: 'fill',
+    notes: 'Per-option render inside HDropdownOptions / HDropdown. cpd drilled via use_figma on COMPONENT_SET 12096:131134 (2026-05-26). Walker enriches _state, _hasChildren, and _icon1/_icon2/_icon3 (normalises the IconName | IconName[] union into three positions). Shortcut text threads through a nested HShortcut INSTANCE via `nested-text` on layerName="Shortcut". Figma exposes `Icon Right?` + `↳ Icon Right` swap cpd but DropdownOption interface has no iconRight field — designers toggle manually in Figma. tooltip is runtime-only hover affordance (silent). `stretchPolicy: fill` so the option row spans the Menu Container width.',
   },
 
   // TreeNode — Figma's "Tree" COMPONENT_SET is actually a single-row template
@@ -1811,7 +1813,7 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     figmaKey: '8723e38240d094541d9e1b3fed94a2c6dc610b50',
     mappingMode: 'full',
     propMap: [
-      { kind: 'text', vueProp: '_groupLabel', figmaSlot: 'groupLabel' },
+      { kind: 'text', vueProp: '_groupLabel', figmaSlot: 'Group Label' },
     ],
     syntheticProps: {
       _groupLabel: {
@@ -1823,20 +1825,22 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     deferredProps: {
       'option.icons': 'HDS follow-up: Dropdown / Group master has no icon swap cpd today. Add ↳ Icon Left INSTANCE_SWAP if/when needed.',
     },
-    notes: 'Per phase-05-audit/HDropdownOptionGroup.md (2026-05-26). Re-pointed from the shared Dropdown / Option key (c932e01d…) to the dedicated Dropdown / Group component (8723e38…) — the prior key was inherited from a pre-publish placeholder. Children of the group render as sibling option VNodes via walker recursion, not as nested instances of the Group.',
+    stretchPolicy: 'fill',
+    notes: 'Per phase-05-audit/HDropdownOptionGroup.md (2026-05-26). Re-pointed from the shared Dropdown / Option key (c932e01d…) to the dedicated Dropdown / Group component (8723e38…) — the prior key was inherited from a pre-publish placeholder. Children of the group render as sibling option VNodes via walker recursion, not as nested instances of the Group. figmaSlot for the label text is `Group Label` (verified user-reported; the previous `groupLabel` camelCase was a guess that didn\'t match the master). `stretchPolicy: fill` so the group header spans the Menu Container width.',
   },
 
   // HDropdownOptionDivider — visual separator row inside an HDropdown.
   // figmaKey re-pointed from the placeholder Dropdown / Option key (c932e01d…)
   // to the published Divider component (f207e4bb…) — same COMPONENT_SET HDivider uses.
-  // Locked to Horizontal + Compact?=True for dropdown-row use.
+  // Locked to Horizontal + Compact?=False so the divider spans the menu width.
   {
     vueName: 'HDropdownOptionDivider',
     figmaKey: 'f207e4bb1630720aa2f6f122c5ac320fbd4cafc0',
     mappingMode: 'full',
-    defaultVariant: { Orientation: 'Horizontal', 'Compact?': 'True' },
+    defaultVariant: { Orientation: 'Horizontal', 'Compact?': 'False' },
     propMap: [],
-    notes: 'Per phase-05-audit/HDropdownOptionDivider.md (2026-05-26). Re-pointed from the shared Dropdown / Option key (c932e01d…) to the published Divider component (f207e4bb…) — the same COMPONENT_SET HDivider uses. Locked to Horizontal + Compact?=True for dropdown-row use. Vue surface is a single object prop (`option: { type: "divider", key }`) with no addressable visual signal.',
+    stretchPolicy: 'fill',
+    notes: 'Per phase-05-audit/HDropdownOptionDivider.md (2026-05-26). Re-pointed from the shared Dropdown / Option key (c932e01d…) to the published Divider component (f207e4bb…) — the same COMPONENT_SET HDivider uses. Locked to Horizontal + Compact?=False; the Compact? variant on the Divider master shortens it for inline use, but in a dropdown the divider should span the full menu width. `stretchPolicy: fill` enforces that span at the autolayout level. Vue surface is a single object prop (`option: { type: "divider", key }`) with no addressable visual signal.',
   },
 ]
 

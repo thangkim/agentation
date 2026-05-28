@@ -264,12 +264,19 @@ export type MappingHint = {
   imageFill?: string
   /**
    * Phase 5 Task 5.6 — instance layout-fit policy carried through from the
-   * registry's `ComponentMapEntry.stretchPolicy`. `'never'` short-circuits
-   * the plugin's `applyInstanceLayoutFit` heuristic for intrinsically-sized
-   * leaves (HIcon / HBadge / HTag); omitted means `'auto'` (heuristic
-   * applies normally).
+   * registry's `ComponentMapEntry.stretchPolicy`. Omitted means `'auto'`.
+   * - `'auto'`  — heuristic decides per CSS signals (align-self, flex-grow,
+   *               block-in-column, counter-axis-match).
+   * - `'never'` — short-circuit the heuristic; instance keeps its intrinsic
+   *               size (HIcon / HBadge / HTag — chrome breaks under FILL).
+   * - `'fill'`  — always FILL the parent's counter-axis when the parent has
+   *               compatible autolayout. Used for menu rows
+   *               (HSelectOption / HDropdownOption*) where the CSS heuristic
+   *               misses because the Figma master's padding differs from the
+   *               captured browser padding, leaving `rect.w` and the parent's
+   *               inner counter-dim off by a few px past the match tolerance.
    */
-  stretchPolicy?: 'auto' | 'never'
+  stretchPolicy?: 'auto' | 'never' | 'fill'
 }
 
 /**
