@@ -875,31 +875,29 @@ describe('findRegisteredMapping — slot-content (Phase 0 round-2 SLOT refactor)
     })
   })
 
-  it('HSelectOptions / HDropdownOptions / HDropdown all map to the SAME Menu Container key', () => {
+  it('HSelectOptions / HDropdownOptions map to the SAME Menu Container key', () => {
     const menuKey = '4afd955772a2b5c5bdc01026d3fa8dc61b8f92ce'
     const selectOptions = findRegisteredMapping('HSelectOptions', { _defaultSlot: 'placeholder' })
     const dropdownOptions = findRegisteredMapping('HDropdownOptions', { _defaultSlot: 'placeholder' })
-    const dropdown = findRegisteredMapping('HDropdown', { _defaultSlot: 'placeholder', options: [] })
     expect(selectOptions?.figmaKey).toBe(menuKey)
     expect(dropdownOptions?.figmaKey).toBe(menuKey)
-    expect(dropdown?.figmaKey).toBe(menuKey)
-    // All three target the same SLOT identifier on Menu Container.
-    for (const hint of [selectOptions, dropdownOptions, dropdown]) {
+    for (const hint of [selectOptions, dropdownOptions]) {
       expect(hint?.slotOverrides?.['Content Slot#34529:73']).toMatchObject({
         type: 'slot-content', slotIdentifier: 'Content Slot#34529:73',
       })
     }
   })
 
-  it('Menu Container figmaKey is reachable via THREE distinct Vue names (deliberate fan-in)', () => {
-    // The Figma Menu Container has no direct Vue counterpart — by design.
-    // Three Vue components route to it: HSelectOptions / HDropdownOptions
-    // (real Vue components that appear in DOM when their parent is open) and
-    // HDropdown (the wrapper that synthesises the menu from its options prop).
+  it('HDropdown is passthrough — no mapping emitted (trigger child renders instead)', () => {
+    const hint = findRegisteredMapping('HDropdown', { options: [] })
+    expect(hint).toBeNull()
+  })
+
+  it('Menu Container figmaKey is reachable via TWO Vue names (HSelectOptions, HDropdownOptions)', () => {
     const menuKey = '4afd955772a2b5c5bdc01026d3fa8dc61b8f92ce'
     const entries = HDS_COMPONENT_MAP.filter(e => e.figmaKey === menuKey && e.mappingMode === 'full')
     const vueNames = entries.map(e => e.vueName).sort()
-    expect(vueNames).toEqual(['HDropdown', 'HDropdownOptions', 'HSelectOptions'])
+    expect(vueNames).toEqual(['HDropdownOptions', 'HSelectOptions'])
   })
 })
 
@@ -1214,8 +1212,10 @@ describe('Registry shape', () => {
   })
 
   it('Phase 0 round-2 round-trip: every new full entry resolves via findRegisteredMapping', () => {
+    // HDropdown intentionally omitted — it's `fallback-only` so the trigger
+    // child (default-slot element) renders instead of an empty Menu Container.
     const newFullEntries = [
-      'HSelectOptions', 'HDropdownOptions', 'HDropdown', 'HSelectOption',
+      'HSelectOptions', 'HDropdownOptions', 'HSelectOption',
       'HDropdownOptionDefault',
     ]
     for (const name of newFullEntries) {

@@ -215,6 +215,118 @@ function normalizeColorForComparison(color: string): string {
   return trimmed
 }
 
+// ---------------------------------------------------------------------------
+// Modern-color normalization for CSS strings with embedded <color>
+//
+// `getComputedStyle` resolves standalone color properties (color,
+// background-color, border-color, …) to rgb/rgba, but the CSS Color 4 spec
+// preserves the authored color notation when a <color> is embedded inside a
+// function value — box-shadow, filter: drop-shadow(), background-image
+// gradients, mask/border-image gradients, etc. Our downstream parsers only
+// handle rgb/hsl/hex/named colors, so an `oklch(...)` or `color(display-p3 …)`
+// in any of those strings silently falls back to opaque black.
+//
+// Hand the color back to the browser via canvas.fillStyle: the setter accepts
+// any CSS color value and the getter serializes it as rgb/rgba/hex — exactly
+// what the parsers want, and the browser owns the colorimetry instead of us
+// reimplementing OKLab → sRGB by hand.
+// ---------------------------------------------------------------------------
+
+// Color functions whose computed-value serialization is NOT pre-resolved to
+// rgb/rgba. The pattern locates them inside arbitrary CSS strings (gradient
+// interiors, shadow layers, drop-shadow arguments).
+const MODERN_COLOR_FN_RE =
+  /\b(?:oklch|oklab|lab|lch|hwb|color(?:-mix)?)\(/gi
+
+let __colorNormalizerCtx: CanvasRenderingContext2D | null | undefined
+function getColorNormalizerCtx(): CanvasRenderingContext2D | null {
+  if (__colorNormalizerCtx !== undefined) return __colorNormalizerCtx
+  if (typeof document === 'undefined') {
+    __colorNormalizerCtx = null
+    return null
+  }
+  try {
+    const canvas = document.createElement('canvas')
+    __colorNormalizerCtx = canvas.getContext('2d')
+  } catch {
+    __colorNormalizerCtx = null
+  }
+  return __colorNormalizerCtx ?? null
+}
+
+/**
+ * Hand a single CSS `<color>` token to the browser and read back the
+ * normalized rgb/rgba string. Returns the input verbatim when the browser
+ * rejects it (so a malformed color doesn't disappear).
+ */
+function resolveCssColorViaBrowser(color: string): string {
+  const ctx = getColorNormalizerCtx()
+  if (!ctx) return color
+  // Setting an invalid value on fillStyle is a no-op — fillStyle keeps its
+  // previous value. Reset to a sentinel first so we can detect rejection.
+  const sentinel = '#000000'
+  ctx.fillStyle = sentinel
+  try {
+    ctx.fillStyle = color
+  } catch {
+    return color
+  }
+  const resolved = ctx.fillStyle
+  if (typeof resolved !== 'string') return color
+  // Browser rejected the input (fillStyle still at sentinel and our input
+  // wasn't actually #000000) — keep the original.
+  if (resolved.toLowerCase() === sentinel && color.trim().toLowerCase() !== sentinel) {
+    return color
+  }
+  return resolved
+}
+
+/**
+ * Replace every modern-color function (oklch/oklab/lab/lch/hwb/color/
+ * color-mix) inside `value` with its browser-resolved rgb/rgba form. Other
+ * tokens (rgb/rgba/hsl/hex/named, numeric lengths, keywords like `inset`)
+ * are left untouched. Handles nested parens (color-mix can contain other
+ * color functions).
+ */
+export function normalizeCssColors(value: string | undefined): string | undefined {
+  if (!value) return value
+  if (!MODERN_COLOR_FN_RE.test(value)) return value
+  // Reset lastIndex since the shared regex is /g and we tested above.
+  MODERN_COLOR_FN_RE.lastIndex = 0
+
+  let out = ''
+  let cursor = 0
+  while (cursor < value.length) {
+    MODERN_COLOR_FN_RE.lastIndex = cursor
+    const found = MODERN_COLOR_FN_RE.exec(value)
+    if (!found) {
+      out += value.slice(cursor)
+      break
+    }
+    // Append text between cursor and match start.
+    out += value.slice(cursor, found.index)
+    // Find the matching close paren for this function call, honouring nesting.
+    const fnStart = found.index
+    let depth = 0
+    let scan = fnStart
+    for (; scan < value.length; scan++) {
+      const ch = value[scan]
+      if (ch === '(') depth++
+      else if (ch === ')') {
+        depth--
+        if (depth === 0) {
+          scan++
+          break
+        }
+      }
+    }
+    const colorToken = value.slice(fnStart, scan)
+    out += resolveCssColorViaBrowser(colorToken)
+    cursor = scan
+  }
+  return out
+}
+
 function sides4(
   s: CSSStyleDeclaration,
   top: string,
@@ -267,7 +379,11 @@ function extractComputedStylesFromDeclaration(styles: CSSStyleDeclaration): Comp
   const transform = transformRaw && transformRaw !== 'none' ? transformRaw : undefined
 
   const bgImage = styles.backgroundImage
-  const backgroundImage = bgImage && bgImage !== 'none' ? bgImage : undefined
+  // Same normalization story as box-shadow: gradients (linear-gradient,
+  // radial-gradient, conic-gradient) keep authored oklch/oklab/lab/lch/color()
+  // tokens inside their stop list, and the downstream gradient parser can't
+  // read those. Round-trip through the browser.
+  const backgroundImage = bgImage && bgImage !== 'none' ? normalizeCssColors(bgImage) : undefined
 
   // Background positioning / sizing / repeat — captured only when non-default
   // so unrelated elements don't carry extra payload. The plugin maps these
@@ -286,13 +402,19 @@ function extractComputedStylesFromDeclaration(styles: CSSStyleDeclaration): Comp
     ? bgRepeatRaw
     : undefined
 
+  // filter: drop-shadow(...) embeds a <color> the same way box-shadow does.
   const filterRaw = styles.filter
-  const filter = filterRaw && filterRaw !== 'none' ? filterRaw : undefined
+  const filter = filterRaw && filterRaw !== 'none' ? normalizeCssColors(filterRaw) : undefined
 
   const backdropRaw = styles.backdropFilter
-  const backdropFilter = backdropRaw && backdropRaw !== 'none' ? backdropRaw : undefined
+  const backdropFilter = backdropRaw && backdropRaw !== 'none' ? normalizeCssColors(backdropRaw) : undefined
 
-  const boxShadowRaw = styles.boxShadow
+  // CSS Color 4: `getComputedStyle` resolves standalone color properties to
+  // rgb, but PRESERVES the authored color notation when a <color> is embedded
+  // inside a function value — box-shadow, drop-shadow, gradients. See
+  // `normalizeCssColors` above for the rationale and the canvas.fillStyle
+  // round-trip we use to defer colorimetry to the browser.
+  const boxShadowRaw = normalizeCssColors(styles.boxShadow)
 
   // Flex-specific props apply only to flex/inline-flex.
   const isFlex = display === 'flex' || display === 'inline-flex'
@@ -2465,9 +2587,12 @@ async function walkNode(
   const children: FigmaExportNode[] = []
   const isSvg = el.tagName.toLowerCase() === 'svg'
 
-  // List item marker — `::marker` pseudo-element on `<li>` or elements with
-  // `display: list-item`. Must be captured BEFORE the rich-text short-circuit
-  // so list items with inline content still get their markers.
+  // List item marker — `::marker` pseudo-element on any element whose computed
+  // `display` is `list-item`. We deliberately don't shortcut on `tag === 'li'`:
+  // prototypes routinely override `<li>` to `display: flex/grid/block` (using
+  // the LI purely for semantics) and the browser then renders NO marker. Must
+  // be captured BEFORE the rich-text short-circuit so list items with inline
+  // content still get their markers.
   if (!isSvg) {
     const marker = walkListMarker(el, rect, styles)
     if (marker) children.push(marker)
@@ -3359,10 +3484,12 @@ function walkListMarker(
   parentRect: DOMRect,
   parentStyles: CSSStyleDeclaration,
 ): FigmaExportNode | null {
-  // Only process list items or display: list-item elements
-  const tag = el.tagName.toLowerCase()
-  const isListItem = tag === 'li' || parentStyles.display === 'list-item'
-  if (!isListItem) return null
+  // Gate strictly on computed `display: list-item`. The UA default for `<li>`
+  // is list-item, but it's frequently overridden (e.g. `display: flex` to use
+  // the LI as a flex row) — in that case the browser doesn't render a
+  // `::marker` and we shouldn't fabricate one. Same call as the box-tree:
+  // marker exists IFF display is list-item.
+  if (parentStyles.display !== 'list-item') return null
 
   // Check if list-style is visible
   const listStyleType = parentStyles.listStyleType
