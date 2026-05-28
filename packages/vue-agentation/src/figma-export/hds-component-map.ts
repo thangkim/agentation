@@ -1808,8 +1808,13 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
         sourceProps: ['tabs', 'selected'],
         description: 'Per-tab payload for nested-array-payload. tabs[i].label → Label TEXT; tabs[i].icon → hasIcon?=true + ↳ Icon swap; selected===tabs[i].id → State=Selected; tabs[i].disabled → isDisabled?=True. Walker normalises HTabs.modelValue or v-model:selected on the way in.',
       },
+      _tabsFillHorizontal: {
+        source: 'props.fillWidth (true OR empty string — Vue bare-boolean idiom)',
+        sourceProps: ['fillWidth'],
+        description: 'Set when the consumer wants the N tabs to split the Tabs width equally. findRegisteredMapping translates to nestedChildFill on the MappingHint; plugin walks `#1 Tab` … `#10 Tab` descendants and flips each to layoutSizingHorizontal=FILL.',
+      },
     },
-    notes: 'Per phase-05-audit/HTabs.md (2026-05-26) + MCP refresh 2026-05-28 (Tab COMPONENT_SET 20589:262772 cpd drilled fresh; variant 26823:247402 drilled for nested-instance naming). Horizontal orientation — count caps at 10 and floors at 2. Per-tab items are nested INSTANCEs named `#1 Tab` … `#10 Tab` (positional) — array-of-names mode of nested-array-payload. `stretchPolicy: fill` because HTabs is a layout-block element (renders as a flex column wrapper that naturally spans its parent\'s width); in an autolayout parent it fills the counter-axis, outside autolayout the walker also emits `instanceSize.w` from the captured rect (via CAPTURE_WIDTH_FIGMA_KEYS). `fillWidth=true` adds `nestedChildFill` with the same `#1 Tab`…`#10 Tab` name set so the plugin distributes the N tabs across the Tabs width after creation. `minWidth` / `maxWidth` Vue props thread through as Figma autolayout constraints via `instanceConstraints`.',
+    notes: 'Per phase-05-audit/HTabs.md (2026-05-26) + MCP refresh 2026-05-28 (Tab COMPONENT_SET 20589:262772 cpd drilled fresh; variant 26823:247402 drilled for nested-instance naming). Horizontal orientation — count caps at 10 and floors at 2. Per-tab items are nested INSTANCEs named `#1 Tab` … `#10 Tab` (positional) — array-of-names mode of nested-array-payload. `stretchPolicy: fill` because HTabs is a layout-block element (renders as a flex column wrapper that naturally spans its parent\'s width); in an autolayout parent it fills the counter-axis, outside autolayout the walker also emits `instanceSize.w` from the captured rect (via CAPTURE_WIDTH_FIGMA_KEYS). `fillWidth=true` OR bare-boolean `<HTabs fillWidth>` adds `nestedChildFill` with the `#1 Tab`…`#10 Tab` name set so the plugin distributes the N tabs across the Tabs width after creation. `minWidth` / `maxWidth` Vue props thread through as Figma autolayout constraints via `instanceConstraints`.',
     stretchPolicy: 'fill',
   },
 
