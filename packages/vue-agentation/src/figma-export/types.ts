@@ -296,7 +296,7 @@ export type MappingHint = {
    * Honoured iff the resolved nested instance's parent has compatible
    * autolayout — same guards as `applyInstanceLayoutFit`.
    */
-  nestedChildFill?: { layerName: string; axis: 'horizontal' | 'vertical' }
+  nestedChildFill?: { layerName: string | string[]; axis: 'horizontal' | 'vertical' }
   /**
    * Min/max width or height constraints to apply to the smart instance via
    * Figma's autolayout `minWidth` / `maxWidth` / `minHeight` / `maxHeight`
