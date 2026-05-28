@@ -277,6 +277,15 @@ export type MappingHint = {
    *               inner counter-dim off by a few px past the match tolerance.
    */
   stretchPolicy?: 'auto' | 'never' | 'fill'
+  /**
+   * When true, the plugin skips applying captured `node.tokens` to the
+   * resulting instance. Used for components whose Figma master paints its
+   * visible chrome on inner layers (Divider's 1px line, etc.) — binding
+   * the captured outer-frame paint would land on the wrong target and
+   * produce a doubled / mis-coloured render. Carries
+   * `ComponentMapEntry.suppressTokens`.
+   */
+  suppressTokens?: boolean
 }
 
 /**
