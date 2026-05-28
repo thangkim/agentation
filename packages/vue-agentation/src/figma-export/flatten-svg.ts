@@ -43,6 +43,13 @@ export function flattenSvgForCapture(svgEl: SVGElement): string {
     return typeof document !== 'undefined' ? document.getElementById(id) : null
   }
 
+  // Bake live computed paints (fill / stroke / stroke-width / opacities) BEFORE
+  // the use/url inlining mutates the tree — paths styled by scoped CSS, class
+  // selectors, or external stylesheets have no inline fill in the markup, and
+  // Figma's createNodeFromSvg has no way to discover those rules. We resolve
+  // them once via getComputedStyle on the live element and write them onto the
+  // clone as inline attributes so the captured XML is self-contained.
+  bakeComputedPaints(clone, svgEl)
   inlineUseRefs(clone, findById)
   inlineUrlRefs(clone, findById)
   resolveCurrentColor(clone, svgEl)
@@ -242,9 +249,114 @@ function resolveCurrentColor(clone: SVGElement, liveEl: SVGElement): void {
   if (!clone.hasAttribute('color')) clone.setAttribute('color', color)
 }
 
+// ─── 4. Computed-paint bake ──────────────────────────────────────────────────
+
+// Tags that can carry a Figma-renderable paint after createNodeFromSvg.
+// Container tags (g, svg) inherit to their children — we still bake their
+// computed values so descendants without paint of their own get the right
+// inherited fill/stroke when CSS removes the inheritance chain at clone time.
+const PAINT_BEARING_TAGS: ReadonlySet<string> = new Set([
+  'svg', 'g', 'path', 'circle', 'ellipse', 'line', 'polygon', 'polyline',
+  'rect', 'text', 'tspan', 'use',
+])
+
+const DEFAULT_FILL = 'rgb(0, 0, 0)'
+
+/**
+ * Walk the LIVE element + the cloned element in lockstep, reading computed
+ * `fill` / `stroke` / `stroke-width` / `fill-opacity` / `stroke-opacity` off
+ * the live element and baking them as inline attributes on the clone. Lets us
+ * preserve paint resolved by CSS rules (Vue scoped styles, external
+ * stylesheets, class selectors) — the clone leaves the host page's CSS
+ * context and Figma's `createNodeFromSvg` has no way to discover those rules.
+ *
+ * Skips elements that already carry an explicit inline value for the property
+ * being baked: an author who wrote `fill="none"` meant no fill, and we
+ * shouldn't paper over that with the computed inherited paint.
+ *
+ * Run BEFORE the use/url ref inlining passes so the clone and live trees
+ * still have identical structure during the lockstep walk.
+ */
+export function bakeComputedPaints(clone: SVGElement, live: SVGElement): void {
+  if (typeof window === 'undefined') return
+  walkPair(clone, live, bakeOneElement)
+}
+
+function bakeOneElement(cloneEl: Element, liveEl: Element): void {
+  const tag = cloneEl.tagName.toLowerCase()
+  if (!PAINT_BEARING_TAGS.has(tag)) return
+  let cs: CSSStyleDeclaration
+  try {
+    cs = window.getComputedStyle(liveEl)
+  } catch {
+    return
+  }
+
+  if (!cloneEl.hasAttribute('fill')) {
+    const v = cs.fill
+    // Skip the spec default — Figma will use black anyway. Also skip the
+    // explicit `none` (an author wanting stroke-only paint).
+    if (v && v !== 'none' && v !== 'currentColor' && v !== DEFAULT_FILL) {
+      cloneEl.setAttribute('fill', v)
+    }
+  }
+
+  if (!cloneEl.hasAttribute('stroke')) {
+    const v = cs.stroke
+    // Stroke default is `none`; only bake when CSS actually painted one.
+    if (v && v !== 'none' && v !== 'currentColor') {
+      cloneEl.setAttribute('stroke', v)
+    }
+  }
+
+  if (!cloneEl.hasAttribute('stroke-width')) {
+    const v = cs.strokeWidth
+    const n = parseFloat(v)
+    // Default is `1` — skip to keep the markup tidy; bake any custom width.
+    if (v && Number.isFinite(n) && n > 0 && n !== 1) {
+      cloneEl.setAttribute('stroke-width', v)
+    }
+  }
+
+  if (!cloneEl.hasAttribute('fill-opacity')) {
+    const v = cs.fillOpacity
+    const n = parseFloat(v)
+    if (Number.isFinite(n) && n >= 0 && n < 1) {
+      cloneEl.setAttribute('fill-opacity', String(n))
+    }
+  }
+
+  if (!cloneEl.hasAttribute('stroke-opacity')) {
+    const v = cs.strokeOpacity
+    const n = parseFloat(v)
+    if (Number.isFinite(n) && n >= 0 && n < 1) {
+      cloneEl.setAttribute('stroke-opacity', String(n))
+    }
+  }
+}
+
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
 function walkAll(root: Element, visit: (el: Element) => void): void {
   visit(root)
   for (const child of Array.from(root.children)) walkAll(child, visit)
+}
+
+/**
+ * Walk two trees in lockstep, calling `visit` on each (clone, live) pair.
+ * Assumes the trees have identical structure — caller must invoke before any
+ * mutation that changes the clone's shape (use/url ref inlining).
+ */
+function walkPair(
+  cloneRoot: Element,
+  liveRoot: Element,
+  visit: (cloneEl: Element, liveEl: Element) => void,
+): void {
+  visit(cloneRoot, liveRoot)
+  const cChildren = cloneRoot.children
+  const lChildren = liveRoot.children
+  const len = Math.min(cChildren.length, lChildren.length)
+  for (let i = 0; i < len; i++) {
+    walkPair(cChildren[i]!, lChildren[i]!, visit)
+  }
 }

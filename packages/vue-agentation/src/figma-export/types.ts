@@ -94,6 +94,18 @@ export type FigmaExportNode = {
   /** Raw <svg> markup when tag === 'svg'. */
   svgSource?: string
   /**
+   * When the captured SVG's paths follow `currentColor` (the dominant pattern
+   * for HDS / @holistics/icon icons and any SVG colored via Vue scoped CSS),
+   * `getComputedStyle().color` on the live SVG resolves to a specific rgb,
+   * and an ancestor of the SVG carries an HDS color token (e.g. `text-weak`).
+   * Recording both lets the plugin walk the `createNodeFromSvg` result tree
+   * and rebind any vector whose paint matches `rgb` to the Figma Variable
+   * named by `token` — so SVGs colored by inheritance stay token-bound in
+   * Figma instead of getting baked as raw rgb. Absent when the SVG has no
+   * recognizable inherited color token or no currentColor-driven paints.
+   */
+  svgInheritColor?: { rgb: string; token: string }
+  /**
    * Scrubbed `<svg>` XML for a `background-image: url(*.svg)` declaration.
    * Figma's `createImageAsync` only supports PNG/JPG/GIF/WebP — SVG URLs
    * have to be fetched + inlined separately. The renderer creates a synthetic
