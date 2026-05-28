@@ -1785,7 +1785,17 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     mappingMode: 'full',
     propMap: [
       { kind: 'variant', vueProp: '_tabCount', figmaProperty: 'No. Tabs', values: { '2': '2', '3': '3', '4': '4', '5': '5', '6': '6', '7': '7', '8': '8', '9': '9', '10': '10' } },
-      { kind: 'nested-array-payload', vueProp: '_tabItems', nestedLayerName: 'Tab', maxIndex: 10 },
+      // Per-position layer names (array-of-names mode of nested-array-payload).
+      // Each `No. Tabs=N` variant of Tabs/Horizontal bakes its Tab instances
+      // as `#1 Tab` … `#N Tab` — positional, distinct names. Verified via
+      // use_figma drill of variant 26823:247402 (2026-05-28) — the earlier
+      // `nestedLayerName: 'Tab'` guess produced "found 0 Tab" errors in the
+      // plugin because the bare `"Tab"` name only appears in usage-example
+      // panels, NOT inside the master variants.
+      {
+        kind: 'nested-array-payload', vueProp: '_tabItems', maxIndex: 10,
+        nestedLayerName: ['#1 Tab', '#2 Tab', '#3 Tab', '#4 Tab', '#5 Tab', '#6 Tab', '#7 Tab', '#8 Tab', '#9 Tab', '#10 Tab'],
+      },
     ],
     syntheticProps: {
       _tabCount: {
@@ -1799,7 +1809,7 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
         description: 'Per-tab payload for nested-array-payload. tabs[i].label → Label TEXT; tabs[i].icon → hasIcon?=true + ↳ Icon swap; selected===tabs[i].id → State=Selected; tabs[i].disabled → isDisabled?=True. Walker normalises HTabs.modelValue or v-model:selected on the way in.',
       },
     },
-    notes: 'Per phase-05-audit/HTabs.md (2026-05-26) + MCP refresh 2026-05-28 (Tab COMPONENT_SET 20589:262772 cpd drilled fresh). Horizontal orientation — count caps at 10 and floors at 2. Per-tab items are nested INSTANCEs all named "Tab" — disambiguated by index in the nested-array-payload primitive. `stretchPolicy: fill` because HTabs is a layout-block element (renders as a flex column wrapper that naturally spans its parent\'s width); in an autolayout parent it fills the counter-axis, outside autolayout the walker also emits `instanceSize.w` from the captured rect (via CAPTURE_WIDTH_FIGMA_KEYS). `fillWidth=true` adds `nestedChildFill: { layerName: "Tab", axis: "horizontal" }` so the plugin distributes the N tabs across the Tabs width after creation. `minWidth` / `maxWidth` props thread through as Figma autolayout constraints via `instanceConstraints`.',
+    notes: 'Per phase-05-audit/HTabs.md (2026-05-26) + MCP refresh 2026-05-28 (Tab COMPONENT_SET 20589:262772 cpd drilled fresh; variant 26823:247402 drilled for nested-instance naming). Horizontal orientation — count caps at 10 and floors at 2. Per-tab items are nested INSTANCEs named `#1 Tab` … `#10 Tab` (positional) — array-of-names mode of nested-array-payload. `stretchPolicy: fill` because HTabs is a layout-block element (renders as a flex column wrapper that naturally spans its parent\'s width); in an autolayout parent it fills the counter-axis, outside autolayout the walker also emits `instanceSize.w` from the captured rect (via CAPTURE_WIDTH_FIGMA_KEYS). `fillWidth=true` adds `nestedChildFill` with the same `#1 Tab`…`#10 Tab` name set so the plugin distributes the N tabs across the Tabs width after creation. `minWidth` / `maxWidth` Vue props thread through as Figma autolayout constraints via `instanceConstraints`.',
     stretchPolicy: 'fill',
   },
 
@@ -1812,7 +1822,17 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     mappingMode: 'full',
     propMap: [
       { kind: 'variant', vueProp: '_tabCount', figmaProperty: 'No. Tabs', values: { '1': '1', '2': '2', '3': '3', '4': '4', '5': '5', '6': '6', '7': '7', '8': '8', '9': '9', '10': '10', '11': '11', '12': '12', '13': '13', '14': '14', '15': '15' } },
-      { kind: 'nested-array-payload', vueProp: '_tabItems', nestedLayerName: 'Tab', maxIndex: 15 },
+      // Same `#N Tab` positional naming as Horizontal — verified via
+      // use_figma drill of Tabs/Vertical No. Tabs=2 (26952:259354) on
+      // 2026-05-28. Names extend through #15 for the vertical max.
+      {
+        kind: 'nested-array-payload', vueProp: '_tabItems', maxIndex: 15,
+        nestedLayerName: [
+          '#1 Tab', '#2 Tab', '#3 Tab', '#4 Tab', '#5 Tab',
+          '#6 Tab', '#7 Tab', '#8 Tab', '#9 Tab', '#10 Tab',
+          '#11 Tab', '#12 Tab', '#13 Tab', '#14 Tab', '#15 Tab',
+        ],
+      },
     ],
     syntheticProps: {
       _tabCount: {
@@ -2253,7 +2273,14 @@ export function findRegisteredMapping(
   // master has no Fill? variant so this has to happen at autolayout-fit time
   // on the nested instances — surfaced as `nestedChildFill` for the plugin.
   if (entry.vueName === 'HTabs' && props._tabsFillHorizontal === true) {
-    hint.nestedChildFill = { layerName: 'Tab', axis: 'horizontal' }
+    // Match the same positional naming the nested-array-payload uses — the
+    // baked Tab instances inside the variant are `#1 Tab` … `#10 Tab`, NOT
+    // a bare `Tab`. Without this list the plugin's `applyNestedChildFill`
+    // walks find zero matches and fillWidth becomes a silent no-op.
+    hint.nestedChildFill = {
+      layerName: ['#1 Tab', '#2 Tab', '#3 Tab', '#4 Tab', '#5 Tab', '#6 Tab', '#7 Tab', '#8 Tab', '#9 Tab', '#10 Tab'],
+      axis: 'horizontal',
+    }
   }
   // HTabs min/max width — Vue props are numbers in px. Apply as Figma
   // autolayout constraints on the smart instance; both orientations consume.
