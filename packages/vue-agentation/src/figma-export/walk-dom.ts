@@ -887,6 +887,19 @@ const POPPER_FIGMA_KEYS: ReadonlySet<string> = new Set([
   '6dca7afb107a75ba4563dd24e4f0e56d0ab1133e', // HPopover
 ])
 
+// Masters where the published intrinsic width is a placeholder that should be
+// replaced with the captured browser width. Unlike POPPER_FIGMA_KEYS this set
+// only triggers the `instanceSize.w` rewrite — no token suppression. HTabs
+// fits this profile: the Tabs/Horizontal master is authored at varying widths
+// per `No. Tabs` variant, and Tabs/Vertical is fixed at 248px regardless of
+// content, but in real prototypes the developer sets the container width via
+// CSS (flex layouts, dashboards, settings panels) — that captured rect should
+// override the master's baked dim.
+const CAPTURE_WIDTH_FIGMA_KEYS: ReadonlySet<string> = new Set([
+  'f4feb4b9fc5a19b22fe5465c6af9192e28fe3cb3', // Tabs / Horizontal
+  'b3cfeb3cf061d06df5bdcf512814b16a0c2b4adf', // Tabs / Vertical
+])
+
 const MENU_ROW_VUE_NAMES = new Set([
   'HSelectOption',
   'HDropdownOptionDefault',
@@ -1506,8 +1519,12 @@ function applyPropDerivedSynthetics(
   }
 
   if (name === 'HTabs') {
-    // _tabCount: tabs.length clamped per orientation. Horizontal=[2,10],
-    // Vertical=[1,15]. Orientation is a Vue prop on HTabs.
+    // Tab COMPONENT_SET cpd (MCP-verified 2026-05-28 against 20589:262772):
+    //   Label#... TEXT, hasIcon?#... BOOLEAN, ↳ Icon#... INSTANCE_SWAP,
+    //   State VARIANT (Default/Hover/Selected/Selected Hover),
+    //   isDisabled? VARIANT (False/True). Orientation/Size variants are
+    //   already correct in the baked nested instances per parent variant,
+    //   so we don't override them.
     const tabs = props.tabs
     if (Array.isArray(tabs)) {
       const isVertical = props.orientation === 'vertical'
@@ -1515,6 +1532,43 @@ function applyPropDerivedSynthetics(
       const max = isVertical ? 15 : 10
       const n = Math.max(min, Math.min(max, tabs.length))
       props._tabCount = n.toString()
+
+      const selected = props.selected
+      const items: Array<Record<string, unknown>> = []
+      for (let i = 0; i < n; i++) {
+        const tab = tabs[i] as Record<string, unknown> | undefined
+        const variantOverrides: Record<string, string> = {}
+        const slotOverrides: Record<string, unknown> = {}
+        if (tab && typeof tab === 'object') {
+          const label = typeof tab.label === 'string' ? (tab.label as string) : ''
+          if (label.length > 0) slotOverrides['Label'] = { type: 'text', value: label }
+
+          const iconName = typeof tab.icon === 'string' ? (tab.icon as string) : ''
+          if (iconName.length > 0) {
+            slotOverrides['hasIcon?'] = { type: 'boolean', value: true }
+            const resolved = HDS_ICON_NAME_ALIASES[iconName] ?? iconName
+            const iconKey = HDS_ICON_LIBRARY[resolved]
+            if (iconKey) slotOverrides['↳ Icon'] = { type: 'instance-swap', figmaKey: iconKey }
+          }
+
+          // Active tab: tabs[i].id === selected → State=Selected.
+          if (selected !== undefined && tab.id === selected) {
+            variantOverrides['State'] = 'Selected'
+          }
+          if (tab.disabled === true) variantOverrides['isDisabled?'] = 'True'
+        }
+        items.push({ variantOverrides, slotOverrides })
+      }
+      props._tabItems = items
+    }
+
+    // fillWidth: only meaningful for Horizontal (Vertical Tabs already lay
+    // tabs out at uniform counter-axis width). Signal to the registry +
+    // plugin via `_tabsFillHorizontal` — the registry maps it to
+    // `nestedChildFill: { layerName: "Tab", axis: "horizontal" }` so the
+    // plugin distributes the N tabs across the Tabs width after creation.
+    if (props.orientation !== 'vertical' && props.fillWidth === true) {
+      props._tabsFillHorizontal = true
     }
     return
   }
@@ -2432,7 +2486,8 @@ async function walkNode(
   // through `instanceSize` so the plugin calls `inst.resize(...)` after
   // creation. Height intentionally omitted — it must keep HUG so the slot
   // content drives it; setting `h` would lock the popper regardless of body.
-  if (mapping && POPPER_FIGMA_KEYS.has(mapping.figmaKey) && !mapping.instanceSize) {
+  if (mapping && !mapping.instanceSize &&
+      (POPPER_FIGMA_KEYS.has(mapping.figmaKey) || CAPTURE_WIDTH_FIGMA_KEYS.has(mapping.figmaKey))) {
     mapping.instanceSize = { w: nodeRect.w }
   }
   // Build the mapped-instances set we pass to children. Only seed it from the
