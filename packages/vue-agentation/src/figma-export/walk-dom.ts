@@ -1380,6 +1380,20 @@ function applyPropDerivedSynthetics(
     return
   }
 
+  if (name === 'HTextInput' || name === 'HTextArea') {
+    // _isInputted: true iff modelValue is a non-empty scalar. Empty string —
+    // the natural "no input yet" state — must NOT trigger Inputted. We can't
+    // use the registry's `presence` mapping alone because its `isPresent`
+    // treats empty string as present (Vue bare-boolean idiom). Numbers /
+    // booleans coerce through String() so a numeric input with `modelValue: 0`
+    // also reads as inputted.
+    const v = props.modelValue
+    if (v !== undefined && v !== null && String(v).length > 0) {
+      props._isInputted = true
+    }
+    return
+  }
+
   if (name === 'HModal') {
     // Figma's outer Modal cpd exposes Footer as a BOOLEAN slot
     // (Footer#23449:23, defaultValue=true). Vue inverts the sense via
