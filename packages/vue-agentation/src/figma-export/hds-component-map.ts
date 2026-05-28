@@ -949,9 +949,9 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     ],
     syntheticProps: {
       _hasFooter: {
-        source: 'noFooter (inverted: !noFooter)',
+        source: 'noFooter inverted (bare-attribute aware: noFooter === true || noFooter === "")',
         sourceProps: ['noFooter'],
-        description: 'Figma exposes Footer visibility as a BOOLEAN slot (Footer#23449:23, defaultValue=true). Vue inverts the sense via `noFooter`. Walker emits `_hasFooter = noFooter !== true` so the kind:boolean row sets the slot directly. MCP-verified 2026-05-26 against COMPONENT_SET 23449:72277.',
+        description: 'Figma exposes Footer visibility as a BOOLEAN slot (Footer#23449:23, defaultValue=true). Vue inverts the sense via `noFooter`. Walker emits `_hasFooter = !(noFooter === true || noFooter === "")` — the bare boolean attribute `<HModal noFooter>` serializes to "" and must read as no-footer, otherwise Figma renders its footer chrome on a footerless modal. MCP-verified 2026-05-26 against COMPONENT_SET 23449:72277.',
       },
       _hasDescription: {
         source: 'description (presence: non-empty string)',
@@ -1475,42 +1475,21 @@ const FULL_ENTRIES: ComponentMapEntry[] = [
     notes: 'Per phase-05-audit/HDropdownOptions.md (2026-05-26). Open-state wrapper around HDropdownOptionDefault children — slot-fill via Figma Menu Container. Shared figmaKey with HSelectOptions and HDropdown.',
   },
 
-  // HDropdown wrapper — Vue HDropdown takes `options: DropdownOption[]` as a
-  // prop (not as DOM children). The menu only renders when open; if closed
-  // at capture time, the design intent is still the menu+options.
-  // Mapping: HDropdown → Figma Menu Container. Walker (Phase 8 Task 8.6)
-  // synthesises one HDropdownOptionDefault per item in `options` and fills
-  // the Content Slot. NOTE: today the walker SEALS mapped components, so the
-  // user-supplied trigger (default slot child) is lost in current behaviour;
-  // Phase 8 portal-handling work captures the trigger as a sibling/primary
-  // frame and the menu as a secondary frame.
+  // HDropdown — passthrough: render the default-slot trigger, not the dropdown
+  // chrome. Usage is `<HDropdown :options="..."><HButton/></HDropdown>` where
+  // the visible element is the trigger (HButton); the menu lives in a teleport
+  // portal and only renders when open. Mapping HDropdown itself to Figma's
+  // Menu Container produced an empty wrapper sitting around (or over) the real
+  // trigger — the rows aren't in HDropdown's DOM subtree because they're
+  // either teleported (open) or unmounted (closed). The open-state menu is
+  // captured separately via HDropdownOptions (which IS mapped to Menu
+  // Container, with its option rows present in the same subtree).
   {
     vueName: 'HDropdown',
-    figmaKey: '4afd955772a2b5c5bdc01026d3fa8dc61b8f92ce',
-    mappingMode: 'full',
-    propMap: [
-      { kind: 'slot-content', vueProp: '_defaultSlot', slotIdentifier: 'Content Slot#34529:73' },
-    ],
-    silentProps: [
-      'keyField', 'labelField', 'maxHeight',
-      'open',
-      'trigger', 'delay', 'disableHoverableContent', 'forceHoverProviderSafeAreas', 'disabled',
-      'floatingTeleportTo', 'floatingTeleportDisabled', 'floatingTeleportDefer',
-      'floatingClass', 'floatingStyle',
-      'anchor', 'safeAreaDuration', 'transformOrigin',
-      'placement', 'strategy',
-      'autoFocusElement', 'autoFocus', 'disableOutsidePointerEvents', 'disableTransform',
-      'distance', 'skidding',
-      'allowCollisions', 'collisionBoundary', 'collisionPadding',
-      'noShift', 'noFlip', 'prioritizePlacement',
-      'arrow', 'arrowPadding', 'autoAvailableSize', 'matchAnchorSize',
-      'hideWhenDetached', 'updatePositionStrategy', 'trapFocus',
-      'floatingProps', 'contentProps', 'contentClass', 'contentStyle',
-    ],
-    deferredProps: {
-      options: 'Task 8.6 / 5.8 per-item array iteration. Walker synthesises HDropdownOptionDefault / Group / Divider / Render children from options[] based on option.type. Until then, capturing a closed HDropdown produces an empty Menu Container; open-state works via the separate HDropdownOptions Vue component in the live DOM.',
-    },
-    notes: 'Per phase-05-audit/HDropdown.md (2026-05-26). Maps to Menu Container (shared figmaKey with HSelectOptions and HDropdownOptions). Vue HDropdown takes options[] as a prop (not DOM children) — Phase 8 / Task 5.8 synthesises one Figma per-option instance per visible item. Default slot IS the trigger element — today the walker SEALS mapped components, so the trigger is lost (Phase 8 portal-handling captures trigger + menu as paired frames). Inherited PopperProps surface is all silent. audit-output.json 2026-05-24 snapshot mislabels per-option cpd as vueComponent="HDropdown"; correct dump lives under MenuContainer.',
+    figmaKey: '',
+    mappingMode: 'fallback-only',
+    propMap: [],
+    notes: 'Passthrough: render the default-slot trigger, not HDropdown. The menu only exists in the live DOM when open (teleported); HDropdownOptions handles that case via its own mapping. Re-enabling a full mapping requires synthesising option rows from `options[]` (see Task 8.6 / 5.8).',
   },
 
   // HSelectOption — per-option component rendered inside HSelectOptions when
