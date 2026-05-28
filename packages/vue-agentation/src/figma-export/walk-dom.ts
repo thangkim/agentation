@@ -238,47 +238,52 @@ function normalizeColorForComparison(color: string): string {
 const MODERN_COLOR_FN_RE =
   /\b(?:oklch|oklab|lab|lch|hwb|color(?:-mix)?)\(/gi
 
-let __colorNormalizerCtx: CanvasRenderingContext2D | null | undefined
-function getColorNormalizerCtx(): CanvasRenderingContext2D | null {
-  if (__colorNormalizerCtx !== undefined) return __colorNormalizerCtx
-  if (typeof document === 'undefined') {
-    __colorNormalizerCtx = null
+let __colorProbe: HTMLElement | null | undefined
+function getColorProbe(): HTMLElement | null {
+  if (__colorProbe !== undefined) return __colorProbe
+  if (typeof document === 'undefined' || !document.documentElement) {
+    __colorProbe = null
     return null
   }
   try {
-    const canvas = document.createElement('canvas')
-    __colorNormalizerCtx = canvas.getContext('2d')
+    const probe = document.createElement('div')
+    // Off-screen, no layout impact, no interaction. Must be attached to the
+    // document for getComputedStyle to fully resolve.
+    probe.style.cssText =
+      'position:fixed;top:-9999px;left:-9999px;width:0;height:0;visibility:hidden;pointer-events:none;'
+    document.documentElement.appendChild(probe)
+    __colorProbe = probe
   } catch {
-    __colorNormalizerCtx = null
+    __colorProbe = null
   }
-  return __colorNormalizerCtx ?? null
+  return __colorProbe ?? null
 }
 
 /**
  * Hand a single CSS `<color>` token to the browser and read back the
- * normalized rgb/rgba string. Returns the input verbatim when the browser
- * rejects it (so a malformed color doesn't disappear).
+ * normalized rgb/rgba string. Uses a hidden probe element + `getComputedStyle`
+ * rather than canvas.fillStyle because `getComputedStyle(...).color` is spec'd
+ * to ALWAYS serialize as rgb/rgba — canvas implementations in some Chromium
+ * versions either reject modern color syntax or serialize the getter back in
+ * the same color space (e.g. returning `oklch(...)` verbatim), which would
+ * leave the downstream parser still unable to read it.
+ *
+ * Returns the input verbatim when the browser rejects the color (style.color
+ * setter is a no-op for invalid values, leaving the property empty).
  */
 function resolveCssColorViaBrowser(color: string): string {
-  const ctx = getColorNormalizerCtx()
-  if (!ctx) return color
-  // Setting an invalid value on fillStyle is a no-op — fillStyle keeps its
-  // previous value. Reset to a sentinel first so we can detect rejection.
-  const sentinel = '#000000'
-  ctx.fillStyle = sentinel
+  const probe = getColorProbe()
+  if (!probe) return color
+  // Reset first so a rejected setter doesn't leak the previous value.
+  probe.style.color = ''
   try {
-    ctx.fillStyle = color
+    probe.style.color = color
   } catch {
     return color
   }
-  const resolved = ctx.fillStyle
-  if (typeof resolved !== 'string') return color
-  // Browser rejected the input (fillStyle still at sentinel and our input
-  // wasn't actually #000000) — keep the original.
-  if (resolved.toLowerCase() === sentinel && color.trim().toLowerCase() !== sentinel) {
-    return color
-  }
-  return resolved
+  if (!probe.style.color) return color
+  const resolved = window.getComputedStyle(probe).color
+  return resolved || color
 }
 
 /**
@@ -2525,6 +2530,20 @@ async function walkNode(
     const flattened = flattenSvgForCapture(el as unknown as SVGElement)
     if (flattened.length <= FIGMA_EXPORT_LIMITS.svgMax) {
       node.svgSource = scrubSvgForFigma(flattened)
+      // SVGs colored via `currentColor` (the default pattern for HDS /
+      // @holistics/icon icons and Vue scoped-CSS SVGs) take their paint from
+      // the inherited `color`. When that color resolves to a recognized HDS
+      // token, hand the plugin both the rgb (so it can identify the matching
+      // paints in the createNodeFromSvg result) and the token (so it can
+      // rebind those paints to the right Figma Variable). Drops to the raw
+      // baked rgb when no ancestor color token is recognized.
+      const colorToken = textTokensForChildren.find(t => t.cssProperty === 'color')
+      if (colorToken && styles.color) {
+        node.svgInheritColor = {
+          rgb: styles.color,
+          token: colorToken.tokenName,
+        }
+      }
     }
   }
 
