@@ -54,8 +54,39 @@ export function flattenSvgForCapture(svgEl: SVGElement): string {
   inlineUrlRefs(clone, findById)
   resolveCurrentColor(clone, svgEl)
   collapseRedundantNestedSvg(clone)
+  ensureRootPixelDimensions(clone, svgEl)
 
   return new XMLSerializer().serializeToString(clone)
+}
+
+// ─── 0b. Pin the root svg's pixel size so Figma scales the viewBox ───────────
+
+/**
+ * Figma's `createNodeFromSvg` sizes the imported node from the root svg's
+ * `width`/`height` ATTRIBUTES — it ignores CSS `style="width:…"`. With only a
+ * `viewBox` and no width/height attrs, Figma uses the viewBox UNITS as the node
+ * size (e.g. 64×64) and the plugin's later `resize()` keeps `stroke-width`
+ * absolute — so a 4-unit stroke meant to render at 1px (64→16) stays 4px.
+ *
+ * Setting explicit pixel width/height from the element's rendered size makes
+ * Figma scale the whole viewBox (geometry AND strokes) to the real icon size at
+ * import, so strokes land at the correct weight. Only applied when the root has
+ * a viewBox and no width/height attrs of its own.
+ */
+function ensureRootPixelDimensions(root: SVGElement, liveEl: SVGElement): void {
+  if (!root.hasAttribute('viewBox')) return
+  if (root.hasAttribute('width') && root.hasAttribute('height')) return
+
+  let rect: DOMRect
+  try {
+    rect = liveEl.getBoundingClientRect()
+  } catch {
+    return
+  }
+  const w = Math.round(rect.width)
+  const h = Math.round(rect.height)
+  if (w > 0 && !root.hasAttribute('width')) root.setAttribute('width', String(w))
+  if (h > 0 && !root.hasAttribute('height')) root.setAttribute('height', String(h))
 }
 
 // ─── 0. Collapse a redundant nested root <svg> ───────────────────────────────
