@@ -8,6 +8,9 @@
 
 import type { FigmaExportPacket } from './types'
 import { walkDom, walkMultipleRoots, type WalkOptions } from './walk-dom'
+import { hdsComponentEnricher } from './component-enrichment'
+import { recognizeTokensWithHds } from './token-recognition'
+import { fetchSvgDirectThenProxy } from './svg-fetch-direct'
 
 // ---------------------------------------------------------------------------
 // Input
@@ -66,9 +69,17 @@ export async function buildFigmaExportPacket(
   // empty boxes. Designers paste into a private Figma file they control;
   // there's no chat-share blast radius like the handoff packet has.
   // Forced ON regardless of the handoff preference.
+  // In-app pipeline: inject the full HDS enrichment so the packet keeps Vue
+  // component mappings, HDS token bindings, and the direct→Nuxt-proxy SVG
+  // fetcher. The walker itself is hook-agnostic; these injections are what make
+  // the in-app output identical to the pre-refactor behavior. (The standalone
+  // browser extension omits `enrichComponent` for a pure clone.)
   const walkOpts: WalkOptions = {
     includeTextContent: true,
     includeSvgSource: true,
+    enrichComponent: hdsComponentEnricher,
+    recognizeTokens: recognizeTokensWithHds,
+    fetchExternalSvg: fetchSvgDirectThenProxy,
   }
 
   // Walk the DOM

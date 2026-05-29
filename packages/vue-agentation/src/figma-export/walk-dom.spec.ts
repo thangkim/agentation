@@ -8,9 +8,28 @@
 // =============================================================================
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { walkDom, walkMultipleRoots } from './walk-dom'
+import {
+  walkDom as walkDomRaw,
+  walkMultipleRoots as walkMultipleRootsRaw,
+  type WalkOptions,
+} from './walk-dom'
+import { hdsComponentEnricher } from './component-enrichment'
+import { recognizeTokensWithHds } from './token-recognition'
 import type { FigmaExportNode } from './types'
 import { FIGMA_EXPORT_LIMITS } from './limits'
+
+// These specs exercise the IN-APP behavior, where the HDS enrichment + token
+// recognizer are injected into the walker. The walker core is now hook-agnostic
+// (clone-only without these), so wire the HDS defaults here once — every
+// existing call site and assertion stays unchanged.
+const HDS_WALK_DEFAULTS = {
+  enrichComponent: hdsComponentEnricher,
+  recognizeTokens: recognizeTokensWithHds,
+}
+const walkDom = (root: HTMLElement, opts: WalkOptions = {}) =>
+  walkDomRaw(root, { ...HDS_WALK_DEFAULTS, ...opts })
+const walkMultipleRoots = (roots: HTMLElement[], opts: WalkOptions = {}) =>
+  walkMultipleRootsRaw(roots, { ...HDS_WALK_DEFAULTS, ...opts })
 
 beforeEach(() => {
   while (document.body.firstChild) document.body.removeChild(document.body.firstChild)
