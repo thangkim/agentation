@@ -66,6 +66,42 @@ describe('findRegisteredMapping — HButton (full)', () => {
     expect(hint?.slotOverrides?.['Icon Left']).toEqual({ type: 'boolean', value: true })
     expect(hint?.slotOverrides?.['↳ Icon']).toBeUndefined()
   })
+
+  it('icon + no label forces Icon Only=True even without the unified prop', () => {
+    const hint = findRegisteredMapping('HButton', {
+      type: 'clear-default',
+      size: 'md',
+      icon: 'control',
+    })
+    expect(hint?.variantOverrides?.['Icon Only']).toBe('True')
+  })
+
+  it('iconRight + no label also forces Icon Only=True', () => {
+    const hint = findRegisteredMapping('HButton', {
+      type: 'clear-default',
+      iconRight: 'chevron-down',
+    })
+    expect(hint?.variantOverrides?.['Icon Only']).toBe('True')
+  })
+
+  it('a real label keeps Icon Only=False even when an icon is present', () => {
+    const hint = findRegisteredMapping('HButton', {
+      type: 'primary-highlight',
+      label: 'Refresh',
+      icon: 'refresh',
+    })
+    expect(hint?.variantOverrides?.['Icon Only']).toBe('False')
+  })
+
+  it('label without an icon stays Icon Only=False', () => {
+    const hint = findRegisteredMapping('HButton', { type: 'primary-highlight', label: 'Save' })
+    expect(hint?.variantOverrides?.['Icon Only']).toBe('False')
+  })
+
+  it('explicit unified=true still drives Icon Only=True', () => {
+    const hint = findRegisteredMapping('HButton', { type: 'clear-default', unified: true, icon: 'control' })
+    expect(hint?.variantOverrides?.['Icon Only']).toBe('True')
+  })
 })
 
 describe('findRegisteredMapping — HIcon (sentinel)', () => {
