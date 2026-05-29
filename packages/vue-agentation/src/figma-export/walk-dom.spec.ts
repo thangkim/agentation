@@ -3050,3 +3050,52 @@ describe('walkDom — align-self capture (Phase 5 Task 5.6)', () => {
     expect(result.root.children[0]?.computed.alignSelf).toBeUndefined()
   })
 })
+
+describe('walkDom — inline-flow keeps box-styled inline descendants as nodes', () => {
+  it('does not flatten an inline-flex wrapper around a bordered chip + icon into plain text', async () => {
+    // Mirrors the HDS "+ Context" chip: tooltip(block) → group(inline-flex, no
+    // box styling) → pill(inline-flex, border + bg-white + radius) → [svg, text].
+    // The path-B (measureLines) per-child check must look at the whole inline
+    // subtree, not just the wrapper — otherwise the pill + icon collapse to the
+    // plain text "Context".
+    const tooltip = document.createElement('div') // block container
+    const group = document.createElement('div')
+    group.style.display = 'inline-flex'
+    const pill = document.createElement('div')
+    pill.style.display = 'inline-flex'
+    pill.style.backgroundColor = 'rgb(255, 255, 255)'
+    pill.style.borderRadius = '9999px'
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    const label = document.createElement('span')
+    label.appendChild(document.createTextNode('Context'))
+    pill.appendChild(icon)
+    pill.appendChild(label)
+    group.appendChild(pill)
+    tooltip.appendChild(group)
+    document.body.appendChild(tooltip)
+
+    const result = await walkDom(tooltip, { includeTextContent: true })
+    if (!result.ok) throw new Error('walkDom failed')
+
+    // Collect every node (children + richText inline items).
+    const all: FigmaExportNode[] = []
+    const visit = (n: FigmaExportNode): void => {
+      all.push(n)
+      for (const c of n.children ?? []) visit(c)
+      const rt = n.richText
+      if (rt && rt.kind === 'lines') {
+        for (const line of rt.lines) {
+          for (const item of line.items) {
+            if (item.kind === 'inline') visit(item.node)
+          }
+        }
+      }
+    }
+    visit(result.root)
+
+    // The bordered pill (bg white) must survive as a real node, not collapse
+    // into a "Context" text segment, and the icon must be captured.
+    expect(all.some(n => n.computed?.backgroundColor === 'rgb(255, 255, 255)')).toBe(true)
+    expect(all.some(n => n.tag === 'svg')).toBe(true)
+  })
+})

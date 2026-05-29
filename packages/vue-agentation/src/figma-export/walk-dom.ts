@@ -1456,7 +1456,16 @@ export async function measureLines(
     } else if (node.nodeType === Node.ELEMENT_NODE) {
       const childEl = node as Element
       const childStyles = window.getComputedStyle(childEl)
-      const eligible = isTextRangeEligible(childEl, childStyles)
+      // Fold into a text run only when the element AND its whole inline subtree
+      // are text-eligible. An element with no box styling of its own but a
+      // box-styled / icon-bearing descendant (e.g. an inline-flex wrapper around
+      // a bordered chip with an svg) must NOT collapse to plain text — that
+      // drops the descendant's border / background / icon. Mirrors path A's
+      // recursive check; without the recursion only the element itself was
+      // tested, so such wrappers were silently flattened to their text.
+      const eligible =
+        isTextRangeEligible(childEl, childStyles) &&
+        allInlineChildrenAreTextRangeEligible(childEl)
       if (eligible) {
         // Pure-text-styled element on path B (because some sibling forced
         // path B). Treat its rect as a text item with the element's own
