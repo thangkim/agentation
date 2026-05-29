@@ -2256,6 +2256,30 @@ export function findRegisteredMapping(
     }
   }
 
+  // HButton — derive `Icon Only` from rendered content when `unified` is absent.
+  // The Figma `Icon Only` VARIANT is normally set by the `unified` presence
+  // mapping above. But icon-only buttons are commonly authored as just
+  // `<HButton icon="x" />` — no label, no `unified` — which leaves Icon Only at
+  // its `False` default, and Figma then renders a stray empty label slot beside
+  // the icon. Detect the unambiguous case (no label text + at least one icon)
+  // and force Icon Only=True. A real label always wins and keeps it False; the
+  // label can arrive as the `label` prop OR default-slot text, but both land on
+  // the same `Label` slot by resolution time, so one check covers both. Mirrors
+  // the nested-button path in walk-dom's resolveButtonPropsToFigmaPayload, which
+  // already derives Icon Only from label-absent + icon-present.
+  if (entry.vueName === 'HButton') {
+    const labelSlot = slotOverrides['Label']
+    const hasLabel = labelSlot?.type === 'text' && labelSlot.value.length > 0
+    const leftSlot = slotOverrides['Icon Left']
+    const rightSlot = slotOverrides['Icon Right']
+    const hasIcon =
+      (leftSlot?.type === 'boolean' && leftSlot.value) ||
+      (rightSlot?.type === 'boolean' && rightSlot.value)
+    if (!hasLabel && hasIcon) {
+      variantOverrides['Icon Only'] = 'True'
+    }
+  }
+
   // Suppress classified props so only true "gap" props raise warnings.
   // - silentProps: no visual signal (events, refs, runtime flags).
   // - deferredProps: no Figma cpd today; HDS follow-up tracked in the value.
