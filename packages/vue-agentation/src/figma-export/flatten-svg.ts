@@ -221,7 +221,14 @@ function inlineUseTarget(use: Element, target: Element): Element | null {
     const preserve = target.getAttribute('preserveAspectRatio')
     if (preserve) wrapper.setAttribute('preserveAspectRatio', preserve)
     for (const child of Array.from(target.children)) {
-      wrapper.appendChild(child.cloneNode(true))
+      const cloned = child.cloneNode(true) as Element
+      wrapper.appendChild(cloned)
+      // Bake the live symbol child's computed paints onto the clone. Symbols
+      // are styled by sprite-scoped CSS (a <style> in the sprite, or fill/stroke
+      // on the sprite svg) that does NOT travel with a bare cloneNode — so a
+      // stroke-only symbol path would lose its `fill: none` and Figma would fill
+      // it black. Re-running the paint baker against the live source fixes that.
+      bakeComputedPaints(cloned as SVGElement, child as SVGElement)
     }
     // Carry <use>'s presentation attrs (fill, stroke, opacity, …) onto the
     // wrapper so inheritance reaches the inlined children.
@@ -234,7 +241,10 @@ function inlineUseTarget(use: Element, target: Element): Element | null {
   const g = ownerDoc.createElementNS(SVG_NS, 'g')
   if (x !== '0' || y !== '0') g.setAttribute('transform', `translate(${x},${y})`)
   copyPresentationAttrs(use, g)
-  g.appendChild(target.cloneNode(true))
+  const clonedTarget = target.cloneNode(true) as Element
+  g.appendChild(clonedTarget)
+  // Same reason as the symbol branch: bake paints from the live referenced node.
+  bakeComputedPaints(clonedTarget as SVGElement, target as SVGElement)
   return g
 }
 
