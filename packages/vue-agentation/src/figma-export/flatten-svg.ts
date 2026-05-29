@@ -53,8 +53,75 @@ export function flattenSvgForCapture(svgEl: SVGElement): string {
   inlineUseRefs(clone, findById)
   inlineUrlRefs(clone, findById)
   resolveCurrentColor(clone, svgEl)
+  collapseRedundantNestedSvg(clone)
 
   return new XMLSerializer().serializeToString(clone)
+}
+
+// ─── 0. Collapse a redundant nested root <svg> ───────────────────────────────
+
+/**
+ * Figma's `createNodeFromSvg` does NOT propagate a nested `<svg>`'s viewBox
+ * scale to `stroke-width` — a `<symbol>` inlined as a nested `<svg viewBox=…>`
+ * (the common @holistics/icon shape) renders strokes at the wrong weight (e.g.
+ * a 4-unit stroke in a 0 0 64 64 viewBox shown at 16px should be ~1px, but
+ * Figma paints it at 4px). When the root `<svg>` merely wraps a single nested
+ * `<svg>` that owns the coordinate system, hoist that viewBox onto the root and
+ * dissolve the nesting so Figma sees ONE coordinate system and scales the
+ * stroke correctly.
+ *
+ * Only collapses the unambiguous case: root has no viewBox of its own, exactly
+ * one child element which is an `<svg>` that fills the root (no x/y offset, no
+ * explicit width/height other than 100%) and carries a viewBox. Anything else
+ * (root already has a viewBox, multiple children, a positioned/sized inner svg)
+ * is left untouched.
+ */
+function collapseRedundantNestedSvg(root: SVGElement): void {
+  if (root.hasAttribute('viewBox')) return
+
+  const children = Array.from(root.children)
+  if (children.length !== 1) return
+  const inner = children[0]
+  if (!inner || inner.tagName.toLowerCase() !== 'svg') return
+
+  const x = inner.getAttribute('x')
+  const y = inner.getAttribute('y')
+  const w = inner.getAttribute('width')
+  const h = inner.getAttribute('height')
+  const fillsRoot =
+    (x == null || x === '0') &&
+    (y == null || y === '0') &&
+    (w == null || w === '100%') &&
+    (h == null || h === '100%')
+  if (!fillsRoot) return
+
+  const viewBox = inner.getAttribute('viewBox')
+  if (!viewBox) return
+
+  root.setAttribute('viewBox', viewBox)
+  const preserve = inner.getAttribute('preserveAspectRatio')
+  if (preserve && !root.hasAttribute('preserveAspectRatio')) {
+    root.setAttribute('preserveAspectRatio', preserve)
+  }
+
+  // If the inner svg carried presentation attrs (fill/stroke/color inherited
+  // from a <use>), keep them by wrapping its children in a <g> so inheritance
+  // to those children is preserved. Otherwise move the children up directly.
+  const ownerDoc = root.ownerDocument
+  const innerPresentation = ownerDoc
+    ? PRESENTATION_ATTRS.filter(a => inner.hasAttribute(a))
+    : []
+  let container: Element = root
+  if (innerPresentation.length > 0 && ownerDoc) {
+    const g = ownerDoc.createElementNS(SVG_NS, 'g')
+    for (const a of innerPresentation) g.setAttribute(a, inner.getAttribute(a)!)
+    root.appendChild(g)
+    container = g
+  }
+  for (const child of Array.from(inner.children)) {
+    container.appendChild(child.cloneNode(true))
+  }
+  inner.remove()
 }
 
 // ─── 1. <use href="#id"> sprite refs ─────────────────────────────────────────
@@ -294,9 +361,13 @@ function bakeOneElement(cloneEl: Element, liveEl: Element): void {
 
   if (!cloneEl.hasAttribute('fill')) {
     const v = cs.fill
-    // Skip the spec default — Figma will use black anyway. Also skip the
-    // explicit `none` (an author wanting stroke-only paint).
-    if (v && v !== 'none' && v !== 'currentColor' && v !== DEFAULT_FILL) {
+    if (v === 'none') {
+      // Stroke-only icon (CSS `fill: none`). Figma defaults an ABSENT fill to
+      // black, so the `none` must be baked explicitly or the vector picks up an
+      // unwanted black fill that wasn't in the rendered SVG.
+      cloneEl.setAttribute('fill', 'none')
+    } else if (v && v !== 'currentColor' && v !== DEFAULT_FILL) {
+      // Skip the spec default (black) — Figma uses black anyway.
       cloneEl.setAttribute('fill', v)
     }
   }
