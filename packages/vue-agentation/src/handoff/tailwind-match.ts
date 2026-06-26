@@ -157,7 +157,7 @@ function matchPrefix(cls: string): { entry: PrefixEntry; value: string } | null 
  * Match utility-prefix classes to the spec property they produce.
  *
  * The `computed` parameter is reserved for future joining (e.g. resolving
- * `bg-blue-500` → the resolved rgb). For now we surface the suffix as `value`;
+ * `bg-highlight-default` → the resolved rgb). For now we surface the suffix as `value`;
  * the Spec card UI joins matches against the computed box model itself.
  */
 export function matchTailwindClasses(
