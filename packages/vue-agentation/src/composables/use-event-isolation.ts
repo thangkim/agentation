@@ -74,6 +74,13 @@ export function useEventIsolation(_options: {
   // Overlay elements (measurement, design) are NOT blocked.
   function onPointerDown(e: PointerEvent): void {
     if (isToolbarElement(e.target as Element)) {
+      // Exception: interactive controls inside the chrome that own their own
+      // pointer-drag gesture (e.g. control-panel sliders). stopImmediatePropagation
+      // here runs at document capture — before the event reaches the control — so
+      // blocking it would prevent the control's own pointerdown handler from ever
+      // firing and the drag could never start. These controls aren't HDS dismiss
+      // triggers, so letting their pointerdown through is safe.
+      if (closestCrossingShadow(e.target as Element, '[data-ag-pointer-gestures]')) return
       e.stopImmediatePropagation()
     }
   }
