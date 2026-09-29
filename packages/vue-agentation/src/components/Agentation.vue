@@ -35,6 +35,7 @@ import { useMarkerAnimations } from '../composables/use-marker-animations'
 import { useToolbarDrag } from '../composables/use-toolbar-drag'
 import { useServerSync } from '../composables/use-server-sync'
 import { useKeyboardShortcuts } from '../composables/use-keyboard-shortcuts'
+import { useHoverPassthrough } from '../composables/use-hover-passthrough'
 import { useDesignMode } from '../composables/use-design-mode'
 import { useDrawMode } from '../composables/use-draw-mode'
 import { useScrollTracking } from '../composables/use-scroll-tracking'
@@ -176,6 +177,11 @@ const {
 
 const pathname = typeof window !== 'undefined' ? window.location.pathname : '/'
 
+/** Inspect-panel HDS token changes store the class name (e.g. `pt-4`) as the value. */
+function isTokenClassChange(change: { property: string; value: string }): boolean {
+  return typeof CSS !== 'undefined' && !CSS.supports(change.property, change.value) && /^-?[a-z][\w.-]*$/.test(change.value)
+}
+
 /** Revert inline CSS changes applied by inspect panel for given annotations */
 function revertCssChanges(list: Annotation[]) {
   for (const a of list) {
@@ -183,7 +189,10 @@ function revertCssChanges(list: Annotation[]) {
     try {
       const el = document.querySelector(a.cssSelector) as HTMLElement | null
       if (!el) continue
-      for (const change of a.cssChanges) el.style.removeProperty(change.property)
+      for (const change of a.cssChanges) {
+        el.style.removeProperty(change.property)
+        if (isTokenClassChange(change)) el.classList.remove(change.value)
+      }
     } catch { /* invalid selector */ }
   }
 }
@@ -854,7 +863,8 @@ onMounted(() => {
         const el = document.querySelector(annotation.cssSelector) as HTMLElement | null
         if (!el) continue
         for (const change of annotation.cssChanges) {
-          el.style.setProperty(change.property, change.value)
+          if (isTokenClassChange(change)) el.classList.add(change.value)
+          else el.style.setProperty(change.property, change.value)
         }
       } catch { /* invalid selector */ }
     }
@@ -887,6 +897,14 @@ watch(
 const isElementTargetingMode = computed(() => {
   if (mode.value === 'handoff' && props.handoffReadOnly) return false
   return mode.value === 'annotate' || mode.value === 'handoff' || mode.value === 'inspect'
+})
+
+// Hover pass-through + hold-P peek — lets hover-only UI (tooltips) open under the shield.
+// Registered before the Esc panel listener below so a frozen hover consumes Esc first.
+const hoverPassthrough = useHoverPassthrough({
+  isActive,
+  isTargeting: isElementTargetingMode,
+  onTap: toggleFreeze,
 })
 watch(
   isElementTargetingMode,
@@ -962,9 +980,17 @@ useKeyboardShortcuts({
   sendState: actions.sendState,
   hasValidWebhook: hasValidWebhookComputed,
   deactivate: actions.deactivate,
-  setIsActive: (val: boolean) => { isActive.value = val },
+  // Same as clicking the toolbar: opening enters annotate mode (isActive alone left mode 'idle')
+  setIsActive: (val: boolean) => {
+    if (val) { if (mode.value === 'idle') setMode('annotate') }
+    else actions.deactivate()
+  },
   setIsDrawMode: (val: boolean) => { draw.isDrawMode.value = val },
-  toggleDesignMode: design.toggleDesignMode,
+  // Same functions the toolbar's Layout/Draw buttons call — comprehensive
+  // exclusivity (closes every other mode/popover) instead of the partial
+  // set the "L"/"B" shortcuts used to hand-roll.
+  toggleDesignMode: handleToolbarToggleDesignMode,
+  toggleDrawMode: handleToolbarToggleDrawMode,
   closeDesignMode: design.closeDesignMode,
   clearActiveDesignComponent: () => { design.activeDesignComponent.value = null },
   setShowSettings: (val: boolean) => { actions.showSettings.value = val },
@@ -981,6 +1007,7 @@ useKeyboardShortcuts({
   cancelAnnotation: actions.cancelAnnotation,
   toggleInspect: guardedToggleInspect,
   showInspect: popovers.showInspect,
+  closeExtraPanels: closeAnyOpenPanel,
   toggleInspectMode,
   toggleHandoffMode,
   isMeasurementMode,
@@ -1023,8 +1050,20 @@ const hoverPosition = ref({ x: 0, y: 0 })
 watch(() => actions.editingAnnotation.value, (val, oldVal) => {
   if (!val && oldVal) inspectedElement.value = null
 })
+
+// Keeps a tooltip/popover's floating content forced "hovered" for as long as
+// a pending annotation targets something inside it — see onClickElement
+// below, which grabs the hold at the moment of click (when hover-passthrough
+// still knows which trigger owns it). Otherwise moving the cursor to the
+// composer to type the comment would let it disappear mid-feedback.
+let pendingAnnotationHoldRelease: (() => void) | null = null
+
 watch(pendingAnnotation, (val, oldVal) => {
-  if (!val && oldVal) inspectedElement.value = null
+  if (!val && oldVal) {
+    inspectedElement.value = null
+    pendingAnnotationHoldRelease?.()
+    pendingAnnotationHoldRelease = null
+  }
 })
 
 const {
@@ -1095,6 +1134,10 @@ const {
       inspectedElement.value = pending.targetElement
     }
     annotationStore.setPendingAnnotation(pending)
+    // No-op unless the click landed inside a tooltip/popover's floating
+    // content — see holdCurrentOpen's doc comment.
+    pendingAnnotationHoldRelease?.()
+    pendingAnnotationHoldRelease = hoverPassthrough.holdCurrentOpen()
   },
 })
 
@@ -1252,7 +1295,20 @@ function guardedToggleSettings() { attempt(popovers.toggleSettings) }
 function guardedToggleHistory()  { attempt(popovers.toggleHistory) }
 function guardedToggleHandoff()  { attempt(popovers.toggleHandoff) }
 function guardedToggleMore()     { attempt(popovers.toggleMore) }
-function guardedToggleInspect()  { attempt(popovers.toggleInspect) }
+// Exiting Edit mode (panel already open) is an exit, not a mode switch: close
+// the panel and dismiss the comment popup that came with the selection, the
+// same way F does — no shake. Entering stays guarded, and is exclusive with
+// dev-inspect/handoff too (closeOtherPopovers only knows popovers + design/
+// draw/measurement, so exitHandoffAndInspect covers the other two).
+function guardedToggleInspect() {
+  if (popovers.showInspect.value) {
+    if (pendingAnnotation.value) actions.cancelAnnotation()
+    if (actions.editingAnnotation.value) actions.cancelEditAnnotation()
+    popovers.showInspect.value = false
+    return
+  }
+  attempt(() => { exitHandoffAndInspect(); popovers.toggleInspect() })
+}
 function guardedToggleMeasureShortcuts() { attempt(popovers.toggleMeasureShortcuts) }
 
 // ─── Cross-overlay drag coordination ─────────────────────────────────────────
@@ -1533,6 +1589,8 @@ defineExpose({
             :close="() => { popovers.showInspect.value = false }"
             :is-multi-select="pendingMultiSelectElements.length > 0 || !!pendingAnnotation?.isMultiSelect"
             :toolbar-near-bottom="isToolbarNearBottom"
+            :drag-toolbar="(e: MouseEvent) => drag.handleToolbarMouseDown(e)"
+            :is-dragging-toolbar="drag.isDragging.value"
           />
         </template>
       </AgentationToolbar>
@@ -1562,6 +1620,7 @@ defineExpose({
       <!-- Hover/pending/editing overlay + drag-selection rect -->
       <AgentationOverlay
         ref="overlayRef"
+        :edit-mode-open="popovers.showInspect.value"
         :is-active="isActive"
         :is-scrolling="isScrolling"
         :is-dark-mode="isDarkMode"
@@ -1747,7 +1806,7 @@ defineExpose({
          remain interactive. -->
     <div
       v-if="isElementTargetingMode"
-      class="ag-targeting-shield"
+      :class="['ag-targeting-shield', { 'is-peeking': hoverPassthrough.isPeeking.value }]"
       data-agentation-shield
     />
   </Teleport>
@@ -1765,6 +1824,11 @@ defineExpose({
   background: transparent;
   pointer-events: auto;
   cursor: crosshair;
+}
+
+/* Hold P to peek — the page receives real events until P is released. */
+.ag-targeting-shield.is-peeking {
+  pointer-events: none;
 }
 
 .ag-toast {

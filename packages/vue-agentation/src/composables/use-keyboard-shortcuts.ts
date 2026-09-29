@@ -4,6 +4,10 @@
 //
 // Global keydown listener wiring toolbar actions to keyboard shortcuts.
 // Escape chain: settings → design mode → draw mode → multi-select → deactivate.
+// F toggles the toolbar the same way: expands it when collapsed, and
+// collapses everything (closing panels, exiting modes) when pressed again
+// while active. Esc reaches the same end state one step at a time; F does it
+// in a single press.
 // Cmd+Z undo for last deleted annotation.
 // Ported from React source ~lines 3365-3503.
 //
@@ -34,6 +38,8 @@ export type KeyboardShortcutHandlers = {
   setIsActive: (val: boolean) => void
   setIsDrawMode: (val: boolean) => void
   toggleDesignMode: () => void
+  /** Comprehensive toggle — closes every other mode/popover before entering. */
+  toggleDrawMode: () => void
   closeDesignMode: () => void
   clearActiveDesignComponent: () => void
   setShowSettings: (val: boolean) => void
@@ -47,6 +53,10 @@ export type KeyboardShortcutHandlers = {
   cancelAnnotation: () => void
   toggleInspect: () => void
   showInspect: Ref<boolean>
+  /** Closes toolbar popovers the shortcut handler itself doesn't track (history,
+   *  handoff, more, measure shortcuts, the handoff composer) — called before the
+   *  F-collapse chain so nothing is left open behind a collapsed toolbar. */
+  closeExtraPanels?: () => void
   /** Inspect mode (DevMode-style element inspection, distinct from the inspect panel above). */
   toggleInspectMode: () => void
   /** Handoff mode — note authoring overlay. */
@@ -86,12 +96,12 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     setIsActive,
     setIsDrawMode,
     toggleDesignMode,
+    toggleDrawMode,
     closeDesignMode,
     clearActiveDesignComponent,
     setShowSettings,
     clearPendingMultiSelect,
     undoLastDelete,
-    toggleFreeze,
     toggleMarkers,
     copyOutput,
     clearAll,
@@ -99,6 +109,7 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     cancelAnnotation,
     toggleInspect,
     showInspect,
+    closeExtraPanels,
     toggleInspectMode,
     toggleHandoffMode,
     isMeasurementMode,
@@ -155,11 +166,13 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
         clearPendingMultiSelect()
         return
       }
-      // 6. Let pending annotation popup handle its own Escape (popup watches this)
+      // 6. Let pending annotation popup handle its own Escape (popup watches
+      // this) — don't also deactivate here while one is open.
       if (pendingAnnotation.value) {
         return
       }
-      // 7. Deactivate toolbar
+      // 7. Nothing else was open — deactivate the toolbar (same end state F
+      // reaches in one press).
       if (isActive.value) {
         deactivate()
       }
@@ -203,6 +216,29 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     }
 
     // -------------------------------------------------------------------------
+    // "F" — toggle the toolbar: expands it when collapsed; pressed again while
+    // active, it closes every panel/mode and collapses it in one press (this
+    // replaces the old Ctrl+Esc chord).
+    // -------------------------------------------------------------------------
+    if ((e.key === 'f' || e.key === 'F') && !isTyping && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      e.preventDefault()
+      if (!isActive.value) {
+        setIsActive(true)
+        return
+      }
+      closeExtraPanels?.()
+      if (isDesignMode.value) closeDesignMode()
+      if (showSettings.value) setShowSettings(false)
+      if (showInspect?.value) toggleInspect()
+      if (isMeasurementMode.value) toggleMeasurementMode()
+      if (isDrawMode.value) setIsDrawMode(false)
+      if (pendingMultiSelectCount.value > 0) clearPendingMultiSelect()
+      if (pendingAnnotation.value) cancelAnnotation()
+      setIsActive(false)
+      return
+    }
+
+    // -------------------------------------------------------------------------
     // Single-key shortcuts — skip when typing or modifier held
     // -------------------------------------------------------------------------
     if (isTyping || e.metaKey || e.ctrlKey || !isActive.value) return
@@ -225,41 +261,35 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
 
     // "B" — toggle draw mode (was 'D' historically; moved here so 'D' could
     // be used for DevMode-style inspect to match its toolbar tooltip).
+    // toggleDrawMode is the same comprehensive toggle the toolbar's Draw
+    // button uses — closes every other mode/popover before entering, so
+    // only one mode is ever active at a time (Pause animations excepted).
     if (e.key === 'b' || e.key === 'B') {
       e.preventDefault()
-      if (isDesignMode.value) closeDesignMode()
-      setIsDrawMode(!isDrawMode.value)
+      toggleDrawMode()
       return
     }
 
-    // "L" — toggle design/layout mode
+    // "L" — toggle design/layout mode. Same comprehensive toggle as the
+    // toolbar's Layout button.
     if (e.key === 'l' || e.key === 'L') {
       e.preventDefault()
-      if (isDrawMode.value) setIsDrawMode(false)
-      if (showSettings.value) setShowSettings(false)
-      if (showInspect?.value) toggleInspect() // close inspect panel before toggling
-      if (pendingAnnotation.value) cancelAnnotation()
       toggleDesignMode()
       return
     }
 
-    // "I" — toggle inspect panel
-    if (e.key === 'i' || e.key === 'I') {
+    // "E" — toggle the Edit (CSS property) panel. toggleInspect already
+    // closes every other mode/popover before opening (see guardedToggleInspect).
+    if (e.key === 'e' || e.key === 'E') {
       e.preventDefault()
-      if (showSettings.value) setShowSettings(false) // close settings panel
-      if (isDesignMode.value) closeDesignMode() // close design mode
-      if (isDrawMode.value) setIsDrawMode(false) // close draw mode
       toggleInspect()
       return
     }
 
-    // "M" — toggle measurement mode
+    // "M" — toggle measurement mode. toggleMeasurementMode already closes
+    // every other mode/popover before entering.
     if (e.key === 'm' || e.key === 'M') {
       e.preventDefault()
-      if (isDesignMode.value) closeDesignMode()
-      if (isDrawMode.value) setIsDrawMode(false)
-      if (showSettings.value) setShowSettings(false)
-      if (showInspect?.value) toggleInspect()
       toggleMeasurementMode()
       return
     }
@@ -271,12 +301,8 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
       return
     }
 
-    // "P" — toggle pause/freeze (React 3418-3422)
-    if (e.key === 'p' || e.key === 'P') {
-      e.preventDefault()
-      toggleFreeze()
-      return
-    }
+    // "P" — tap toggles pause, hold peeks under the shield. Handled in
+    // use-hover-passthrough.ts, which needs keyup to tell a tap from a hold.
 
     // "H" — toggle marker visibility (React 3440-3446)
     if (e.key === 'h' || e.key === 'H') {

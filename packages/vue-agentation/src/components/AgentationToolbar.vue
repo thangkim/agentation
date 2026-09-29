@@ -484,7 +484,7 @@ function handleButton(action: () => void) {
       @click="!isActive ? handleToggleActive() : undefined"
       :role="!isActive ? 'button' : undefined"
       :tabindex="!isActive ? 0 : -1"
-      :title="!isActive ? 'Start feedback mode' : undefined"
+      :title="!isActive ? 'Start feedback mode (F)' : undefined"
     >
       <!-- Toggle content: visible when collapsed -->
       <div :class="['toggle-content', 'ag-toolbar-toggle', !isActive ? 'visible' : 'hidden']">
@@ -506,7 +506,7 @@ function handleButton(action: () => void) {
         ]"
         @mouseleave="onControlsLeave"
       >
-        <!-- Inspect (CSS property editor) — dev only -->
+        <!-- Edit (CSS property editor) — dev only -->
         <AgentationTooltip
           v-if="isPinned('inspect') && !feedbackMode"
           :class="['button-wrapper', isNearLeftEdge ? 'button-wrapper-align-left' : '']"
@@ -525,8 +525,8 @@ function handleButton(action: () => void) {
             <IconSliders :size="20" />
           </button>
           <template #content>
-            Inspect
-            <span class="shortcut">I</span>
+            Edit
+            <span class="shortcut">E</span>
           </template>
         </AgentationTooltip>
 
@@ -837,7 +837,7 @@ function handleButton(action: () => void) {
           </button>
           <template #content>
             Exit
-            <span class="shortcut">Esc</span>
+            <span class="shortcut">F</span>
           </template>
         </AgentationTooltip>
       </div>

@@ -179,12 +179,18 @@ export function useToolbarDrag(options: {
   // ---------------------------------------------------------------------------
 
   function handleToolbarMouseDown(e: MouseEvent) {
-    // Only drag from the toolbar background — not from buttons or settings panel
+    // Only drag from background — not from buttons, controls, or the
+    // settings panel. Also callable from the anchored Edit panel (dragging
+    // it moves the toolbar it's anchored to, keeping the pair together), so
+    // this can't assume it's bound directly on the toolbar pill's own
+    // mousedown — it isn't in that case.
     const target = e.target as HTMLElement
-    if (target.closest('button') || target.closest('[data-agentation-settings-panel]')) return
+    if (target.closest('button, a, input, textarea, select, [contenteditable], [data-ag-pointer-gestures], [data-agentation-settings-panel]')) return
 
-    // Determine current toolbar position (from state or from DOM)
-    const wrapperEl = (e.currentTarget as HTMLElement).parentElement
+    // Determine current toolbar position (from state or from DOM) — looked
+    // up by its stable marker attribute rather than via e.currentTarget,
+    // since this is invoked from more than one origin element.
+    const wrapperEl = document.querySelector('[data-agentation-toolbar]') as HTMLElement | null
     const currentX = toolbarPosition.value?.x ?? (wrapperEl?.getBoundingClientRect().left ?? 0)
     const currentY = toolbarPosition.value?.y ?? (wrapperEl?.getBoundingClientRect().top ?? 0)
 

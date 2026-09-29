@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref, watch, onMounted, onBeforeUnmount, type CSSProperties } from "vue";
+import { ref, computed, watch, onMounted, onBeforeUnmount, type CSSProperties } from "vue";
 import { originalSetTimeout } from "../utils/freeze-animations";
+import { useFloatingDrag } from "../composables/use-floating-drag";
 
 // =============================================================================
 // Props / Emits
@@ -41,6 +42,25 @@ const emit = defineEmits<{
 
 const animState = ref<"initial" | "enter" | "entered" | "exit">("initial");
 const isShaking = ref(false);
+const drag = useFloatingDrag();
+
+function toPx(value: CSSProperties[keyof CSSProperties] | undefined): number {
+  if (typeof value === "number") return value;
+  if (typeof value === "string") return parseFloat(value) || 0;
+  return 0;
+}
+
+// Adds the drag offset on top of whatever left/top/bottom the caller
+// anchored the popup at — `transform` stays reserved for the enter/exit/
+// shake keyframes (see popupClass), so dragging moves the box edges instead.
+const draggedStyle = computed<CSSProperties>(() => {
+  const base = props.style ?? {};
+  const merged: CSSProperties = { ...base };
+  if (base.left !== undefined) merged.left = `${toPx(base.left) + drag.offset.value.x}px`;
+  if (base.top !== undefined) merged.top = `${toPx(base.top) + drag.offset.value.y}px`;
+  if (base.bottom !== undefined) merged.bottom = `${toPx(base.bottom) - drag.offset.value.y}px`;
+  return merged;
+});
 
 const cancelTimerRef = ref<ReturnType<typeof setTimeout> | null>(null);
 const shakeTimerRef = ref<ReturnType<typeof setTimeout> | null>(null);
@@ -54,6 +74,7 @@ function popupClass() {
     animState.value === "entered" ? "entered" : "",
     animState.value === "exit" ? "exit" : "",
     isShaking.value ? "shake" : "",
+    drag.isDragging.value ? "dragging" : "",
   ].filter(Boolean);
 }
 
@@ -114,8 +135,9 @@ defineExpose({ shake, cancel });
   <div
     :class="popupClass()"
     data-annotation-popup
-    :style="props.style"
+    :style="draggedStyle"
     @click.stop
+    @mousedown="drag.handleMouseDown"
   >
     <slot name="body" />
 
@@ -267,6 +289,14 @@ defineExpose({ shake, cancel });
 
   &.entered.shake {
     animation: shake 0.25s ease-out;
+  }
+
+  &.dragging {
+    /* Left/top are transitioned for retargeting — drop that during an
+       active drag so the popup tracks the cursor 1:1 instead of lagging. */
+    transition: none;
+    cursor: grabbing;
+    user-select: none;
   }
 }
 

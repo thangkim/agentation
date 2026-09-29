@@ -35,7 +35,7 @@ export type ToolbarItemDef = {
 
 /** Ordered list — determines both toolbar and popover item order */
 export const TOOLBAR_ITEMS: ToolbarItemDef[] = [
-  { id: 'inspect',     label: 'Inspect',          shortcut: 'I', defaultPinned: true },
+  { id: 'inspect',     label: 'Edit',             shortcut: 'E', defaultPinned: true },
   { id: 'freeze',      label: 'Pause animations', shortcut: 'P', defaultPinned: false },
   { id: 'design',      label: 'Layout mode',      shortcut: 'L', defaultPinned: true },
   { id: 'measurement', label: 'Measure',           shortcut: 'M', defaultPinned: false },

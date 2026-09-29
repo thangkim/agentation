@@ -64,8 +64,13 @@ const props = withDefaults(
      *  clean header label, but the chips themselves stay hidden so a saved
      *  annotation can't be re-anchored mid-edit. */
     readonlyBreadcrumb?: boolean;
+    /** Focus the textarea on open (and after a shake). Off while the Edit
+     *  panel is open, so single-key shortcuts like "E" still reach the
+     *  toolbar instead of being typed into the comment. */
+    autofocus?: boolean;
   }>(),
   {
+    autofocus: true,
     placeholder: "What should change?",
     initialValue: "",
     submitLabel: "Add",
@@ -146,7 +151,17 @@ watch(
 
 let focusTimer: ReturnType<typeof setTimeout> | null = null;
 
+// Grow the textarea with its content; max-height in CSS caps it, then it scrolls.
+function autoResize() {
+  const textarea = textareaRef.value;
+  if (!textarea) return;
+  textarea.style.height = "auto";
+  textarea.style.height = `${textarea.scrollHeight + 2}px`;
+}
+
 onMounted(() => {
+  autoResize();
+  if (!props.autofocus) return;
   focusTimer = originalSetTimeout(() => {
     const textarea = textareaRef.value;
     if (textarea) {
@@ -170,7 +185,7 @@ function shake() {
 }
 
 function onShakeEnd() {
-  focusBypassingTraps(textareaRef.value);
+  if (props.autofocus) focusBypassingTraps(textareaRef.value);
 }
 
 function handleCancel() {
@@ -331,7 +346,7 @@ defineExpose({ shake });
           :placeholder="placeholder"
           :value="text"
           :rows="2"
-          @input="text = ($event.target as HTMLTextAreaElement).value"
+          @input="text = ($event.target as HTMLTextAreaElement).value; autoResize()"
           @focus="isFocused = true"
           @blur="isFocused = false"
           @keydown="handleKeyDown"
@@ -517,6 +532,8 @@ defineExpose({ shake });
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 8px;
   resize: none;
+  max-height: 11rem;
+  overflow-y: auto;
   outline: none;
   transition: border-color 0.15s ease;
 

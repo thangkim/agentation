@@ -69,15 +69,18 @@ interface Props {
 
   // scroll
   scrollY: number
+
+  /** Edit (CSS) panel is open — popups skip autofocus so shortcuts stay live */
+  editModeOpen?: boolean
 }
 
 const props = defineProps<Props>()
 
 const emit = defineEmits<{
-  'pending-submit': [comment: string]
+  'pending-submit': [comment: string, cssChanges?: Array<{ property: string; value: string }>]
   'pending-cancel': []
   'pending-retarget': [ancestor: { el: HTMLElement; name: string }]
-  'edit-submit': [comment: string]
+  'edit-submit': [comment: string, cssChanges?: Array<{ property: string; value: string }>]
   'edit-cancel': []
   'edit-delete': []
 }>()
@@ -228,7 +231,8 @@ function onDragRectMounted(el: unknown) {
         :style="styles.popupStyle(pendingAnnotation.x, pendingAnnotation.y, !!pendingAnnotation.isFixed)"
         :target-el="pendingAnnotation.isMultiSelect ? null : (pendingAnnotation.targetElement ?? null)"
         :forced-current-name="pendingAnnotation.forcedComponentName ?? null"
-        @submit="(c: string) => emit('pending-submit', c)"
+        :autofocus="!editModeOpen"
+        @submit="(c: string, css?: Array<{ property: string; value: string }>) => emit('pending-submit', c, css)"
         @cancel="emit('pending-cancel')"
         @re-target="(a) => emit('pending-retarget', a)"
       />
@@ -290,7 +294,8 @@ function onDragRectMounted(el: unknown) {
         :screenshot="editingAnnotation.screenshot"
         :target-el="editingAnnotation.isMultiSelect ? null : (editingTargetElement ?? null)"
         :readonly-breadcrumb="true"
-        @submit="(c: string) => emit('edit-submit', c)"
+        :autofocus="!editModeOpen"
+        @submit="(c: string, css?: Array<{ property: string; value: string }>) => emit('edit-submit', c, css)"
         @cancel="emit('edit-cancel')"
         @delete="emit('edit-delete')"
       />

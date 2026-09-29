@@ -141,7 +141,7 @@ export function useInspectMode(active: Ref<boolean>) {
       if (state.value.phase === 'selected') altPressed.value = true
       return
     }
-    if (e.key !== 'Escape') return
+    if (e.key !== 'Escape' || e.ctrlKey) return
     if (state.value.phase === 'selected') {
       e.stopImmediatePropagation()
       state.value = { phase: 'idle' }
