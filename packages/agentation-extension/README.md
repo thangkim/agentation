@@ -1,0 +1,55 @@
+# agentation-extension
+
+Private Chrome/Brave extension that mounts the Agentation toolbar and inspect
+panel on the local Holistics app (`http://localhost:3000`). Not published:
+it's loaded unpacked from `dist/`.
+
+It renders `AgentationWithInspectPanel` from `packages/vue-agentation`, the
+same component the prototype app uses, so a change to the package shows up in
+both.
+
+## Run
+
+```sh
+pnpm --filter agentation-extension dev    # rebuild on every save, keep running
+```
+
+Then, once per browser:
+
+1. Open `chrome://extensions` (Brave: `brave://extensions`).
+2. Turn on **Developer mode**.
+3. **Load unpacked** → pick `packages/agentation-extension/dist`.
+
+While `dev` runs, saving a file in `src/` or in `vue-agentation` rebuilds
+`dist/`, and the open localhost:3000 tab reloads itself within about a second
+with the new build. Edits to `public/` (manifest, bridge, background) need one
+click on **Reload** in the extensions page.
+
+`pnpm --filter agentation-extension build` makes a one-off production build
+(smaller, no auto-reload).
+
+## Use
+
+- The extension's toolbar button turns Agentation on or off for localhost:3000.
+- On the page: **F** opens the toolbar, **Ctrl+Esc** closes it, **E** opens
+  the inspect panel. Copy the output and paste it into Claude Code in
+  `~/holistics`.
+
+## How it's built
+
+| File | Runs in | Does |
+|---|---|---|
+| `src/page.ts` → `dist/page.js` | page main world | mounts the toolbar; main world is required to read Vue's `__vueParentComponent` |
+| `public/bridge.js` | isolated content script | injects `page.js` as a `<script>`; on/off state from `chrome.storage`; dev auto-reload |
+| `public/background.js` | service worker | toolbar button |
+
+`page.js` is injected rather than listed as a content script on purpose:
+Chrome reads an unpacked extension's files from disk, so a tab reload always
+runs the latest build and the extension never has to reload itself.
+
+All toolbar CSS is inlined into `page.js` and injected on mount. There's no
+shadow root: the toolbar teleports tooltips, dropdowns and its click shield to
+`<body>`, the same as in the prototype app.
+
+Not available here: the Cloudflare feedback overlay and the open-in-editor
+link, which need the prototype app's server.
