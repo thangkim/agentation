@@ -14,7 +14,7 @@
 // probe and the real class swap always have CSS to resolve against.
 //
 
-import { textColors, borderColors } from '@holistics/configs/tailwind.tokens.mjs'
+import { textColors, borderColors } from '@holistics/configs/tokens/tailwind.tokens.mjs'
 
 export interface TokenSpec {
   /** Token classes offered in the dropdown, in display order */

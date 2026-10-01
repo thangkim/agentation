@@ -25,7 +25,7 @@ interface ImportMeta {
 }
 
 // @holistics/configs ships its generated token maps as untyped .mjs
-declare module '@holistics/configs/tailwind.tokens.mjs' {
+declare module '@holistics/configs/tokens/tailwind.tokens.mjs' {
   type ColorMap = Record<string, string>
   export const baseColors: Record<string, string | Record<string, string>>
   export const backgroundColors: ColorMap

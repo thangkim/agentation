@@ -14,7 +14,7 @@
 import type { HandoffMatchedToken } from './types'
 import { stripModifiers } from './tailwind-match'
 // @holistics/configs ships JS-only; typed in src/env.d.ts.
-import { backgroundColors, textColors, borderColors, iconColors } from '@holistics/configs/tailwind.tokens.mjs'
+import { backgroundColors, textColors, borderColors, iconColors } from '@holistics/configs/tokens/tailwind.tokens.mjs'
 
 // CSS property each group surfaces — Spec card uses these to look up tokens by
 // their target property (e.g. fillRow asks for `background-color`).

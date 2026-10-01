@@ -267,7 +267,7 @@ describe('walkDom — structural asset capture for <svg> / <img>', () => {
 
 describe('walkDom — sizing tokens dropped (Phase 1.4)', () => {
   it('emits aesthetic tokens (color, typography) but drops sizing tokens (padding, radius, border-width)', async () => {
-    const target = el('div', { attrs: { class: 'p-4 rounded-lg border border-default text-strong' } })
+    const target = el('div', { attrs: { class: 'p-4 rounded-lg border border-default text-default' } })
 
     const result = await walkDom(target)
     expect(result.ok).toBe(true)
