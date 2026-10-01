@@ -13,7 +13,7 @@
 
 import type { HandoffMatchedToken } from './types'
 import { stripModifiers } from './tailwind-match'
-// @ts-expect-error — @holistics/configs ships JS-only, no .d.ts. Keys are stable strings.
+// @holistics/configs ships JS-only; typed in src/env.d.ts.
 import { backgroundColors, textColors, borderColors, iconColors } from '@holistics/configs/tailwind.tokens.mjs'
 
 // CSS property each group surfaces — Spec card uses these to look up tokens by

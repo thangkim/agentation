@@ -1,0 +1,342 @@
+<script setup lang="ts">
+// =============================================================================
+// SelectControl — Dropdown select with portal (1:1 port from Dialkit SelectControl.tsx)
+// =============================================================================
+
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { Motion, AnimatePresence } from 'motion-v'
+
+/** hint: secondary text shown in the dropdown only (e.g. a token's resolved value) */
+type SelectOption = string | { value: string; label: string; hint?: string }
+
+const props = defineProps<{
+  label: string
+  modelValue: string
+  options: SelectOption[]
+  /** Adds a filter input above the options — for long lists like design tokens */
+  searchable?: boolean
+}>()
+
+const emit = defineEmits<{
+  'update:modelValue': [value: string]
+}>()
+
+const DROPDOWN_MAX_HEIGHT = 320
+
+const isOpen = ref(false)
+const triggerRef = ref<HTMLButtonElement | null>(null)
+const dropdownRef = ref<HTMLDivElement | null>(null)
+const searchInputRef = ref<HTMLInputElement | null>(null)
+const searchQuery = ref('')
+const pos = ref<{ top: number; left: number; width: number; above: boolean } | null>(null)
+
+function toTitleCase(s: string): string {
+  return s.replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
+const normalized = computed(() => {
+  return props.options.map((opt) =>
+    typeof opt === 'string' ? { value: opt, label: toTitleCase(opt) } : opt
+  )
+})
+
+const selectedOption = computed(() => {
+  return normalized.value.find((o) => o.value === props.modelValue)
+})
+
+const filteredOptions = computed(() => {
+  if (!props.searchable || !searchQuery.value.trim()) return normalized.value
+  const query = searchQuery.value.trim().toLowerCase()
+  return normalized.value.filter((o) =>
+    o.label.toLowerCase().includes(query) || o.hint?.toLowerCase().includes(query),
+  )
+})
+
+function updatePos() {
+  const el = triggerRef.value
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  // Estimate dropdown height: 8px padding + 36px per option, capped by max-height in CSS
+  const dropdownHeight = Math.min(8 + normalized.value.length * 36, DROPDOWN_MAX_HEIGHT)
+  const spaceBelow = window.innerHeight - rect.bottom - 4
+  const above = spaceBelow < dropdownHeight && rect.top > spaceBelow
+  pos.value = {
+    top: above ? rect.top - 4 : rect.bottom + 4,
+    left: rect.left,
+    width: rect.width,
+    above,
+  }
+}
+
+// Position dropdown when opening
+watch(isOpen, (open) => {
+  if (open) {
+    searchQuery.value = ''
+    nextTick(() => {
+      updatePos()
+      nextTick(() => {
+        const root = (dropdownRef.value as unknown as { $el?: HTMLElement } | null)?.$el ?? (dropdownRef.value as HTMLElement | null)
+        if (props.searchable) {
+          searchInputRef.value?.focus()
+        } else {
+          root?.querySelector?.('[data-selected="true"]')?.scrollIntoView({ block: 'nearest' })
+        }
+      })
+    })
+  }
+})
+
+// Close on click outside
+function handleClickOutside(e: MouseEvent) {
+  const target = e.target as Node
+  if (
+    triggerRef.value && !triggerRef.value.contains(target) &&
+    dropdownRef.value && !dropdownRef.value.contains(target)
+  ) {
+    isOpen.value = false
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('mousedown', handleClickOutside)
+})
+
+onUnmounted(() => {
+  document.removeEventListener('mousedown', handleClickOutside)
+})
+
+function handleSelect(value: string) {
+  emit('update:modelValue', value)
+  isOpen.value = false
+}
+
+// Expose window.innerHeight for template use (TS doesn't recognize window in SFC templates)
+const windowInnerHeight = computed(() => typeof window !== 'undefined' ? window.innerHeight : 0)
+</script>
+
+<template>
+  <div class="select-row">
+    <button
+      ref="triggerRef"
+      class="select-trigger"
+      :data-open="String(isOpen)"
+      @click="isOpen = !isOpen"
+    >
+      <span class="select-label">{{ label }}</span>
+      <div class="select-right">
+        <span class="select-value">{{ selectedOption?.label ?? modelValue }}</span>
+        <Motion
+          tag="svg"
+          class="select-chevron"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          :animate="{ rotate: isOpen ? 180 : 0 }"
+          :transition="{ type: 'spring', visualDuration: 0.2, bounce: 0.15 }"
+        >
+          <path d="M6 9.5L12 15.5L18 9.5" />
+        </Motion>
+      </div>
+    </button>
+
+    <Teleport to="body">
+      <AnimatePresence>
+        <Motion
+          v-if="isOpen && pos"
+          ref="dropdownRef"
+          tag="div"
+          class="select-dropdown"
+          :initial="{ opacity: 0, y: pos.above ? 8 : -8, scale: 0.95 }"
+          :animate="{ opacity: 1, y: 0, scale: 1 }"
+          :exit="{ opacity: 0, y: pos.above ? 8 : -8, scale: 0.95 }"
+          :transition="{ type: 'spring', visualDuration: 0.15, bounce: 0 }"
+          data-control-panel-dropdown
+          :style="{
+            position: 'fixed',
+            left: `${pos.left}px`,
+            width: `${pos.width}px`,
+            ...(pos.above
+              ? { bottom: `${windowInnerHeight - pos.top}px`, transformOrigin: 'bottom' }
+              : { top: `${pos.top}px`, transformOrigin: 'top' }),
+          }"
+          @mousedown.stop
+          @pointerdown.stop
+        >
+          <input
+            v-if="searchable"
+            ref="searchInputRef"
+            v-model="searchQuery"
+            type="text"
+            class="select-search"
+            placeholder="Search tokens..."
+            @keydown.escape="isOpen = false"
+          >
+          <button
+            v-for="option in filteredOptions"
+            :key="option.value"
+            class="select-option"
+            :data-selected="String(option.value === modelValue)"
+            @click="handleSelect(option.value)"
+          >
+            <span class="select-option-label">{{ option.label }}</span>
+            <span v-if="'hint' in option && option.hint" class="select-option-hint">{{ option.hint }}</span>
+          </button>
+          <p v-if="searchable && filteredOptions.length === 0" class="select-no-results">
+            No matching tokens
+          </p>
+        </Motion>
+      </AnimatePresence>
+    </Teleport>
+  </div>
+</template>
+
+<style scoped>
+/* select-row is an empty wrapper rule in original SCSS */
+.select-row {}
+
+.select-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: var(--cp-row-height);
+  padding: 0 12px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--cp-text-label);
+  background: var(--cp-surface);
+  border: none;
+  border-radius: var(--cp-radius);
+  cursor: pointer;
+  transition: background 0.15s;
+
+  &:hover {
+    background: var(--cp-surface-hover);
+  }
+
+  &[data-open="true"] {
+    background: var(--cp-surface-active);
+  }
+}
+
+.select-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--cp-text-label);
+  flex-shrink: 0;
+  transform: translateY(-0.5px);
+}
+
+.select-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.select-value {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--cp-text-label);
+  transform: translateY(-0.5px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.select-chevron {
+  width: 20px;
+  height: 20px;
+  padding: 2px;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  opacity: 0.6;
+}
+
+/* Dropdown is teleported to body — use explicit colors (no CSS vars from parent) */
+.select-dropdown {
+  background: #1a1a1a;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  padding: 4px;
+  max-height: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  z-index: 200000;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+.select-option {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  font-family: system-ui, -apple-system, 'SF Pro Display', sans-serif;
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.5);
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s, color 0.15s;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: rgba(255, 255, 255, 0.85);
+  }
+
+  &[data-selected="true"] {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.15);
+  }
+}
+
+.select-option-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.select-option-hint {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.select-search {
+  width: 100%;
+  padding: 6px 10px;
+  margin-bottom: 4px;
+  font-family: inherit;
+  font-size: 13px;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  outline: none;
+
+  &::placeholder {
+    color: rgba(255, 255, 255, 0.35);
+  }
+
+  &:focus {
+    border-color: rgba(255, 255, 255, 0.25);
+  }
+}
+
+.select-no-results {
+  padding: 8px 10px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.4);
+  text-align: center;
+}
+</style>

@@ -23,3 +23,15 @@ declare module 'vite-plugin-vue-tracer/client/record' {
 interface ImportMeta {
   readonly hot?: { readonly data: Record<string, unknown> } & Record<string, unknown>
 }
+
+// @holistics/configs ships its generated token maps as untyped .mjs
+declare module '@holistics/configs/tailwind.tokens.mjs' {
+  type ColorMap = Record<string, string>
+  export const baseColors: Record<string, string | Record<string, string>>
+  export const backgroundColors: ColorMap
+  export const borderColors: ColorMap
+  export const iconColors: ColorMap
+  export const textColors: ColorMap
+  export const logoColors: ColorMap
+  export const focusRingColors: ColorMap
+}

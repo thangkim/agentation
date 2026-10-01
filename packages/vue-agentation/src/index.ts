@@ -103,6 +103,7 @@ export * from './components/icons'
 
 // Components
 export { default as Agentation } from './components/Agentation.vue'
+export { default as AgentationWithInspectPanel } from './components/AgentationWithInspectPanel.vue'
 export { default as AnnotationPopup } from './components/AnnotationPopup.vue'
 export { default as AnnotationMarker } from './components/AnnotationMarker.vue'
 export { default as SettingsPanel } from './components/SettingsPanel.vue'
@@ -290,3 +291,6 @@ export type {
   SessionRecord,
   Unsubscribe,
 } from './sync/adapter-types'
+
+// Inspect panel (tabs, HDS token dropdowns)
+export * from './control-panel/exports'
