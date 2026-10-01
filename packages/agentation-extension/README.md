@@ -1,8 +1,8 @@
 # agentation-extension
 
 Private Chrome/Brave extension that mounts the Agentation toolbar and inspect
-panel on the local Holistics app (`http://localhost:3000`). Not published:
-it's loaded unpacked from `dist/`.
+panel on the local Holistics app (`http://localhost:3000` or
+`http://127.0.0.1:3000`). Not published: it's loaded unpacked from `dist/`.
 
 It renders `AgentationWithInspectPanel` from `packages/vue-agentation`, the
 same component the prototype app uses, so a change to the package shows up in
