@@ -10,7 +10,10 @@ both.
 
 ## Run
 
+Develop on the `agentation` branch, checked out at `~/agentation`:
+
 ```sh
+cd ~/agentation
 pnpm --filter agentation-extension dev    # rebuild on every save, keep running
 ```
 
@@ -18,7 +21,7 @@ Then, once per browser:
 
 1. Open `chrome://extensions` (Brave: `brave://extensions`).
 2. Turn on **Developer mode**.
-3. **Load unpacked** → pick `packages/agentation-extension/dist`.
+3. **Load unpacked** → pick `~/agentation/packages/agentation-extension/dist`.
 
 While `dev` runs, saving a file in `src/` or in `vue-agentation` rebuilds
 `dist/`, and the open localhost:3000 tab reloads itself within about a second
