@@ -83,6 +83,12 @@ export function useInspectMode(active: Ref<boolean>) {
   async function onClick(e: MouseEvent) {
     if (!active.value) return
 
+    // Ignore programmatic/synthetic clicks (e.g. the anchor-download fallback
+    // in exportElementCapture calls a.click() to trigger the save dialog —
+    // that fires a click with clientX/Y = 0,0 which would otherwise retarget
+    // the locked element to whatever sits at the top-left of the viewport).
+    if (!e.isTrusted) return
+
     // Clicks on the spec card overlay pass through untouched so the card
     // stays interactive (text selection, copy buttons, scrolling).
     const path = e.composedPath()

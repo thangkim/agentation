@@ -4,10 +4,16 @@
 // popup, handoff composer popup).
 //
 // Rules:
-//   - `current` is ALWAYS what the user clicked, identified at the DOM level
-//     (button "Save", paragraph: "…", div, span "text", etc.). It never
-//     swaps in a parent component's name — that would misrepresent what
-//     was actually selected.
+//   - `current` is the leaf Vue component that renders the clicked element
+//     as its root (HModal when the click lands on the modal panel, HButton
+//     when it lands on the button). Resolution drills through transparent
+//     wrappers (Teleport, Transition, KeepAlive, Fragment) so the chip
+//     reads as the component the designer thinks they clicked, not the
+//     anchor comment Vue parked at the template position. Falls back to
+//     `identifyElement(el)` (button "Save", paragraph "…", div, span) when
+//     `el` isn't a component root — interior template elements stay at the
+//     DOM level so we don't misrepresent the selection as an enclosing
+//     component.
 //   - `ancestors` is the full named Vue component chain walking up from el.
 //     Includes fragment-rooted components like HTree / HTreenode so the
 //     designer sees the architectural context, not just the leaf DOM.

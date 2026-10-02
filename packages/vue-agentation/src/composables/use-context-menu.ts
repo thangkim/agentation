@@ -58,23 +58,23 @@ export function useContextMenu(options: UseContextMenuOptions) {
     if (!isActive()) return
 
     // Don't show on toolbar, markers, popups, or control panel elements
-    const target = e.target as HTMLElement
+    const eventTarget = e.target as HTMLElement
     if (
-      target.closest('[data-feedback-toolbar]') ||
-      target.closest('[data-agentation-root]') ||
-      target.closest('[data-annotation-marker]') ||
-      target.closest('[data-annotation-popup]') ||
-      target.closest('[data-control-panel]') ||
-      target.closest('[data-control-panel-dropdown]')
+      eventTarget.closest('[data-feedback-toolbar]') ||
+      eventTarget.closest('[data-agentation-root]') ||
+      eventTarget.closest('[data-annotation-marker]') ||
+      eventTarget.closest('[data-annotation-popup]') ||
+      eventTarget.closest('[data-control-panel]') ||
+      eventTarget.closest('[data-control-panel-dropdown]')
     ) {
       return
     }
 
-    // Find the actual element under cursor. Skip the click-shield (sits above
-    // the page in targeting modes, z 99996) and other agentation chrome —
-    // `elementFromPoint` would otherwise return the shield itself and source
-    // resolution would run against an empty <div>. Mirrors the skip list in
-    // `resolveOverlayTarget` (use-overlay-interaction.ts).
+    // Find the element under the cursor, skipping the click-shield (sits
+    // above the page in targeting modes, z 99996) and other agentation
+    // chrome — `elementFromPoint` would otherwise return the shield itself
+    // and source resolution would run against an empty <div>. Mirrors the
+    // skip list in `resolveOverlayTarget` (use-overlay-interaction.ts).
     const stack = document.elementsFromPoint(e.clientX, e.clientY) as HTMLElement[]
     const elementUnder = stack.find(el =>
       !el.closest('[data-agentation-shield]') &&
@@ -90,14 +90,11 @@ export function useContextMenu(options: UseContextMenuOptions) {
     e.preventDefault()
     e.stopPropagation()
 
-    // Try to get source location (async — uses vite-plugin-vue-tracer source maps)
     let sourceResult = await getSourceLocation(elementUnder)
     if (!sourceResult.found) {
       sourceResult = await findNearestComponentSource(elementUnder)
     }
-
     const { name: elementName, path: elementPath } = identifyElement(elementUnder)
-
     state.value = {
       visible: true,
       x: e.clientX,
@@ -111,7 +108,6 @@ export function useContextMenu(options: UseContextMenuOptions) {
         cssClasses: getElementClasses(elementUnder),
       },
     }
-
     suppressNextClick = true
   }
 
