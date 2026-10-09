@@ -2,6 +2,7 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount, type CSSProperties } from "vue";
 import { originalSetTimeout } from "../utils/freeze-animations";
 import { useFloatingDrag } from "../composables/use-floating-drag";
+import { usePopupPair } from "../composables/use-popup-pair";
 
 // =============================================================================
 // Props / Emits
@@ -17,6 +18,9 @@ const props = withDefaults(
     cancelLabel?: string;
     submitLabel?: string;
     submitDisabled?: boolean;
+    /** Join the popup pair: the Edit panel docks beside this popup and both
+     *  share one drag (see use-popup-pair.ts). */
+    paired?: boolean;
   }>(),
   {
     lightMode: false,
@@ -26,6 +30,7 @@ const props = withDefaults(
     cancelLabel: "Cancel",
     submitLabel: "Add",
     submitDisabled: false,
+    paired: false,
   }
 );
 
@@ -42,7 +47,11 @@ const emit = defineEmits<{
 
 const animState = ref<"initial" | "enter" | "entered" | "exit">("initial");
 const isShaking = ref(false);
-const drag = useFloatingDrag();
+const pair = usePopupPair();
+const pairToken = Symbol("popup");
+const drag = props.paired ? pair.drag : useFloatingDrag();
+const rootRef = ref<HTMLElement | null>(null);
+let resizeObserver: ResizeObserver | null = null;
 
 function toPx(value: CSSProperties[keyof CSSProperties] | undefined): number {
   if (typeof value === "number") return value;
@@ -50,13 +59,15 @@ function toPx(value: CSSProperties[keyof CSSProperties] | undefined): number {
   return 0;
 }
 
-// Adds the drag offset on top of whatever left/top/bottom the caller
-// anchored the popup at — `transform` stays reserved for the enter/exit/
-// shake keyframes (see popupClass), so dragging moves the box edges instead.
+// Adds the drag offset (and the pair shift, when paired) on top of whatever
+// left/top/bottom the caller anchored the popup at — `transform` stays
+// reserved for the enter/exit/shake keyframes (see popupClass), so dragging
+// moves the box edges instead.
 const draggedStyle = computed<CSSProperties>(() => {
   const base = props.style ?? {};
   const merged: CSSProperties = { ...base };
-  if (base.left !== undefined) merged.left = `${toPx(base.left) + drag.offset.value.x}px`;
+  const shift = props.paired && pair.owner.value === pairToken ? pair.shiftX.value : 0;
+  if (base.left !== undefined) merged.left = `${toPx(base.left) + drag.offset.value.x + shift}px`;
   if (base.top !== undefined) merged.top = `${toPx(base.top) + drag.offset.value.y}px`;
   if (base.bottom !== undefined) merged.bottom = `${toPx(base.bottom) - drag.offset.value.y}px`;
   return merged;
@@ -91,7 +102,33 @@ watch(
   }
 );
 
+if (props.paired) {
+  pair.claim(pairToken);
+  watch(
+    () => props.style,
+    (base) => {
+      if (pair.owner.value !== pairToken || !base || base.left === undefined) return;
+      pair.anchor.value = {
+        centerX: toPx(base.left),
+        top: base.top !== undefined ? toPx(base.top) : undefined,
+        bottom: base.bottom !== undefined ? toPx(base.bottom) : undefined,
+      };
+    },
+    { immediate: true }
+  );
+}
+
 onMounted(() => {
+  const el = rootRef.value;
+  if (props.paired && el) {
+    // offsetWidth/Height ignore the enter/exit scale transform.
+    resizeObserver = new ResizeObserver(() => {
+      if (pair.owner.value !== pairToken) return;
+      pair.size.value = { width: el.offsetWidth, height: el.offsetHeight };
+    });
+    resizeObserver.observe(el);
+  }
+
   originalSetTimeout(() => {
     animState.value = "enter";
   }, 0);
@@ -102,6 +139,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  if (props.paired) pair.release(pairToken);
   if (enterTimer) clearTimeout(enterTimer);
   if (cancelTimerRef.value) clearTimeout(cancelTimerRef.value);
   if (shakeTimerRef.value) clearTimeout(shakeTimerRef.value);
@@ -133,6 +172,7 @@ defineExpose({ shake, cancel });
 
 <template>
   <div
+    ref="rootRef"
     :class="popupClass()"
     data-annotation-popup
     :style="draggedStyle"

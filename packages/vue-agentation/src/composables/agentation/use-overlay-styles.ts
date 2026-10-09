@@ -10,6 +10,12 @@ export interface UseOverlayStylesOptions {
 
 const ORIGIN_TRANSITION_MS = 140
 
+/** Feedback popup: fixed width, and a height estimate (breadcrumb + 320px
+ *  textarea + actions) used to decide whether it opens above or below. */
+const POPUP_WIDTH = 320
+const POPUP_HEIGHT_ESTIMATE = 500
+const POPUP_EDGE_MARGIN = 16
+
 export function useOverlayStyles({ scrollY, selectionOriginRect }: UseOverlayStylesOptions) {
   const originAnimationPhase = ref<'origin' | 'target'>('target')
   let originAnimationFrame: number | null = null
@@ -27,12 +33,19 @@ export function useOverlayStyles({ scrollY, selectionOriginRect }: UseOverlaySty
 
   function popupStyle(markerXPct: number, markerYAbs: number, isFixed: boolean): CSSProperties {
     const markerY = isFixed ? markerYAbs : markerYAbs - scrollY.value
-    const centeredLeft = Math.max(160, Math.min(window.innerWidth - 160, (markerXPct / 100) * window.innerWidth))
+    const vh = window.innerHeight
+    const halfWidth = POPUP_WIDTH / 2 + POPUP_EDGE_MARGIN
+    const centeredLeft = Math.max(halfWidth, Math.min(window.innerWidth - halfWidth, (markerXPct / 100) * window.innerWidth))
+    // Open below the marker when it fits, else above; on short screens pin it
+    // as low as it fits and let it scroll (max-height in PopupShell).
+    const needed = POPUP_HEIGHT_ESTIMATE + POPUP_EDGE_MARGIN + 20
     const posY: CSSProperties =
-      markerY > window.innerHeight - 290
-        ? { bottom: `${window.innerHeight - markerY + 20}px` }
-        : { top: `${markerY + 20}px` }
-    return { left: `${centeredLeft}px`, ...posY }
+      vh - markerY >= needed
+        ? { top: `${markerY + 20}px` }
+        : markerY >= needed
+          ? { bottom: `${vh - markerY + 20}px` }
+          : { top: `${Math.max(POPUP_EDGE_MARGIN, vh - POPUP_EDGE_MARGIN - POPUP_HEIGHT_ESTIMATE)}px` }
+    return { left: `${centeredLeft}px`, width: `${POPUP_WIDTH}px`, ...posY }
   }
 
   function markerTooltipStyle(annotation: Annotation): CSSProperties {

@@ -1589,8 +1589,6 @@ defineExpose({
             :close="() => { popovers.showInspect.value = false }"
             :is-multi-select="pendingMultiSelectElements.length > 0 || !!pendingAnnotation?.isMultiSelect"
             :toolbar-near-bottom="isToolbarNearBottom"
-            :drag-toolbar="(e: MouseEvent) => drag.handleToolbarMouseDown(e)"
-            :is-dragging-toolbar="drag.isDragging.value"
           />
         </template>
       </AgentationToolbar>

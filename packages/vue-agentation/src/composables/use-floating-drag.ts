@@ -9,6 +9,9 @@
 // relative popup, etc.) — callers add the offset to their own left/top/
 // transform. No persistence: each mount starts back at { x: 0, y: 0 }.
 //
+// createFloatingDrag() is the lifecycle-free core, for state that outlives a
+// single component (see use-popup-pair.ts, where two panels share one drag).
+//
 
 import { ref, onUnmounted } from 'vue'
 
@@ -20,7 +23,7 @@ const DRAG_THRESHOLD = 4
 const NON_DRAG_SELECTOR =
   'button, a, input, textarea, select, [contenteditable], [contenteditable="true"], [data-ag-pointer-gestures]'
 
-export function useFloatingDrag() {
+export function createFloatingDrag() {
   const offset = ref({ x: 0, y: 0 })
   const isDragging = ref(false)
 
@@ -55,10 +58,11 @@ export function useFloatingDrag() {
     offset.value = { x: 0, y: 0 }
   }
 
-  onUnmounted(() => {
-    document.removeEventListener('mousemove', handleMouseMove)
-    document.removeEventListener('mouseup', handleMouseUp)
-  })
+  return { offset, isDragging, handleMouseDown, reset, stop: handleMouseUp }
+}
 
-  return { offset, isDragging, handleMouseDown, reset }
+export function useFloatingDrag() {
+  const drag = createFloatingDrag()
+  onUnmounted(drag.stop)
+  return drag
 }

@@ -1,24 +1,67 @@
 <script setup lang="ts">
 // =============================================================================
 // TextControl — Simple text input control (1:1 port from Dialkit TextControl.tsx)
+// `multiline`: a single truncated line at rest that wraps and grows to show
+// the whole value while focused (used for the element's text content).
 // =============================================================================
 
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 
 const props = defineProps<{
   label: string
   modelValue: string
   placeholder?: string
+  multiline?: boolean
 }>()
 
 const emit = defineEmits<{
   'update:modelValue': [value: string]
 }>()
 
-const inputRef = ref<HTMLInputElement | null>(null)
+const EXPANDED_MAX_HEIGHT = 240
+
+const inputRef = ref<HTMLInputElement | HTMLTextAreaElement | null>(null)
+const isExpanded = ref(false)
+
+function fitToContent() {
+  const el = inputRef.value
+  if (!props.multiline || !el) return
+  if (!isExpanded.value) {
+    el.style.height = ''
+    return
+  }
+  el.style.height = 'auto'
+  el.style.height = `${Math.min(el.scrollHeight, EXPANDED_MAX_HEIGHT)}px`
+}
 
 function handleInput(e: Event) {
-  emit('update:modelValue', (e.target as HTMLInputElement).value)
+  emit('update:modelValue', (e.target as HTMLInputElement | HTMLTextAreaElement).value)
+  fitToContent()
+}
+
+function handleFocus() {
+  if (!props.multiline) return
+  isExpanded.value = true
+  nextTick(fitToContent)
+}
+
+function handleBlur() {
+  if (!props.multiline) return
+  isExpanded.value = false
+  nextTick(() => {
+    fitToContent()
+    if (inputRef.value) inputRef.value.scrollLeft = 0
+  })
+}
+
+// Text content is a single run of text: Enter finishes editing instead of
+// inserting a line break.
+function handleKeydown(e: KeyboardEvent) {
+  if (e.isComposing) return
+  if (e.key === 'Enter') {
+    e.preventDefault()
+    inputRef.value?.blur()
+  }
 }
 
 function focus() {
@@ -30,9 +73,23 @@ defineExpose({ focus })
 </script>
 
 <template>
-  <div class="text-control">
+  <div :class="['text-control', { 'is-multiline': multiline, 'is-expanded': isExpanded }]">
     <label class="text-label">{{ label }}</label>
+    <textarea
+      v-if="multiline"
+      ref="inputRef"
+      class="text-input"
+      rows="1"
+      :wrap="isExpanded ? 'soft' : 'off'"
+      :value="modelValue"
+      :placeholder="placeholder"
+      @input="handleInput"
+      @focus="handleFocus"
+      @blur="handleBlur"
+      @keydown="handleKeydown"
+    />
     <input
+      v-else
       ref="inputRef"
       type="text"
       class="text-input"
@@ -53,6 +110,14 @@ defineExpose({ focus })
   padding: 0 12px;
   background: var(--cp-surface);
   border-radius: var(--cp-radius);
+
+  &.is-expanded {
+    align-items: flex-start;
+    height: auto;
+    min-height: var(--cp-row-height);
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
 }
 
 .text-label {
@@ -60,6 +125,10 @@ defineExpose({ focus })
   font-weight: 500;
   color: var(--cp-text-label);
   flex-shrink: 0;
+}
+
+.is-expanded .text-label {
+  line-height: 18px;
 }
 
 .text-input {
@@ -83,5 +152,22 @@ defineExpose({ focus })
   &::placeholder {
     color: var(--cp-text-tertiary);
   }
+}
+
+textarea.text-input {
+  display: block;
+  height: 18px;
+  line-height: 18px;
+  resize: none;
+  overflow: hidden;
+  white-space: pre;
+}
+
+.is-expanded textarea.text-input {
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 </style>

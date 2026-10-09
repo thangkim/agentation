@@ -151,16 +151,7 @@ watch(
 
 let focusTimer: ReturnType<typeof setTimeout> | null = null;
 
-// Grow the textarea with its content; max-height in CSS caps it, then it scrolls.
-function autoResize() {
-  const textarea = textareaRef.value;
-  if (!textarea) return;
-  textarea.style.height = "auto";
-  textarea.style.height = `${textarea.scrollHeight + 2}px`;
-}
-
 onMounted(() => {
-  autoResize();
   if (!props.autofocus) return;
   focusTimer = originalSetTimeout(() => {
     const textarea = textareaRef.value;
@@ -230,6 +221,7 @@ defineExpose({ shake });
     :accent-color="accentColor"
     :is-exiting="isExiting"
     :style="props.style"
+    paired
     :show-delete="showDelete"
     :submit-label="submitLabel"
     :submit-disabled="!text.trim() && !cssChanges?.length"
@@ -345,8 +337,7 @@ defineExpose({ shake });
           :style="{ borderColor: isFocused ? accentColor : undefined }"
           :placeholder="placeholder"
           :value="text"
-          :rows="2"
-          @input="text = ($event.target as HTMLTextAreaElement).value; autoResize()"
+          @input="text = ($event.target as HTMLTextAreaElement).value"
           @focus="isFocused = true"
           @blur="isFocused = false"
           @keydown="handleKeyDown"
@@ -532,7 +523,8 @@ defineExpose({ shake });
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 8px;
   resize: none;
-  max-height: 11rem;
+  /* Fixed height: long comments scroll inside instead of growing the popup. */
+  height: 320px;
   overflow-y: auto;
   outline: none;
   transition: border-color 0.15s ease;

@@ -363,6 +363,7 @@ function getUnit(value: string): string {
       v-if="textContentValue !== null"
       ref="textContentControlRef"
       label="Text"
+      multiline
       :model-value="textContentValue"
       @update:model-value="handleTextContentChange"
     />
