@@ -151,7 +151,19 @@ watch(
 
 let focusTimer: ReturnType<typeof setTimeout> | null = null;
 
+// Grows with the comment from its 200px min-height up to its 320px
+// max-height, then scrolls. scrollHeight excludes the 1px borders.
+function autoResize() {
+  const textarea = textareaRef.value;
+  if (!textarea) return;
+  textarea.style.height = "auto";
+  textarea.style.height = `${textarea.scrollHeight + 2}px`;
+}
+
+watch(text, autoResize, { flush: "post" });
+
 onMounted(() => {
+  autoResize();
   if (!props.autofocus) return;
   focusTimer = originalSetTimeout(() => {
     const textarea = textareaRef.value;
@@ -523,8 +535,8 @@ defineExpose({ shake });
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 8px;
   resize: none;
-  /* Fixed height: long comments scroll inside instead of growing the popup. */
-  height: 320px;
+  min-height: 200px;
+  max-height: 320px;
   overflow-y: auto;
   outline: none;
   transition: border-color 0.15s ease;
