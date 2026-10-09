@@ -151,7 +151,7 @@ watch(
 
 let focusTimer: ReturnType<typeof setTimeout> | null = null;
 
-// Grows with the comment from its 200px min-height up to its 320px
+// Grows with the comment from its 120px min-height up to its 320px
 // max-height, then scrolls. scrollHeight excludes the 1px borders.
 function autoResize() {
   const textarea = textareaRef.value;
@@ -535,7 +535,7 @@ defineExpose({ shake });
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 8px;
   resize: none;
-  min-height: 200px;
+  min-height: 120px;
   max-height: 320px;
   overflow-y: auto;
   outline: none;
