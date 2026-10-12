@@ -1297,7 +1297,7 @@ function guardedToggleHandoff()  { attempt(popovers.toggleHandoff) }
 function guardedToggleMore()     { attempt(popovers.toggleMore) }
 // Exiting Edit mode (panel already open) is an exit, not a mode switch: close
 // the panel and dismiss the comment popup that came with the selection, the
-// same way F does — no shake. Entering stays guarded, and is exclusive with
+// same way Shift+Option+B does — no shake. Entering stays guarded, and is exclusive with
 // dev-inspect/handoff too (closeOtherPopovers only knows popovers + design/
 // draw/measurement, so exitHandoffAndInspect covers the other two).
 function guardedToggleInspect() {

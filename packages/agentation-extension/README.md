@@ -34,7 +34,7 @@ click on **Reload** in the extensions page.
 ## Use
 
 - The extension's toolbar button turns Agentation on or off for localhost:3000.
-- On the page: **F** opens the toolbar, **Ctrl+Esc** closes it, **E** opens
+- On the page: **Shift+Option+B** opens or closes the toolbar, **E** opens
   the inspect panel. Copy the output and paste it into Claude Code in
   `~/holistics`.
 
