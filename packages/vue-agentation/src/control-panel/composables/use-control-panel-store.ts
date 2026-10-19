@@ -87,6 +87,22 @@ export function useControlPanelStore() {
     changes.delete(elementPath)
   }
 
+  // Drop the recorded changes for some properties of one element, from the
+  // history and from both undo stacks (used when a section is reset)
+  function discardChanges(elementPath: string, properties: ReadonlySet<string>) {
+    const keep = (c: Change) => c.elementPath !== elementPath || !properties.has(c.property)
+    const remaining = (changes.get(elementPath) ?? []).filter(keep)
+    if (remaining.length > 0) changes.set(elementPath, remaining)
+    else changes.delete(elementPath)
+
+    const prune = (stack: UndoEntry[]) => stack
+      .map(entry => ({ ...entry, changes: entry.changes.filter(keep) }))
+      .filter(entry => entry.changes.length > 0)
+    undoStack.value = prune(undoStack.value)
+    redoStack.value = prune(redoStack.value)
+    batchedChanges = batchedChanges.filter(keep)
+  }
+
   // Clear all changes
   function clearAll() {
     changes.clear()
@@ -114,6 +130,7 @@ export function useControlPanelStore() {
     getChangesForElement,
     getLatestValue,
     clearChanges,
+    discardChanges,
     clearAll,
     canUndo,
     canRedo,

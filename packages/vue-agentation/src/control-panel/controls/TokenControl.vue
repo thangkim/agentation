@@ -8,7 +8,7 @@
 import { ref, computed } from 'vue'
 import PanelIcon from '../PanelIcon.vue'
 import SelectControl from './SelectControl.vue'
-import SliderControl from './SliderControl.vue'
+import ValueField from './ValueField.vue'
 import ColorControl from './ColorControl.vue'
 import TextControl from './TextControl.vue'
 
@@ -28,6 +28,8 @@ const props = defineProps<{
   max?: number
   step?: number
   unit?: string
+  /** Blue dot: the value was edited in this session */
+  edited?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -61,19 +63,21 @@ function handleSelect(value: string) {
       :label="label"
       :model-value="selected"
       :options="options"
+      :edited="edited"
       searchable
       @update:model-value="handleSelect"
     />
     <div v-else class="token-custom-row">
-      <SliderControl
+      <ValueField
         v-if="custom === 'slider'"
         class="token-custom-control"
         :label="label"
-        :model-value="numericValue ?? 0"
-        :min="min ?? 0"
-        :max="max ?? 100"
+        :model-value="`${numericValue ?? 0}${unit ?? ''}`"
+        :unit="unit || 'px'"
         :step="step ?? 1"
-        :unit="unit"
+        :min="min"
+        :max="max"
+        :edited="edited"
         @update:model-value="emit('custom', $event)"
       />
       <ColorControl
@@ -81,6 +85,7 @@ function handleSelect(value: string) {
         class="token-custom-control"
         :label="label"
         :model-value="rawValue ?? ''"
+        :edited="edited"
         @update:model-value="emit('custom', $event)"
       />
       <TextControl
@@ -88,6 +93,8 @@ function handleSelect(value: string) {
         class="token-custom-control"
         :label="label"
         :model-value="rawValue ?? ''"
+        :edited="edited"
+        mono
         @update:model-value="emit('custom', $event)"
       />
       <button
@@ -125,7 +132,7 @@ function handleSelect(value: string) {
   padding: 0;
   color: var(--cp-text-label);
   background: var(--cp-surface);
-  border: none;
+  border: 1px solid var(--cp-border);
   border-radius: var(--cp-radius);
   cursor: pointer;
   transition: background 0.15s, color 0.15s;

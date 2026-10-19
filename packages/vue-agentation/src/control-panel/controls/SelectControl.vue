@@ -15,6 +15,8 @@ const props = defineProps<{
   options: SelectOption[]
   /** Adds a filter input above the options — for long lists like design tokens */
   searchable?: boolean
+  /** Blue dot: the value was edited in this session */
+  edited?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -30,13 +32,9 @@ const searchInputRef = ref<HTMLInputElement | null>(null)
 const searchQuery = ref('')
 const pos = ref<{ top: number; left: number; width: number; above: boolean } | null>(null)
 
-function toTitleCase(s: string): string {
-  return s.replace(/\b\w/g, (c) => c.toUpperCase())
-}
-
 const normalized = computed(() => {
   return props.options.map((opt) =>
-    typeof opt === 'string' ? { value: opt, label: toTitleCase(opt) } : opt
+    typeof opt === 'string' ? { value: opt, label: opt } : opt
   )
 })
 
@@ -120,6 +118,7 @@ const windowInnerHeight = computed(() => typeof window !== 'undefined' ? window.
       ref="triggerRef"
       class="select-trigger"
       :data-open="String(isOpen)"
+      :data-edited="edited || undefined"
       @click="isOpen = !isOpen"
     >
       <span class="select-label">{{ label }}</span>
@@ -198,21 +197,23 @@ const windowInnerHeight = computed(() => typeof window !== 'undefined' ? window.
 .select-row {}
 
 .select-trigger {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   width: 100%;
   height: var(--cp-row-height);
-  padding: 0 12px;
+  padding: 0 6px 0 10px;
   font-family: inherit;
   font-size: 13px;
   font-weight: 500;
-  color: var(--cp-text-label);
+  color: var(--cp-text-secondary);
   background: var(--cp-surface);
-  border: none;
+  border: 1px solid var(--cp-border);
   border-radius: var(--cp-radius);
   cursor: pointer;
-  transition: background 0.15s;
+  transition: background 0.15s, border-color 0.15s;
 
   &:hover {
     background: var(--cp-surface-hover);
@@ -220,28 +221,41 @@ const windowInnerHeight = computed(() => typeof window !== 'undefined' ? window.
 
   &[data-open="true"] {
     background: var(--cp-surface-active);
+    border-color: var(--cp-border-hover);
+  }
+
+  &[data-edited]::before {
+    content: '';
+    position: absolute;
+    left: 3px;
+    top: 50%;
+    width: 4px;
+    height: 4px;
+    margin-top: -2px;
+    border-radius: 50%;
+    background: var(--cp-accent);
   }
 }
 
 .select-label {
   font-size: 13px;
   font-weight: 500;
-  color: var(--cp-text-label);
+  color: var(--cp-text-secondary);
   flex-shrink: 0;
-  transform: translateY(-0.5px);
 }
 
 .select-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
+  min-width: 0;
 }
 
 .select-value {
+  font-family: ui-monospace, 'SF Mono', 'Courier New', monospace;
   font-size: 13px;
   font-weight: 500;
-  color: var(--cp-text-label);
-  transform: translateY(-0.5px);
+  color: var(--cp-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

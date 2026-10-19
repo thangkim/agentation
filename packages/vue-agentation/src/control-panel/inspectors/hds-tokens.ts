@@ -113,6 +113,23 @@ for (const [prop, prefix] of Object.entries(SPACING_PREFIX)) {
   }
 }
 
+// Pseudo-properties for the "X & Y" padding and margin modes: one class sets both sides of an axis.
+const AXIS_PREFIX: Record<string, { prefix: string; sides: [string, string] }> = {
+  'padding-x': { prefix: 'px', sides: ['padding-left', 'padding-right'] },
+  'padding-y': { prefix: 'py', sides: ['padding-top', 'padding-bottom'] },
+  'margin-x': { prefix: 'mx', sides: ['margin-left', 'margin-right'] },
+  'margin-y': { prefix: 'my', sides: ['margin-top', 'margin-bottom'] },
+}
+
+for (const [prop, { prefix, sides }] of Object.entries(AXIS_PREFIX)) {
+  const steps = prop.startsWith('margin') ? [...SPACING_STEPS, 'auto'] : SPACING_STEPS
+  SPECS[prop] = {
+    tokens: steps.map(step => `${prefix}-${step}`),
+    family: new RegExp(`^${prop.startsWith('margin') ? '-?' : ''}${prefix}-\\S+$`),
+    cssProps: sides,
+  }
+}
+
 for (const [prop, prefix] of Object.entries(RADIUS_PREFIX)) {
   SPECS[prop] = {
     tokens: RADIUS_STEPS.map(step => withStep(prefix, step)),

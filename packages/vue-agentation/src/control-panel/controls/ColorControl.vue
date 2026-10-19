@@ -8,6 +8,10 @@ import { ref, watch } from 'vue'
 const props = defineProps<{
   label: string
   modelValue: string
+  /** Accepts "none" and shows it when the color is transparent */
+  allowNone?: boolean
+  /** Blue dot: the value was edited in this session */
+  edited?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -24,6 +28,11 @@ function rgbToHex(color: string): string {
   const g = parseInt(match[2]).toString(16).padStart(2, '0')
   const b = parseInt(match[3]).toString(16).padStart(2, '0')
   return `#${r}${g}${b}`
+}
+
+function isTransparent(color: string): boolean {
+  const c = color.replace(/\s/g, '')
+  return !c || c === 'transparent' || c === 'none' || /^rgba\(\d+,\d+,\d+,0\)$/.test(c) || /^#[0-9a-f]{6}00$/i.test(c)
 }
 
 // Normalize any color format to hex for display
@@ -52,7 +61,9 @@ function expandShorthandHex(hex: string): string {
 
 function handleTextSubmit() {
   isEditing.value = false
-  if (HEX_COLOR_REGEX.test(editValue.value)) {
+  if (props.allowNone && /^(none|transparent)$/i.test(editValue.value.trim())) {
+    emit('update:modelValue', 'transparent')
+  } else if (HEX_COLOR_REGEX.test(editValue.value)) {
     emit('update:modelValue', editValue.value)
   } else {
     editValue.value = props.modelValue
@@ -85,7 +96,7 @@ function getNativeColorValue(): string {
 </script>
 
 <template>
-  <div class="color-control">
+  <div class="color-control" :data-edited="edited || undefined">
     <span class="color-label">{{ label }}</span>
     <div class="color-inputs">
       <input
@@ -100,13 +111,15 @@ function getNativeColorValue(): string {
       <span
         v-else
         class="color-hex"
+        :class="{ 'is-none': allowNone && isTransparent(modelValue ?? '') }"
         @click="isEditing = true"
       >
-        {{ normalizeColor(modelValue ?? '').toUpperCase() }}
+        {{ allowNone && isTransparent(modelValue ?? '') ? 'None' : normalizeColor(modelValue ?? '').toUpperCase() }}
       </span>
       <button
         class="color-swatch"
-        :style="{ backgroundColor: normalizeColor(modelValue) }"
+        :class="{ 'is-none': allowNone && isTransparent(modelValue ?? '') }"
+        :style="allowNone && isTransparent(modelValue ?? '') ? undefined : { backgroundColor: normalizeColor(modelValue) }"
         title="Pick color"
         @click="handleSwatchClick"
       />
@@ -123,22 +136,35 @@ function getNativeColorValue(): string {
 
 <style scoped>
 .color-control {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   height: var(--cp-row-height);
-  padding: 0 10px;
+  padding: 0 4px 0 10px;
   background: var(--cp-surface);
+  border: 1px solid var(--cp-border);
   border-radius: var(--cp-radius);
   min-width: 0;
+
+  &[data-edited]::before {
+    content: '';
+    position: absolute;
+    left: 3px;
+    top: 50%;
+    width: 4px;
+    height: 4px;
+    margin-top: -2px;
+    border-radius: 50%;
+    background: var(--cp-accent);
+  }
 }
 
 .color-label {
   font-size: 13px;
   font-weight: 500;
-  color: var(--cp-text-label);
-  transform: translateY(-0.5px);
+  color: var(--cp-text-secondary);
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -157,10 +183,14 @@ function getNativeColorValue(): string {
   font-size: 13px;
   font-weight: 500;
   font-family: ui-monospace, 'SF Mono', 'Courier New', monospace;
-  color: var(--cp-text-label);
+  color: var(--cp-text-primary);
   cursor: text;
-  transform: translateY(-0.5px);
   white-space: nowrap;
+
+  &.is-none {
+    color: var(--cp-text-secondary);
+    font-family: inherit;
+  }
 }
 
 .color-hex-input {
@@ -182,9 +212,9 @@ function getNativeColorValue(): string {
 }
 
 .color-swatch {
-  width: 20px;
-  min-width: 20px;
-  height: 20px;
+  width: 18px;
+  min-width: 18px;
+  height: 18px;
   aspect-ratio: 1;
   flex-shrink: 0;
   border-radius: 4px;
@@ -194,6 +224,10 @@ function getNativeColorValue(): string {
 
   &:hover {
     transform: scale(1.1);
+  }
+
+  &.is-none {
+    background: linear-gradient(135deg, transparent 46%, rgba(255, 255, 255, 0.35) 46%, rgba(255, 255, 255, 0.35) 54%, transparent 54%);
   }
 }
 

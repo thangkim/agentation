@@ -2,11 +2,7 @@
 // CSS Inspection — Read computed styles and group by category
 // =============================================================================
 
-import { ref } from 'vue'
 import type { CssPropertyGroup, CssProperty, ElementCategory } from '../types'
-
-// Inspect panel tab the user picked last — shared across editor instances
-const rememberedTab = ref<string | null>(null)
 
 // CSS property groups (from Phase 3 plan)
 const CSS_PROPERTY_GROUPS: { name: string; label: string; properties: string[] }[] = [
@@ -336,6 +332,5 @@ export function useCssInspection() {
     SLIDER_DEFAULTS,
     SELECT_OPTIONS,
     GROUP_RELEVANCE,
-    rememberedTab,
   }
 }

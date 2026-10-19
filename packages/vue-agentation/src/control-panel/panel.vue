@@ -43,7 +43,7 @@ watch(() => props.isOpen, (open) => { if (open) drag.reset() })
 // panel docks beside it instead — left by default, right when the left lacks
 // room — and both share one drag (see use-popup-pair.ts). The toolbar stays.
 
-const PANEL_WIDTH = 332
+const PANEL_WIDTH = 360
 const PAIR_GAP = 8
 const EDGE_MARGIN = 16
 /** Below this the panel stops shrinking to keep the edges aligned and
@@ -111,7 +111,7 @@ const pairLayout = computed(() => {
 
   const left = side === 'left' ? popupLeft + shift - needed : popupRight + shift + PAIR_GAP
   // Tops line up; bottoms when the popup opens upward. The panel shrinks to
-  // the room on that side (its tab panels scroll), then keeps on screen.
+  // the room on that side (its sections scroll), then keeps on screen.
   const opensUp = anchor.bottom !== undefined
   const room = opensUp ? popupTop + height - EDGE_MARGIN : vh - EDGE_MARGIN - popupTop
   const maxHeight = Math.min(vh - 2 * EDGE_MARGIN, Math.max(PAIRED_MIN_HEIGHT, room))
@@ -313,7 +313,8 @@ function handleChange(property: string, value: string) {
   --cp-glass-bg: #1a1a1a;
   --cp-backdrop-blur: 20px;
   --cp-radius: 6px;
-  --cp-row-height: 26px;
+  --cp-row-height: 28px;
+  --cp-accent: #3b82f6;
   --cp-shadow: 0 4px 20px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(255, 255, 255, 0.08);
   font-family: system-ui, -apple-system, 'SF Pro Display', sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -328,7 +329,7 @@ function handleChange(property: string, value: string) {
   overflow: visible;
 
   & .panel-inner {
-    width: 300px;
+    width: 360px;
   }
 }
 
@@ -336,7 +337,7 @@ function handleChange(property: string, value: string) {
 .panel-popover {
   position: absolute;
   right: 0;
-  width: 332px;
+  width: 360px;
   bottom: calc(100% + 0.5rem);
   z-index: 1;
   overflow: visible;
@@ -359,11 +360,11 @@ function handleChange(property: string, value: string) {
   border-radius: 16px;
   backdrop-filter: blur(var(--cp-backdrop-blur));
   -webkit-backdrop-filter: blur(var(--cp-backdrop-blur));
-  padding: 12px 16px 14px 16px;
+  padding: 12px 0 0;
   transform: translateZ(0);
   transform-origin: top right;
-  /* Height follows the tallest tab (see CssPropertyEditor .tab-panels), capped
-     by the space above the toolbar; only the tab panels scroll past that. */
+  /* Grows with the sections (see CssPropertyEditor .edit-scroll), capped by
+     the space above the toolbar; only the sections scroll past that. */
   display: flex;
   flex-direction: column;
   max-height: calc(100vh - 120px);
@@ -386,11 +387,11 @@ function handleChange(property: string, value: string) {
   }
 }
 
-/* Panel header — stays put; only the tab panels scroll */
+/* Panel header — stays put; only the sections scroll */
 .panel-header {
   flex-shrink: 0;
-  padding: 0 0 10px 0;
-  margin: 0 0 10px 0;
+  padding: 0 16px 10px;
+  margin: 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
   display: flex;
   align-items: center;

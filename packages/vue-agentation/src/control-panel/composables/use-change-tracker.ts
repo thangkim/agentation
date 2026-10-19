@@ -105,6 +105,21 @@ export function useChangeTracker() {
     return success
   }
 
+  // Reset some properties of one element, leaving its other changes alone
+  function resetProperties(elementPath: string, properties: string[]): boolean {
+    const wanted = new Set(properties)
+    const changes = store.getChangesForElement(elementPath).filter((c) => wanted.has(c.property))
+    if (changes.length === 0) return true
+
+    const success = manipulation.applyUndo(changes.map((c) => ({
+      property: c.property,
+      oldValue: c.oldValue,
+      token: c.token,
+    })))
+    if (success) store.discardChanges(elementPath, wanted)
+    return success
+  }
+
   // Computed states from store
   const canUndo = computed(() => store.canUndo.value)
   const canRedo = computed(() => store.canRedo.value)
@@ -117,6 +132,7 @@ export function useChangeTracker() {
     getChangeCount,
     hasUnsavedChanges,
     resetChanges,
+    resetProperties,
     canUndo,
     canRedo,
     hasChanges,

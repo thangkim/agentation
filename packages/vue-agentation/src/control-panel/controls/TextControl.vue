@@ -12,6 +12,10 @@ const props = defineProps<{
   modelValue: string
   placeholder?: string
   multiline?: boolean
+  /** Blue dot: the value was edited in this session */
+  edited?: boolean
+  /** Right-align the value, like the numeric fields */
+  mono?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -73,7 +77,7 @@ defineExpose({ focus })
 </script>
 
 <template>
-  <div :class="['text-control', { 'is-multiline': multiline, 'is-expanded': isExpanded }]">
+  <div :class="['text-control', { 'is-multiline': multiline, 'is-expanded': isExpanded, 'is-mono': mono }]" :data-edited="edited || undefined">
     <label class="text-label">{{ label }}</label>
     <textarea
       v-if="multiline"
@@ -102,14 +106,32 @@ defineExpose({ focus })
 
 <style scoped>
 .text-control {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   height: var(--cp-row-height);
-  padding: 0 12px;
+  padding: 0 10px;
   background: var(--cp-surface);
+  border: 1px solid var(--cp-border);
   border-radius: var(--cp-radius);
+
+  &:focus-within {
+    border-color: var(--cp-border-hover);
+  }
+
+  &[data-edited]::before {
+    content: '';
+    position: absolute;
+    left: 3px;
+    top: 50%;
+    width: 4px;
+    height: 4px;
+    margin-top: -2px;
+    border-radius: 50%;
+    background: var(--cp-accent);
+  }
 
   &.is-expanded {
     align-items: flex-start;
@@ -123,7 +145,7 @@ defineExpose({ focus })
 .text-label {
   font-size: 13px;
   font-weight: 500;
-  color: var(--cp-text-label);
+  color: var(--cp-text-secondary);
   flex-shrink: 0;
 }
 
@@ -137,7 +159,7 @@ defineExpose({ focus })
   font-family: inherit;
   font-size: 13px;
   font-weight: 500;
-  color: var(--cp-text-label);
+  color: var(--cp-text-primary);
   background: transparent;
   border: none;
   padding: 0;
@@ -154,6 +176,10 @@ defineExpose({ focus })
   }
 }
 
+.is-mono .text-input {
+  font-family: ui-monospace, 'SF Mono', 'Courier New', monospace;
+}
+
 textarea.text-input {
   display: block;
   height: 18px;
@@ -163,7 +189,11 @@ textarea.text-input {
   white-space: pre;
 }
 
-.is-expanded textarea.text-input {
+.is-expanded .is-mono .text-input {
+  font-family: ui-monospace, 'SF Mono', 'Courier New', monospace;
+}
+
+textarea.text-input {
   text-align: left;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
