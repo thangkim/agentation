@@ -1,31 +1,40 @@
 {
   "manifest_version": 3,
   "name": "Agentation",
-  "version": "0.1.0",
-  "description": "Agentation toolbar on the local Holistics app (private, unpacked).",
+  "version": "0.2.0",
+  "description": "Agentation toolbar on the local Holistics app, and on any site you enable (private, unpacked).",
   "permissions": [
-    "storage"
+    "storage",
+    "activeTab",
+    "scripting"
   ],
   "host_permissions": [
     "http://localhost:3000/*",
-    "http://127.0.0.1:3000/*"
+    "http://127.0.0.1:3000/*",
+    "http://127.0.0.1:7878/*"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
   ],
   "background": {
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "Agentation: on"
+    "default_title": "Agentation"
   },
   "content_scripts": [
     {
       "matches": [
         "http://localhost:3000/*",
-        "http://127.0.0.1:3000/*"
+        "http://127.0.0.1:3000/*",
+        "http://127.0.0.1:7878/*"
       ],
       "js": [
         "bridge.js"
       ],
-      "run_at": "document_start"
+      "run_at": "document_start",
+      "all_frames": true
     }
   ],
   "web_accessible_resources": [
@@ -37,7 +46,8 @@
       ],
       "matches": [
         "http://localhost:3000/*",
-        "http://127.0.0.1:3000/*"
+        "http://127.0.0.1:3000/*",
+        "http://127.0.0.1:7878/*"
       ]
     }
   ]

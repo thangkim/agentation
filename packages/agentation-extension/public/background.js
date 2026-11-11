@@ -1,28 +1,118 @@
-// =============================================================================
-// Background service worker
-// =============================================================================
-//
-// Toolbar button: turns Agentation on or off (one switch for localhost:3000).
-//
+// Toolbar button.
+// - On localhost:3000 / 127.0.0.1:3000/7878: turns Agentation on or off globally.
+// - On any other http(s) site: enables or disables Agentation for that site only.
 
 const ENABLED_KEY = 'enabled'
+const SITES_KEY = 'sites'
+const LOCAL_HOSTS = new Set(['localhost:3000', '127.0.0.1:3000', '127.0.0.1:7878'])
 
 async function isEnabled() {
   const items = await chrome.storage.local.get({ [ENABLED_KEY]: true })
   return items[ENABLED_KEY] !== false
 }
 
-function showState(enabled) {
+async function getSites() {
+  const items = await chrome.storage.local.get({ [SITES_KEY]: [] })
+  return items[SITES_KEY]
+}
+
+function siteScriptId(pattern) {
+  return 'agentation-site-' + pattern.replace(/[^a-z0-9]/gi, '_')
+}
+
+function showGlobalState(enabled) {
   chrome.action.setBadgeText({ text: enabled ? '' : 'off' })
   chrome.action.setBadgeBackgroundColor({ color: '#727685' })
   chrome.action.setTitle({ title: `Agentation: ${enabled ? 'on' : 'off'}` })
 }
 
-chrome.action.onClicked.addListener(async () => {
-  const next = !(await isEnabled())
-  await chrome.storage.local.set({ [ENABLED_KEY]: next })
-  showState(next)
+async function showTabState(tabId, url) {
+  let text = ''
+  let title = 'Agentation'
+  try {
+    const u = new URL(url)
+    if (LOCAL_HOSTS.has(u.host)) {
+      const enabled = await isEnabled()
+      text = enabled ? '' : 'off'
+      title = `Agentation: ${enabled ? 'on' : 'off'}`
+    } else if (u.protocol === 'http:' || u.protocol === 'https:') {
+      const on = (await getSites()).includes(`${u.protocol}//${u.hostname}/*`)
+      text = on ? 'on' : ''
+      title = on ? 'Agentation: on for this site (click to turn off)' : 'Agentation: click to enable on this site'
+    }
+  } catch {}
+  chrome.action.setBadgeText({ tabId, text })
+  chrome.action.setBadgeBackgroundColor({ tabId, color: text === 'on' ? '#1f7a4d' : '#727685' })
+  chrome.action.setTitle({ tabId, title })
+}
+
+async function registerSite(pattern) {
+  const id = siteScriptId(pattern)
+  const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [id, id + '-page'] })
+  if (existing.length) await chrome.scripting.unregisterContentScripts({ ids: existing.map((s) => s.id) })
+  await chrome.scripting.registerContentScripts([
+    { id, matches: [pattern], js: ['site-bridge.js'], runAt: 'document_start', world: 'ISOLATED', persistAcrossSessions: true },
+    { id: id + '-page', matches: [pattern], js: ['page.js'], runAt: 'document_idle', world: 'MAIN', persistAcrossSessions: true },
+  ])
+}
+
+async function unregisterSite(pattern) {
+  const id = siteScriptId(pattern)
+  const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [id, id + '-page'] })
+  if (existing.length) await chrome.scripting.unregisterContentScripts({ ids: existing.map((s) => s.id) })
+}
+
+async function toggleSite(tab, u) {
+  const pattern = `${u.protocol}//${u.hostname}/*`
+
+  // Must be the first await: the user-gesture token is lost after other async work.
+  // Resolves instantly with no prompt when the origin is already granted.
+  const granted = await chrome.permissions.request({ origins: [pattern] })
+  if (!granted) return
+
+  const sites = await getSites()
+
+  if (sites.includes(pattern)) {
+    await unregisterSite(pattern)
+    await chrome.permissions.remove({ origins: [pattern] })
+    await chrome.storage.local.set({ [SITES_KEY]: sites.filter((s) => s !== pattern) })
+    await chrome.tabs.reload(tab.id)
+    return
+  }
+
+  await registerSite(pattern)
+  await chrome.storage.local.set({ [SITES_KEY]: [...sites, pattern] })
+  await chrome.storage.local.set({ [ENABLED_KEY]: true })
+  await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['site-bridge.js'] })
+  await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['page.js'], world: 'MAIN' })
+  await showTabState(tab.id, tab.url)
+}
+
+chrome.action.onClicked.addListener(async (tab) => {
+  let u
+  try {
+    u = new URL(tab.url ?? '')
+  } catch {
+    return
+  }
+
+  if (LOCAL_HOSTS.has(u.host)) {
+    const next = !(await isEnabled())
+    await chrome.storage.local.set({ [ENABLED_KEY]: next })
+    showGlobalState(next)
+    return
+  }
+
+  if (u.protocol === 'http:' || u.protocol === 'https:') await toggleSite(tab, u)
 })
 
-chrome.runtime.onInstalled.addListener(async () => showState(await isEnabled()))
-chrome.runtime.onStartup.addListener(async () => showState(await isEnabled()))
+chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
+  if (info.status === 'loading' || info.url) showTabState(tabId, info.url ?? tab.url ?? '')
+})
+chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+  const tab = await chrome.tabs.get(tabId)
+  showTabState(tabId, tab.url ?? '')
+})
+
+chrome.runtime.onInstalled.addListener(async () => showGlobalState(await isEnabled()))
+chrome.runtime.onStartup.addListener(async () => showGlobalState(await isEnabled()))
