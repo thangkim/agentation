@@ -1,28 +1,22 @@
 <script setup lang="ts">
 // =============================================================================
-// ControlPanel — Main panel, Agentation-styled, slides from right
+// ControlPanel — Main panel, Agentation-styled, docked to the left edge, full height
 // [RT-21] Receives selectedElement prop from host page
 // Output handled by Agentation toolbar
 // =============================================================================
 
-import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { computed, watch, onBeforeUnmount } from 'vue'
 import { Motion, AnimatePresence } from 'motion-v'
 import CssPropertyEditor from './CssPropertyEditor.vue'
 import { useCssManipulation } from './composables/use-css-manipulation'
 import { useChangeTracker } from './composables/use-change-tracker'
-import { useFloatingDrag } from '../composables/use-floating-drag'
-import { usePopupPair } from '../composables/use-popup-pair'
 import { identifyElement } from '../utils/element-identification'
 
 const props = defineProps<{
   element: HTMLElement | null
   isOpen?: boolean
-  /** When true, panel uses absolute positioning relative to parent (toolbar popover mode) */
-  popover?: boolean
   /** When true, multi-select is active — inspect not supported */
   isMultiSelect?: boolean
-  /** When true, panel flips below toolbar instead of above */
-  toolbarNearBottom?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -32,114 +26,6 @@ const emit = defineEmits<{
 
 const manipulation = useCssManipulation()
 const tracker = useChangeTracker()
-const drag = useFloatingDrag()
-const pair = usePopupPair()
-
-// Snap back to the anchored position each time the panel opens fresh.
-watch(() => props.isOpen, (open) => { if (open) drag.reset() })
-
-// ─── Pairing with the feedback popup ─────────────────────────────────────────
-// Popover mode docks above the toolbar. While a feedback popup is open the
-// panel docks beside it instead — left by default, right when the left lacks
-// room — and both share one drag (see use-popup-pair.ts). The toolbar stays.
-
-const PANEL_WIDTH = 360
-const PAIR_GAP = 8
-const EDGE_MARGIN = 16
-/** Below this the panel stops shrinking to keep the edges aligned and
- *  shifts to stay on screen instead. */
-const PAIRED_MIN_HEIGHT = 360
-
-const innerRef = ref<HTMLElement | null>(null)
-const panelHeight = ref(0)
-const viewport = ref({ width: 0, height: 0 })
-let resizeObserver: ResizeObserver | null = null
-
-function handleWindowResize() {
-  viewport.value = { width: window.innerWidth, height: window.innerHeight }
-}
-
-onMounted(() => {
-  handleWindowResize()
-  window.addEventListener('resize', handleWindowResize)
-})
-
-watch(innerRef, (el, prev) => {
-  resizeObserver ??= new ResizeObserver(() => {
-    panelHeight.value = innerRef.value?.offsetHeight ?? 0
-  })
-  if (prev) resizeObserver.unobserve(prev)
-  if (el) resizeObserver.observe(el)
-}, { immediate: true, flush: 'post' })
-
-onBeforeUnmount(() => {
-  window.removeEventListener('resize', handleWindowResize)
-  resizeObserver?.disconnect()
-  pair.shiftX.value = 0
-})
-
-const isPaired = computed(() => !!props.popover && !!props.isOpen && !!pair.owner.value && !!pair.anchor.value)
-
-// Placement from the popup's anchored box (before drag and shift), so the
-// chosen side and shift stay put while the pair is dragged.
-const pairLayout = computed(() => {
-  const anchor = pair.anchor.value
-  if (!isPaired.value || !anchor) return null
-  const { width, height } = pair.size.value
-  const vw = viewport.value.width
-  const vh = viewport.value.height
-
-  const popupLeft = anchor.centerX - width / 2
-  const popupRight = popupLeft + width
-  const popupTop = anchor.top ?? vh - (anchor.bottom ?? 0) - height
-  const needed = PANEL_WIDTH + PAIR_GAP
-  const roomLeft = popupLeft - EDGE_MARGIN
-  const roomRight = vw - EDGE_MARGIN - popupRight
-
-  // Neither side fits: take the roomier one and push the popup away from it.
-  let side: 'left' | 'right'
-  let shift = 0
-  if (roomLeft >= needed) side = 'left'
-  else if (roomRight >= needed) side = 'right'
-  else if (roomLeft >= roomRight) {
-    side = 'left'
-    shift = Math.min(needed - roomLeft, Math.max(0, roomRight))
-  } else {
-    side = 'right'
-    shift = -Math.min(needed - roomRight, Math.max(0, roomLeft))
-  }
-
-  const left = side === 'left' ? popupLeft + shift - needed : popupRight + shift + PAIR_GAP
-  // Tops line up; bottoms when the popup opens upward. The panel shrinks to
-  // the room on that side (its sections scroll), then keeps on screen.
-  const opensUp = anchor.bottom !== undefined
-  const room = opensUp ? popupTop + height - EDGE_MARGIN : vh - EDGE_MARGIN - popupTop
-  const maxHeight = Math.min(vh - 2 * EDGE_MARGIN, Math.max(PAIRED_MIN_HEIGHT, room))
-  const ownHeight = Math.min(panelHeight.value, maxHeight)
-  const alignedTop = opensUp ? popupTop + height - ownHeight : popupTop
-  const top = Math.max(EDGE_MARGIN, Math.min(vh - EDGE_MARGIN - ownHeight, alignedTop))
-  return { left, top, shift, maxHeight }
-})
-
-watch(() => pairLayout.value?.shift ?? 0, (shift) => { pair.shiftX.value = shift }, { immediate: true })
-watch(isPaired, () => drag.reset())
-
-const rootStyle = computed(() => {
-  const layout = pairLayout.value
-  if (layout) {
-    const offset = pair.drag.offset.value
-    return {
-      left: `${layout.left + offset.x}px`,
-      top: `${layout.top + offset.y}px`,
-      right: 'auto',
-      bottom: 'auto',
-    }
-  }
-  if (!props.popover) return { top: '16px', right: '16px' }
-  return props.toolbarNearBottom ? { bottom: 'auto', top: 'calc(100% + 0.5rem)' } : undefined
-})
-
-const activeDrag = computed(() => isPaired.value ? pair.drag : drag)
 
 function handlePanelMouseDown(e: MouseEvent) {
   // Blur whatever currently has focus outside the panel — e.g. the pending
@@ -153,9 +39,36 @@ function handlePanelMouseDown(e: MouseEvent) {
   if (active && active !== document.body && !panelEl.contains(active)) {
     active.blur()
   }
-
-  activeDrag.value.handleMouseDown(e)
 }
+
+// ─── Dock: push the page over instead of covering it ─────────────────────────
+// While the panel is open the page's root gets a left margin the width of the
+// panel, so every part of the page stays visible beside it.
+
+const PANEL_WIDTH = 360
+const DOCK_MARGIN_PROPS = ['margin-left', 'transition'] as const
+let savedRootStyle: Record<string, string> | null = null
+
+function dockPage() {
+  if (savedRootStyle || typeof document === 'undefined') return
+  const root = document.documentElement
+  savedRootStyle = Object.fromEntries(DOCK_MARGIN_PROPS.map(prop => [prop, root.style.getPropertyValue(prop)]))
+  root.style.setProperty('transition', 'margin-left 200ms cubic-bezier(0.4, 0, 0.2, 1)')
+  root.style.setProperty('margin-left', `${PANEL_WIDTH}px`)
+}
+
+function undockPage() {
+  if (!savedRootStyle) return
+  const root = document.documentElement
+  for (const prop of DOCK_MARGIN_PROPS) {
+    if (savedRootStyle[prop]) root.style.setProperty(prop, savedRootStyle[prop])
+    else root.style.removeProperty(prop)
+  }
+  savedRootStyle = null
+}
+
+watch(() => props.isOpen, (open) => { open ? dockPage() : undockPage() }, { immediate: true })
+onBeforeUnmount(undockPage)
 
 // Update manipulation selection when element changes
 watch(() => props.element, (el) => {
@@ -211,22 +124,18 @@ function handleChange(property: string, value: string) {
     <Motion
       v-if="isOpen"
       tag="div"
-      :class="['control-panel-root', popover ? 'panel-popover' : 'panel', { 'panel-paired': isPaired, 'pair-dragging': isPaired && pair.drag.isDragging.value }]"
+      class="control-panel-root panel"
       data-control-panel
-      :initial="popover ? { y: toolbarNearBottom ? -10 : 10, opacity: 0, scale: 0.96 } : { x: 300, opacity: 0 }"
-      :animate="popover ? { y: 0, opacity: 1, scale: 1 } : { x: 0, opacity: 1 }"
-      :exit="popover ? { y: toolbarNearBottom ? -10 : 10, opacity: 0, scale: 0.96 } : { x: 300, opacity: 0 }"
+      :initial="{ x: -24, opacity: 0 }"
+      :animate="{ x: 0, opacity: 1 }"
+      :exit="{ x: -24, opacity: 0 }"
       :transition="{ type: 'spring', visualDuration: 0.25, bounce: 0.05 }"
-      :style="rootStyle"
       @click.stop
       @mousedown.stop
       @pointerdown.stop
     >
       <div
-        ref="innerRef"
         class="panel-inner"
-        :class="{ 'is-dragging': activeDrag.isDragging.value }"
-        :style="pairLayout ? { maxHeight: `${pairLayout.maxHeight}px` } : { transform: `translate(${drag.offset.value.x}px, ${drag.offset.value.y}px)` }"
         @mousedown="handlePanelMouseDown"
       >
         <!-- Header -->
@@ -321,70 +230,40 @@ function handleChange(property: string, value: string) {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Panel container — default: fixed (standalone page usage) */
+/* Panel container — docked to the left edge, full viewport height */
 .panel {
   position: fixed;
-  z-index: 9999;
-  max-height: calc(100vh - 32px);
-  overflow: visible;
-
-  & .panel-inner {
-    width: 360px;
-  }
-}
-
-/* Panel container — popover: absolute (toolbar-embedded usage) */
-.panel-popover {
-  position: absolute;
-  right: 0;
+  top: 0;
+  bottom: 0;
+  left: 0;
   width: 360px;
-  bottom: calc(100% + 0.5rem);
-  z-index: 1;
-  overflow: visible;
-}
-
-/* Popover docked beside the feedback popup — left/top come from pairLayout.
-   Left/top ease like the popup's retarget slide, except mid-drag. */
-.panel-paired {
-  position: fixed;
-  transition: left 180ms cubic-bezier(0.4, 0, 0.2, 1), top 180ms cubic-bezier(0.4, 0, 0.2, 1);
-
-  &.pair-dragging {
-    transition: none;
-  }
+  z-index: 2147483000;
 }
 
 .panel-inner {
   background: var(--cp-glass-bg);
   border: 1px solid var(--cp-border);
-  border-radius: 16px;
+  border-width: 0 1px 0 0;
+  border-radius: 0;
   backdrop-filter: blur(var(--cp-backdrop-blur));
   -webkit-backdrop-filter: blur(var(--cp-backdrop-blur));
   padding: 12px 0 0;
   transform: translateZ(0);
-  transform-origin: top right;
-  /* Grows with the sections (see CssPropertyEditor .edit-scroll), capped by
-     the space above the toolbar; only the sections scroll past that. */
+  /* Fills the dock; only the sections scroll (see CssPropertyEditor .edit-scroll). */
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 120px);
+  height: 100%;
   overflow: hidden;
   width: 100%;
   box-shadow: var(--cp-shadow);
   overscroll-behavior: none;
   -webkit-overflow-scrolling: touch;
-  cursor: grab;
 
   &::-webkit-scrollbar {
     display: none;
   }
   -ms-overflow-style: none;
   scrollbar-width: none;
-
-  &.is-dragging {
-    cursor: grabbing;
-    user-select: none;
-  }
 }
 
 /* Panel header — stays put; only the sections scroll */

@@ -38,13 +38,11 @@ const cssChangesForPopup = computed(() => {
 
 <template>
   <Agentation :css-changes="cssChangesForPopup" @annotations-clear="handleAnnotationsClear">
-    <template #inspect-panel="{ isOpen, element, close, isMultiSelect, toolbarNearBottom }">
+    <template #inspect-panel="{ isOpen, element, close, isMultiSelect }">
       <ControlPanel
         :element="element"
         :is-open="isOpen"
-        :popover="true"
         :is-multi-select="isMultiSelect"
-        :toolbar-near-bottom="toolbarNearBottom"
         @close="close"
       />
     </template>
