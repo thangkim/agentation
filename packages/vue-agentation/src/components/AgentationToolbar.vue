@@ -484,7 +484,7 @@ function handleButton(action: () => void) {
       @click="!isActive ? handleToggleActive() : undefined"
       :role="!isActive ? 'button' : undefined"
       :tabindex="!isActive ? 0 : -1"
-      :title="!isActive ? 'Start feedback mode (⇧⌥B)' : undefined"
+      :title="!isActive ? 'Start feedback mode (⇧⌥A)' : undefined"
     >
       <!-- Toggle content: visible when collapsed -->
       <div :class="['toggle-content', 'ag-toolbar-toggle', !isActive ? 'visible' : 'hidden']">
@@ -837,7 +837,7 @@ function handleButton(action: () => void) {
           </button>
           <template #content>
             Exit
-            <span class="shortcut">⇧⌥B</span>
+            <span class="shortcut">⇧⌥A</span>
           </template>
         </AgentationTooltip>
       </div>

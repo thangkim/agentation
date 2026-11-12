@@ -1020,7 +1020,7 @@ useKeyboardShortcuts({
   clearMeasurements: measurementMode.clearAll,
 })
 
-// ─── Modifier tracking for cmd+shift multi-select ────────────────────────────
+// ─── Modifier tracking for shift+click multi-select ────────────────────────────
 
 useModifierTracking({
   isActive,
@@ -1117,8 +1117,8 @@ const {
   onHoverPosition: (x, y) => { hoverPosition.value = { x, y } },
   onClickElement: (pending) => {
     // In handoff mode, left-click is the primary action: it opens the
-    // handoff composer for the clicked element. Multi-select (cmd+shift+
-    // click drag finalize) is intentionally ignored — phase 6 was cancelled.
+    // handoff composer for the clicked element. Multi-select (shift+
+    // click, finalized on shift release) is intentionally ignored — phase 6 was cancelled.
     // Target = the deepest clicked DOM element (matches annotation mode);
     // designer can re-anchor via breadcrumb chips in the composer.
     if (isHandoffMode.value) {
@@ -1297,7 +1297,7 @@ function guardedToggleHandoff()  { attempt(popovers.toggleHandoff) }
 function guardedToggleMore()     { attempt(popovers.toggleMore) }
 // Exiting Edit mode (panel already open) is an exit, not a mode switch: close
 // the panel and dismiss the comment popup that came with the selection, the
-// same way Shift+Option+B does — no shake. Entering stays guarded, and is exclusive with
+// same way Shift+Option+A does — no shake. Entering stays guarded, and is exclusive with
 // dev-inspect/handoff too (closeOtherPopovers only knows popovers + design/
 // draw/measurement, so exitHandoffAndInspect covers the other two).
 function guardedToggleInspect() {

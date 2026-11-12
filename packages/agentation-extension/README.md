@@ -38,7 +38,7 @@ click on **Reload** in the extensions page.
   site only: Chrome asks for access to that site, then the toolbar mounts and
   stays on for it across visits. Click again to remove it. The badge shows
   `on` on enabled sites.
-- On the page: **Shift+Option+B** opens or closes the toolbar, **E** opens
+- On the page: **Shift+Option+A** opens or closes the toolbar, **E** opens
   the inspect panel. Copy the output and paste it into Claude Code in
   `~/holistics`.
 

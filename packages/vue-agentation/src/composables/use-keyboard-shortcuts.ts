@@ -4,10 +4,10 @@
 //
 // Global keydown listener wiring toolbar actions to keyboard shortcuts.
 // Escape chain: settings → design mode → draw mode → multi-select → deactivate.
-// Shift+Option+B toggles the toolbar the same way: expands it when collapsed,
+// Shift+Option+A toggles the toolbar the same way: expands it when collapsed,
 // and collapses everything (closing panels, exiting modes) when pressed again
 // while active. Esc reaches the same end state one step at a time;
-// Shift+Option+B does it in a single press.
+// Shift+Option+A does it in a single press.
 // Cmd+Z undo for last deleted annotation.
 // Ported from React source ~lines 3365-3503.
 //
@@ -55,7 +55,7 @@ export type KeyboardShortcutHandlers = {
   showInspect: Ref<boolean>
   /** Closes toolbar popovers the shortcut handler itself doesn't track (history,
    *  handoff, more, measure shortcuts, the handoff composer) — called before the
-   *  Shift+Option+B collapse chain so nothing is left open behind a collapsed toolbar. */
+   *  Shift+Option+A collapse chain so nothing is left open behind a collapsed toolbar. */
   closeExtraPanels?: () => void
   /** Inspect mode (DevMode-style element inspection, distinct from the inspect panel above). */
   toggleInspectMode: () => void
@@ -172,7 +172,7 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
         return
       }
       // 7. Nothing else was open — deactivate the toolbar (same end state
-      // Shift+Option+B reaches in one press).
+      // Shift+Option+A reaches in one press).
       if (isActive.value) {
         deactivate()
       }
@@ -191,19 +191,6 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     }
 
     // -------------------------------------------------------------------------
-    // Cmd/Ctrl+Shift+F — toggle feedback mode
-    // -------------------------------------------------------------------------
-    if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === 'f' || e.key === 'F')) {
-      e.preventDefault()
-      if (isActive.value) {
-        deactivate()
-      } else {
-        setIsActive(true)
-      }
-      return
-    }
-
-    // -------------------------------------------------------------------------
     // Cmd+Z — undo last annotation deletion
     // [H3 fix] Only intercept when active and NOT typing in an input field
     // -------------------------------------------------------------------------
@@ -216,11 +203,11 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     }
 
     // -------------------------------------------------------------------------
-    // Shift+Option+B — toggle the toolbar: expands it when collapsed; pressed
+    // Shift+Option+A — toggle the toolbar: expands it when collapsed; pressed
     // again while active, it closes every panel/mode and collapses it in one
     // press. Matched on e.code because Option rewrites e.key on macOS.
     // -------------------------------------------------------------------------
-    if (e.code === 'KeyB' && e.shiftKey && e.altKey && !isTyping && !e.metaKey && !e.ctrlKey) {
+    if (e.code === 'KeyA' && e.shiftKey && e.altKey && !isTyping && !e.metaKey && !e.ctrlKey) {
       e.preventDefault()
       if (!isActive.value) {
         setIsActive(true)

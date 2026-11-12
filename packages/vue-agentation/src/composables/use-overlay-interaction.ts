@@ -207,7 +207,7 @@ export function useOverlayInteraction(options: {
   const isScrolling = ref(false)
   let lastElementUpdate = 0
 
-  // Accumulated cmd+shift+click elements (cleared when pendingAnnotation is set)
+  // Accumulated shift+click elements (cleared when pendingAnnotation is set)
   const pendingMultiSelectElements = ref<PendingMultiSelectItem[]>([])
 
   // ---------------------------------------------------------------------------
@@ -532,8 +532,10 @@ export function useOverlayInteraction(options: {
     if (closestCrossingShadow(target, '[data-agentation-context-menu]')) return
     if (closestCrossingShadow(target, '[data-agentation-root]')) return
 
-    // React lines 1943-1980: cmd+shift+click for multi-element selection
-    if ((e.metaKey || e.ctrlKey) && e.shiftKey && !hasPopup?.()) {
+    // Shift+click accumulates elements for one multi-element annotation. It only
+    // applies while annotation is interactive, so shift-clicks in draw, measure,
+    // inspect and design modes (or with the toolbar off) stay untouched.
+    if (e.shiftKey && !hasPopup?.() && isInteractive()) {
       e.preventDefault()
       e.stopPropagation()
 
@@ -666,8 +668,11 @@ export function useOverlayInteraction(options: {
     if (closestCrossingShadow(target, '[data-control-panel-dropdown]')) return
     if (closestCrossingShadow(target, '[data-agentation-context-menu]')) return
 
-    // React lines 2137-2180: don't start drag on text elements - allow native text selection
+    // React lines 2137-2180: don't start drag on text elements - allow native text selection.
+    // Shift+mousedown would extend the browser selection across the page, which
+    // fights shift+click multi-select, so it is suppressed.
     if (TEXT_TAGS.has(target.tagName) || target.isContentEditable) {
+      if (e.shiftKey) e.preventDefault()
       return
     }
 
