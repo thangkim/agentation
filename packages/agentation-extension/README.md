@@ -65,6 +65,12 @@ All toolbar CSS is inlined into `page.js` and injected on mount. There's no
 shadow root: the toolbar teleports tooltips, dropdowns and its click shield to
 `<body>`, the same as in the prototype app.
 
+Pages that mount their own Agentation (the prototype app in dev, on
+localhost:3000) would show a second toolbar on top of this one. While the
+extension is on, `page.ts` hides that copy and makes it inert, and swallows its
+Cmd/Ctrl+Shift+F toggle, so the extension's toolbar is the only one in use.
+Turning the extension off brings the page's copy back.
+
 Not available here: the Cloudflare feedback overlay and the open-in-editor
 link, which need the prototype app's server.
 

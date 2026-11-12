@@ -28,6 +28,81 @@ const STATE_EVENT = 'agentation-extension:state'
 
 let app: App | null = null
 
+// -----------------------------------------------------------------------------
+// Page-owned Agentation
+// -----------------------------------------------------------------------------
+//
+// The prototype app mounts its own (often older) Agentation in dev. Both
+// toolbars sit in the same corner and the page's renders later, so it covers
+// ours: clicks open the page's toolbar, which has no Draw mode, and D/T/R/O/L
+// do nothing. While the extension is on, everything the page's Agentation
+// teleports to <body> is hidden and inert, so the extension's is the one in use.
+
+const HIDDEN_ATTR = 'data-agentation-extension-hidden'
+const HIDE_STYLE_ID = 'agentation-extension-hide-page-copy'
+
+interface VueInstance {
+  type?: { name?: string; __name?: string }
+  parent?: VueInstance | null
+  appContext?: { app?: unknown }
+}
+
+let observer: MutationObserver | null = null
+
+/** True when `el` was rendered by an Agentation that belongs to the page, not to us. */
+function isPageAgentation(el: Element): boolean {
+  let inst = (el as Element & { __vueParentComponent?: VueInstance }).__vueParentComponent ?? null
+  if (!inst || inst.appContext?.app === app) return false
+  for (; inst; inst = inst.parent ?? null) {
+    const name = inst.type?.name ?? inst.type?.__name
+    if (name === 'Agentation' || name === 'AgentationWithInspectPanel') return true
+  }
+  return false
+}
+
+function hidePageAgentation() {
+  for (const el of Array.from(document.body.children)) {
+    if (el.id === ROOT_ID || el.hasAttribute(HIDDEN_ATTR) || !isPageAgentation(el)) continue
+    el.setAttribute(HIDDEN_ATTR, '')
+    el.setAttribute('inert', '')
+  }
+}
+
+function restorePageAgentation() {
+  for (const el of Array.from(document.querySelectorAll(`[${HIDDEN_ATTR}]`))) {
+    el.removeAttribute(HIDDEN_ATTR)
+    el.removeAttribute('inert')
+  }
+}
+
+/** The page's toolbar toggles on Cmd/Ctrl+Shift+F; hidden, it would block clicks while active. */
+function swallowPageToggle(e: KeyboardEvent) {
+  if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.code !== 'KeyF') return
+  if (!document.querySelector(`[${HIDDEN_ATTR}]`)) return
+  e.stopImmediatePropagation()
+}
+
+function startTakeover() {
+  const hide = document.createElement('style')
+  hide.id = HIDE_STYLE_ID
+  hide.textContent = `[${HIDDEN_ATTR}] { display: none !important; }`
+  document.head.appendChild(hide)
+  hidePageAgentation()
+  // Vue sets __vueParentComponent after inserting the node, so check once the
+  // current task has finished rather than inside the mutation itself.
+  observer = new MutationObserver(() => queueMicrotask(hidePageAgentation))
+  observer.observe(document.body, { childList: true })
+  window.addEventListener('keydown', swallowPageToggle, true)
+}
+
+function stopTakeover() {
+  observer?.disconnect()
+  observer = null
+  window.removeEventListener('keydown', swallowPageToggle, true)
+  restorePageAgentation()
+  document.getElementById(HIDE_STYLE_ID)?.remove()
+}
+
 function mount() {
   if (app) return
   const style = document.createElement('style')
@@ -42,9 +117,11 @@ function mount() {
 
   app = createApp(AgentationWithInspectPanel)
   app.mount(root)
+  startTakeover()
 }
 
 function unmount() {
+  stopTakeover()
   app?.unmount()
   app = null
   document.getElementById(ROOT_ID)?.remove()

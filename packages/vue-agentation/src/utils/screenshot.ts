@@ -23,6 +23,7 @@ import {
 } from '../handoff/bands-geometry'
 import type { Rect } from '../measurement/types'
 import { isHtmlElement } from './frame-pierce';
+import { captureWithVideoFrames } from './capture-video-frames';
 
 // Cache the import result so we only try once
 let _domCaptureModule: {
@@ -143,10 +144,10 @@ export async function captureDomRegion(
     const targetRect = target.getBoundingClientRect();
 
     // Render the target element at 1:1 CSS pixel scale
-    const domCanvas = await mod.domToCanvas(target, {
+    const domCanvas = await captureWithVideoFrames(target, {
       backgroundColor: "#ffffff",
       timeout: 5000,
-    });
+    }, mod.domToCanvas);
 
     // domToCanvas renders the element's full scrollable content.
     // We need to map our viewport capture region to the domCanvas coords.
@@ -391,7 +392,7 @@ export async function captureElementWithBands(
   let elemCanvas: HTMLCanvasElement | null = null
   try {
     const { width: elW, height: elH } = elRect
-    elemCanvas = await mod.domToCanvas(el, { timeout: 8000, scale: DPR, width: elW, height: elH, fetchFn })
+    elemCanvas = await captureWithVideoFrames(el, { timeout: 8000, scale: DPR, width: elW, height: elH, fetchFn }, mod.domToCanvas)
   } catch (err) {
     console.warn('[Agentation] captureElementWithBands: domToCanvas failed', err)
   } finally {

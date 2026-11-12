@@ -56,6 +56,8 @@ interface Props {
   editingTargetElements: HTMLElement[]
   editExiting: boolean
   editingCssChanges?: Array<{ property: string; value: string }>
+  /** Unsaved text to reopen the editing popup with, instead of the saved comment. */
+  editingDraft?: string | null
 
   // overlay drag state
   overlayDragging: boolean
@@ -93,7 +95,15 @@ function shake() {
   editingPopupRef.value?.shake?.()
 }
 
-defineExpose({ shake })
+/** What is typed in the open popups right now, unsaved. */
+function drafts(): { pending: string | null; editing: string | null } {
+  return {
+    pending: pendingPopupRef.value?.getText?.() ?? null,
+    editing: editingPopupRef.value?.getText?.() ?? null,
+  }
+}
+
+defineExpose({ shake, drafts })
 
 function onDragRectMounted(el: unknown) {
   props.setDragRect((el as HTMLDivElement | null) ?? null)
@@ -218,6 +228,7 @@ function onDragRectMounted(el: unknown) {
         :selected-text="pendingAnnotation.selectedText"
         :computed-styles="pendingAnnotation.computedStylesObj"
         :css-changes="cssChanges"
+        :initial-value="pendingAnnotation.draftComment ?? ''"
         :placeholder="
           pendingAnnotation.element === 'Area selection'
             ? 'What should change in this area?'
@@ -279,7 +290,7 @@ function onDragRectMounted(el: unknown) {
         :selected-text="editingAnnotation.selectedText"
         :computed-styles="parseComputedStylesString(editingAnnotation.computedStyles)"
         :css-changes="editingCssChanges"
-        :initial-value="editingAnnotation.comment"
+        :initial-value="editingDraft ?? editingAnnotation.comment"
         submit-label="Save"
         placeholder="Edit your feedback..."
         :show-delete="true"

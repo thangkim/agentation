@@ -31,7 +31,7 @@ import { installDiagnostic } from '../utils/vue-detection'
 
 // Composables
 import { useToolbarState, COLOR_OPTIONS } from '../composables/use-toolbar-state'
-import { useAnnotations } from '../composables/use-annotations'
+import { useAnnotations, type PendingAnnotation } from '../composables/use-annotations'
 import { useAnimationPause } from '../composables/use-animation-pause'
 import { useMarkerAnimations } from '../composables/use-marker-animations'
 import { useToolbarDrag } from '../composables/use-toolbar-drag'
@@ -734,7 +734,9 @@ const isToolbarNearBottom = computed(() => {
 })
 
 // Unified marker visibility
-const shouldShowMarkers = computed(() => isActive.value && showMarkers.value && !design.isDesignMode.value)
+const shouldShowMarkers = computed(() =>
+  isActive.value && showMarkers.value && !design.isDesignMode.value && !draw.active.value,
+)
 watch(shouldShowMarkers, (show) => {
   if (show) markers.showMarkers(annotations.value.map(a => a.id))
   else markers.hideMarkers()
@@ -829,6 +831,7 @@ watch(isActive, (active) => {
   if (active) feedbackEnabled.value = true
   if (!active) {
     drawConfirm.value = null
+    feedbackStash = null
     pendingAnnotation.value = null
     actions.editingAnnotation.value = null
     actions.editingTargetElement.value = null
@@ -1072,7 +1075,10 @@ const hoverInfo = ref<HoverInfo | null>(null)
 const hoverPosition = ref({ x: 0, y: 0 })
 
 watch(() => actions.editingAnnotation.value, (val, oldVal) => {
-  if (!val && oldVal) inspectedElement.value = null
+  if (!val && oldVal) {
+    inspectedElement.value = null
+    editingDraft.value = null
+  }
 })
 
 // Keeps a tooltip/popover's floating content forced "hovered" for as long as
@@ -1342,7 +1348,16 @@ async function enterDraw(tool: DrawTool) {
     draw.setTool(tool)
     return
   }
-  if (draw.capturing.value || pendingBlocksAction()) return
+  // Still taking the screenshot: the last tool pressed wins when the stage opens.
+  if (draw.capturing.value) {
+    draw.setTool(tool)
+    return
+  }
+  if (handoff.composerOpen.value) {
+    handoffOverlayRef.value?.shake?.()
+    return
+  }
+  stashFeedback()
   popovers.closeOtherPopovers('draw')
   exitHandoffAndInspect()
   clearPendingMultiSelect()
@@ -1350,6 +1365,58 @@ async function enterDraw(tool: DrawTool) {
   hoverInfo.value = null
   await draw.enter(tool)
 }
+
+// Draw mode turns Feedback off. A Feedback popup that is open when Draw starts
+// (new or being edited, typed text included) is put aside and reopens as it
+// was once Feedback is back on. Collapsing the toolbar drops it.
+interface FeedbackStash {
+  pending: PendingAnnotation | null
+  editing: { annotation: Annotation; target: HTMLElement | null; targets: HTMLElement[]; draft: string | null } | null
+}
+let feedbackStash: FeedbackStash | null = null
+/** Unsaved text the editing popup reopens with. */
+const editingDraft = ref<string | null>(null)
+
+function stashFeedback() {
+  const pending = pendingAnnotation.value
+  const editing = actions.editingAnnotation.value
+  if (!pending && !editing) return
+  const typed = overlayRef.value?.drafts?.()
+  feedbackStash = {
+    pending: pending ? { ...pending, draftComment: typed?.pending ?? pending.draftComment } : null,
+    editing: editing
+      ? {
+          annotation: editing,
+          target: actions.editingTargetElement.value,
+          targets: [...actions.editingTargetElements.value],
+          draft: typed?.editing ?? null,
+        }
+      : null,
+  }
+  pendingAnnotation.value = null
+  actions.editingAnnotation.value = null
+  actions.editingTargetElement.value = null
+  actions.editingTargetElements.value = []
+}
+
+function restoreFeedback() {
+  const stash = feedbackStash
+  feedbackStash = null
+  if (!stash) return
+  if (stash.pending) pendingAnnotation.value = stash.pending
+  const editing = stash.editing
+  if (editing && annotations.value.some(a => a.id === editing.annotation.id)) {
+    editingDraft.value = editing.draft
+    actions.editingAnnotation.value = editing.annotation
+    actions.editingTargetElement.value = editing.target
+    actions.editingTargetElements.value = editing.targets
+  }
+}
+
+const feedbackOpen = computed(() =>
+  isActive.value && feedbackEnabled.value && mode.value === 'annotate' && !draw.active.value && !draw.capturing.value,
+)
+watch(feedbackOpen, (open) => { if (open) restoreFeedback() })
 
 /** Leave Draw mode, asking first when the drawing has marks. */
 function requestLeaveDraw(after: () => void) {
@@ -1541,7 +1608,14 @@ function guardedToggleInspect() {
     popovers.showInspect.value = false
     return
   }
-  attempt(() => { exitHandoffAndInspect(); popovers.toggleInspect() })
+  // Edit selects elements through the same hover/click targeting as Feedback,
+  // so opening it switches Feedback on instead of leaving the page unselectable.
+  attempt(() => {
+    exitHandoffAndInspect()
+    feedbackEnabled.value = true
+    if (mode.value === 'idle') setMode('annotate')
+    popovers.toggleInspect()
+  })
 }
 function guardedToggleMeasureShortcuts() { attempt(popovers.toggleMeasureShortcuts) }
 
@@ -1881,6 +1955,7 @@ defineExpose({
         :editing-target-elements="actions.editingTargetElements.value"
         :edit-exiting="actions.editExiting.value"
         :editing-css-changes="editingCssChanges"
+        :editing-draft="editingDraft"
         :overlay-dragging="overlayDragging"
         :set-drag-rect="setDragRect"
         :drag-rect-style="dragRectCssStyle"

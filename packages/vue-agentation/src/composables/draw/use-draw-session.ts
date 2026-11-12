@@ -122,6 +122,8 @@ export function useDrawSession() {
     if (active.value || capturing.value) return
     capturing.value = true
     try {
+      // Let the toolbar paint its "capturing" state before the clone blocks the thread.
+      await new Promise<void>((resolve) => setTimeout(resolve, 50))
       original = await captureViewport()
       scene.reset(original)
       resetTransient()

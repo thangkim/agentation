@@ -4,6 +4,8 @@
 // same one the annotation screenshots use.
 // =============================================================================
 
+import { captureWithVideoFrames } from './capture-video-frames'
+
 export type ExportFormat = 'png' | 'jpeg' | 'webp'
 
 const MIME: Record<ExportFormat, string> = {
@@ -16,11 +18,11 @@ const EXTENSION: Record<ExportFormat, string> = { png: 'png', jpeg: 'jpg', webp:
 
 async function renderCanvas(element: HTMLElement, scale: number, format: ExportFormat): Promise<HTMLCanvasElement> {
   const { domToCanvas } = await import('modern-screenshot')
-  return domToCanvas(element, {
+  return captureWithVideoFrames(element, {
     scale,
     // JPEG has no alpha — transparent pixels would turn black
     backgroundColor: format === 'jpeg' ? '#ffffff' : undefined,
-  })
+  }, domToCanvas as (node: Node, options: Record<string, unknown>) => Promise<HTMLCanvasElement>)
 }
 
 /** Small PNG data URL of the element, for the panel preview. Null when capture is unavailable or fails. */

@@ -223,7 +223,7 @@ function toggleStyles() {
   }
 }
 
-defineExpose({ shake });
+defineExpose({ shake, getText: () => text.value });
 </script>
 
 <template>

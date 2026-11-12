@@ -51,6 +51,8 @@ export type PendingAnnotation = {
    *  Used by AnnotationPopup to force the current chip label to match the
    *  chip the user picked (rather than re-deriving from detectComponent). */
   forcedComponentName?: string
+  /** Unsaved text to reopen the popup with, kept while Draw mode was open. */
+  draftComment?: string
 }
 
 // Only render annotations that are not resolved or dismissed

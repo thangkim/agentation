@@ -17,6 +17,7 @@ import { reactive, readonly } from 'vue'
 
 import type { AppContext } from '../types'
 import { elementsFromPointDeep, isHtmlElement, toFramePoint } from '../utils/frame-pierce'
+import { captureWithVideoFrames } from '../utils/capture-video-frames'
 
 // ---------------------------------------------------------------------------
 // Lane 2 — semantic context registry
@@ -312,14 +313,14 @@ export async function captureAnnotationScreenshot(
     const lockedWidth = Math.ceil(target === document.body ? targetRect.width : target.scrollWidth || targetRect.width)
     const lockedHeight = Math.ceil(target === document.body ? targetRect.height : target.scrollHeight || targetRect.height)
 
-    const canvas = await mod.domToCanvas(target, {
+    const canvas = await captureWithVideoFrames(target, {
       backgroundColor: '#ffffff',
       scale: captureScale,
       timeout: 5000,
       fetchFn: fetchExternal,
       width: lockedWidth,
       height: lockedHeight,
-    })
+    }, mod.domToCanvas)
 
     const ratioX = canvas.width / (target.scrollWidth || targetRect.width)
     const ratioY = canvas.height / (target.scrollHeight || targetRect.height)

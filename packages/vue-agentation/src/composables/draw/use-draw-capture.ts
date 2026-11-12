@@ -18,6 +18,8 @@
 // Draw mode still opens on a plain light-grey canvas.
 //
 
+import { captureWithVideoFrames } from '../../utils/capture-video-frames'
+
 export type ViewportShot = {
   /** PNG data URL, natural size width × dpr by height × dpr. */
   src: string
@@ -97,7 +99,7 @@ async function renderViewport(mod: { domToCanvas: DomToCanvas }, width: number, 
     await Promise.race([document.fonts.ready, new Promise<void>(resolve => setTimeout(resolve, 1500))])
   }
 
-  return mod.domToCanvas(root, {
+  return captureWithVideoFrames(root, {
     width,
     height,
     scale: dpr,
@@ -123,7 +125,7 @@ async function renderViewport(mod: { domToCanvas: DomToCanvas }, width: number, 
       style.textContent = '* { animation: none !important; transition: none !important; }'
       svg.insertBefore(style, svg.firstChild)
     },
-  })
+  }, mod.domToCanvas)
 }
 
 export async function captureViewport(): Promise<ViewportShot> {
