@@ -72,7 +72,18 @@ export function useEventIsolation(_options: {
 
   // Block HDS pointerdown dismiss — only for toolbar/popup/marker clicks.
   // Overlay elements (measurement, design) are NOT blocked.
+  /** The Draw stage and layers panel handle their own pointer events (stopping
+   *  them here, in the capture phase, would keep them from ever arriving). */
+  function isDrawSurface(el: Element | null): boolean {
+    if (!el) return false
+    return !!(
+      closestCrossingShadow(el, '[data-agentation-draw-stage]') ||
+      closestCrossingShadow(el, '[data-agentation-draw-panel]')
+    )
+  }
+
   function onPointerDown(e: PointerEvent): void {
+    if (isDrawSurface(e.target as Element)) return
     if (isToolbarElement(e.target as Element)) {
       e.stopImmediatePropagation()
     }

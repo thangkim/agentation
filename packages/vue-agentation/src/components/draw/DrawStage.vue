@@ -1,7 +1,6 @@
 <script setup lang="ts">
 // =============================================================================
 // DrawStage — the frozen screenshot and every mark, zoomed and panned
-// (contract; phase 2 implements)
 // =============================================================================
 //
 // A fixed element right of the layers panel that takes every pointer and
@@ -10,12 +9,19 @@
 // DrawLayerView inside it. Overlays that need constant on-screen size (the
 // transform box, the marquee) render above the SVG in stage px.
 //
-// Pointer routing: Space-drag pans and the Zoom tool zooms (handled here);
-// everything else goes to session.handlerFor(session.tool) in scene px.
+// Pointer routing: Space-drag (or middle-button drag) pans and the Zoom tool
+// zooms (handled here); everything else goes to session.handlerFor(session.tool)
+// in scene px. Hover moves are routed too, so tools can update their cursor.
+// Events inside the in-place text editor ([data-draw-text-editor]) pass through.
+//
+// Wheel: Cmd+scroll and trackpad pinch (ctrlKey) zoom around the cursor; a
+// plain scroll pans. Safari reports pinch as gesture events instead.
 //
 
-import { onMounted, onBeforeUnmount } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useDrawContext } from '../../composables/draw/use-draw-session'
+import { wheelZoomFactor } from '../../composables/draw/use-draw-view'
+import type { DrawToolHandler } from '../../composables/draw/types'
 import DrawLayerView from './DrawLayerView.vue'
 import DrawTransformBox from './DrawTransformBox.vue'
 import DrawMarqueeOverlay from './DrawMarqueeOverlay.vue'
@@ -28,12 +34,231 @@ function setEl(node: unknown) {
   el = node as HTMLElement | null
   view.stageEl.value = el
 }
-onMounted(() => { view.stageEl.value = el })
-onBeforeUnmount(() => { view.stageEl.value = null })
+
+// ---------------------------------------------------------------------------
+// Fit
+// ---------------------------------------------------------------------------
+
+function refit(): void {
+  const shot = scene.screenshot.value
+  if (shot) view.fit(shot.width, shot.height)
+}
+
+watch(() => scene.screenshot.value?.src, (src) => {
+  if (src) void nextTick(refit)
+}, { immediate: true })
+
+/** Window resize, dock changes, toolbar height: re-fit only while the user hasn't zoomed or panned. */
+function refitIfAuto(): void {
+  if (view.autoFit.value) refit()
+}
+watch(() => view.bottomGutter.value, refitIfAuto)
+
+// ---------------------------------------------------------------------------
+// Pointer routing
+// ---------------------------------------------------------------------------
+
+type Gesture =
+  | { kind: 'pan'; pointerId: number; lastX: number; lastY: number }
+  | { kind: 'tool'; pointerId: number; handler: DrawToolHandler }
+
+let gesture: Gesture | null = null
+/** Bumped on every routed event: tools keep hover state in plain variables, so the cursor re-reads them. */
+const cursorTick = ref(0)
+
+function inTextEditor(e: Event): boolean {
+  return !!(e.target as Element | null)?.closest?.('[data-draw-text-editor]')
+}
+
+function currentHandler(): DrawToolHandler | undefined {
+  return session.handlerFor(session.tool.value)
+}
+
+function scenePoint(e: MouseEvent) {
+  return view.screenToScene(e.clientX, e.clientY)
+}
+
+/** Clicking the stage should take focus away from panel inputs, so Draw keys work again. */
+function blurOutsideFocus(): void {
+  const active = document.activeElement as HTMLElement | null
+  if (!active || active === document.body || active.closest?.('[data-draw-text-editor]')) return
+  active.blur?.()
+}
+
+function onPointerDown(e: PointerEvent): void {
+  if (inTextEditor(e)) return
+  e.preventDefault()
+  if (session.capturing.value || gesture) return
+  if (e.button !== 0 && e.button !== 1) return
+  blurOutsideFocus()
+  el?.setPointerCapture?.(e.pointerId)
+
+  if (view.spaceHeld.value || e.button === 1) {
+    gesture = { kind: 'pan', pointerId: e.pointerId, lastX: e.clientX, lastY: e.clientY }
+    view.panning.value = true
+    return
+  }
+  if (session.tool.value === 'zoom') {
+    view.zoomStep(e.clientX, e.clientY, view.altHeld.value || e.altKey ? -1 : 1)
+    return
+  }
+  const handler = currentHandler()
+  if (!handler) return
+  gesture = { kind: 'tool', pointerId: e.pointerId, handler }
+  handler.onPointerDown?.(e, scenePoint(e))
+  cursorTick.value++
+}
+
+function onPointerMove(e: PointerEvent): void {
+  if (session.capturing.value) return
+  if (gesture) {
+    if (e.pointerId !== gesture.pointerId) return
+    if (gesture.kind === 'pan') {
+      view.panBy(e.clientX - gesture.lastX, e.clientY - gesture.lastY)
+      gesture.lastX = e.clientX
+      gesture.lastY = e.clientY
+    } else {
+      gesture.handler.onPointerMove?.(e, scenePoint(e))
+      cursorTick.value++
+    }
+    return
+  }
+  // Hover: let the tool track handles under the pointer (not while panning or zooming applies).
+  if (inTextEditor(e) || view.spaceHeld.value || session.tool.value === 'zoom') return
+  currentHandler()?.onPointerMove?.(e, scenePoint(e))
+  cursorTick.value++
+}
+
+function endGesture(e: PointerEvent): void {
+  if (!gesture || e.pointerId !== gesture.pointerId) return
+  const g = gesture
+  gesture = null
+  view.panning.value = false
+  if (el?.hasPointerCapture?.(e.pointerId)) el.releasePointerCapture(e.pointerId)
+  if (g.kind === 'tool') {
+    g.handler.onPointerUp?.(e, scenePoint(e))
+    cursorTick.value++
+  }
+}
+
+function onDoubleClick(e: MouseEvent): void {
+  if (inTextEditor(e) || session.capturing.value) return
+  e.preventDefault()
+  if (view.spaceHeld.value || session.tool.value === 'zoom') return
+  currentHandler()?.onDoubleClick?.(e, scenePoint(e))
+  cursorTick.value++
+}
+
+// ---------------------------------------------------------------------------
+// Wheel and Safari pinch
+// ---------------------------------------------------------------------------
+
+function onWheel(e: WheelEvent): void {
+  if (inTextEditor(e)) return
+  e.preventDefault()
+  if (session.capturing.value) return
+  if (e.ctrlKey || e.metaKey) {
+    view.zoomAt(e.clientX, e.clientY, wheelZoomFactor(e.deltaY, e.deltaMode, e.ctrlKey && !e.metaKey))
+    return
+  }
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? window.innerHeight : 1
+  let dx = e.deltaX * unit
+  let dy = e.deltaY * unit
+  // Windows mouse wheels send Shift+wheel as vertical delta.
+  if (e.shiftKey && dx === 0) {
+    dx = dy
+    dy = 0
+  }
+  view.panBy(-dx, -dy)
+}
+
+type GestureEvent = UIEvent & { scale: number; clientX: number; clientY: number }
+let gestureStartZoom = 1
+
+function onGestureStart(e: Event): void {
+  e.preventDefault()
+  gestureStartZoom = view.zoom.value
+}
+
+function onGestureChange(e: Event): void {
+  e.preventDefault()
+  if (session.capturing.value) return
+  const g = e as GestureEvent
+  view.zoomAt(g.clientX, g.clientY, (gestureStartZoom * g.scale) / view.zoom.value)
+}
+
+// ---------------------------------------------------------------------------
+// Cursor
+// ---------------------------------------------------------------------------
+
+const cursor = computed(() => {
+  void cursorTick.value
+  if (session.capturing.value) return 'progress'
+  if (view.panning.value) return 'grabbing'
+  if (view.spaceHeld.value) return 'grab'
+  if (session.tool.value === 'zoom') return view.altHeld.value ? 'zoom-out' : 'zoom-in'
+  return currentHandler()?.cursor?.() ?? 'default'
+})
+
+// ---------------------------------------------------------------------------
+// Screenshot frame (shadow under the image, in stage px)
+// ---------------------------------------------------------------------------
+
+const frameStyle = computed(() => {
+  const shot = scene.screenshot.value
+  if (!shot) return null
+  const z = view.zoom.value
+  return {
+    left: `${view.panX.value + shot.x * z}px`,
+    top: `${view.panY.value + shot.y * z}px`,
+    width: `${shot.width * z}px`,
+    height: `${shot.height * z}px`,
+  }
+})
+
+// ---------------------------------------------------------------------------
+// Lifecycle
+// ---------------------------------------------------------------------------
+
+let resizeObserver: ResizeObserver | null = null
+
+onMounted(() => {
+  view.stageEl.value = el
+  if (!el) return
+  el.addEventListener('wheel', onWheel, { passive: false })
+  el.addEventListener('gesturestart', onGestureStart)
+  el.addEventListener('gesturechange', onGestureChange)
+  resizeObserver = new ResizeObserver(refitIfAuto)
+  resizeObserver.observe(el)
+})
+
+onBeforeUnmount(() => {
+  el?.removeEventListener('wheel', onWheel)
+  el?.removeEventListener('gesturestart', onGestureStart)
+  el?.removeEventListener('gesturechange', onGestureChange)
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  gesture = null
+  view.panning.value = false
+  view.stageEl.value = null
+})
 </script>
 
 <template>
-  <div :ref="setEl" class="draw-stage" data-agentation-draw-stage>
+  <div
+    :ref="setEl"
+    class="draw-stage"
+    data-agentation-draw-stage
+    :style="{ cursor }"
+    @pointerdown="onPointerDown"
+    @pointermove="onPointerMove"
+    @pointerup="endGesture"
+    @pointercancel="endGesture"
+    @lostpointercapture="endGesture"
+    @dblclick="onDoubleClick"
+    @contextmenu.prevent
+  >
+    <div v-if="frameStyle" class="draw-stage-frame" :style="frameStyle" />
     <svg class="draw-stage-svg">
       <g :transform="`translate(${view.panX.value} ${view.panY.value}) scale(${view.zoom.value})`">
         <DrawLayerView v-for="layer in scene.layers.value" :key="layer.id" :layer="layer" />
@@ -53,13 +278,24 @@ onBeforeUnmount(() => { view.stageEl.value = null })
   left: 260px;
   z-index: 100004;
   overflow: hidden;
-  background: #e8e8e8;
+  background: #e5e5e5;
   touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  overscroll-behavior: none;
+}
+.draw-stage-frame {
+  position: absolute;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 4px 24px rgba(0, 0, 0, 0.12);
+  pointer-events: none;
 }
 .draw-stage-svg {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
+  overflow: hidden;
+  pointer-events: none;
 }
 </style>
