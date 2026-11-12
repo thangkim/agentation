@@ -5,12 +5,13 @@
 // Output handled by Agentation toolbar
 // =============================================================================
 
-import { computed, watch, onBeforeUnmount } from 'vue'
+import { computed, watch } from 'vue'
 import { Motion, AnimatePresence } from 'motion-v'
 import CssPropertyEditor from './CssPropertyEditor.vue'
 import { useCssManipulation } from './composables/use-css-manipulation'
 import { useChangeTracker } from './composables/use-change-tracker'
 import { identifyElement } from '../utils/element-identification'
+import { useDockPage } from '../composables/use-dock-page'
 
 const props = defineProps<{
   element: HTMLElement | null
@@ -46,29 +47,9 @@ function handlePanelMouseDown(e: MouseEvent) {
 // panel, so every part of the page stays visible beside it.
 
 const PANEL_WIDTH = 360
-const DOCK_MARGIN_PROPS = ['margin-left', 'transition'] as const
-let savedRootStyle: Record<string, string> | null = null
+const { dock, undock } = useDockPage(PANEL_WIDTH)
 
-function dockPage() {
-  if (savedRootStyle || typeof document === 'undefined') return
-  const root = document.documentElement
-  savedRootStyle = Object.fromEntries(DOCK_MARGIN_PROPS.map(prop => [prop, root.style.getPropertyValue(prop)]))
-  root.style.setProperty('transition', 'margin-left 200ms cubic-bezier(0.4, 0, 0.2, 1)')
-  root.style.setProperty('margin-left', `${PANEL_WIDTH}px`)
-}
-
-function undockPage() {
-  if (!savedRootStyle) return
-  const root = document.documentElement
-  for (const prop of DOCK_MARGIN_PROPS) {
-    if (savedRootStyle[prop]) root.style.setProperty(prop, savedRootStyle[prop])
-    else root.style.removeProperty(prop)
-  }
-  savedRootStyle = null
-}
-
-watch(() => props.isOpen, (open) => { open ? dockPage() : undockPage() }, { immediate: true })
-onBeforeUnmount(undockPage)
+watch(() => props.isOpen, (open) => { open ? dock() : undock() }, { immediate: true })
 
 // Update manipulation selection when element changes
 watch(() => props.element, (el) => {
