@@ -485,7 +485,25 @@ const sendDisabled = computed(() => {
   return !hasAnnotations.value || !hasConnection.value || props.sendState === 'sending'
 })
 
-const mainDisabled = computed(() => (props.sendTarget === 'send' ? sendDisabled.value : copyDisabled.value))
+/**
+ * What the main Send/Copy button does. In Draw mode it is always Send (S): the
+ * handler copies instead when no chat is connected, and Copy lives in the ▾ menu.
+ * Elsewhere it follows `sendTarget`.
+ */
+const mainTarget = computed<'send' | 'copy'>(() => (inDraw.value ? 'send' : props.sendTarget))
+
+const mainDisabled = computed(() => {
+  if (inDraw.value) return busy.value || props.sendState === 'sending'
+  return mainTarget.value === 'send' ? sendDisabled.value : copyDisabled.value
+})
+
+/** Draw's Send shows its result on the send icon, even when it fell back to copying. */
+const sendIconState = computed(() => (inDraw.value && props.copied ? 'sent' : props.sendState))
+const sendStatusShowing = computed(() =>
+  mainTarget.value === 'send'
+    ? props.sendState === 'sent' || props.sendState === 'failed' || (inDraw.value && props.copied)
+    : props.copied,
+)
 
 function sendLabel(target: 'send' | 'copy'): string {
   if (inDraw.value) return target === 'send' ? 'Send drawing' : 'Copy drawing'
@@ -575,6 +593,14 @@ const shapeMenuItems = computed<ToolbarMenuItem[]>(() =>
 )
 
 const sendMenuItems = computed<ToolbarMenuItem[]>(() => {
+  if (inDraw.value) {
+    return [{
+      key: 'copy',
+      label: sendLabel('copy'),
+      disabled: copyDisabled.value,
+      hint: hasConnection.value ? undefined : 'No chat connected: Send also copies. Connect MCP or a webhook in Settings.',
+    }]
+  }
   const other = props.sendTarget === 'send' ? 'copy' : 'send'
   if (other === 'copy') {
     return [{ key: 'copy', label: sendLabel('copy'), shortcut: inDraw.value ? undefined : 'C', disabled: copyDisabled.value }]
@@ -720,7 +746,7 @@ function onEditClick() {
 }
 
 function onSendMain() {
-  handleButton(() => (props.sendTarget === 'send' ? emit('send') : emit('copy')))
+  handleButton(() => (mainTarget.value === 'send' ? emit('send') : emit('copy')))
 }
 </script>
 
@@ -777,7 +803,7 @@ function onSendMain() {
             <button
               class="control-button"
               data-toolbar-item="feedback"
-              :data-active="feedbackEnabled && !inDraw"
+              :data-active="feedbackEnabled && !showInspect && !inDraw"
               :disabled="!isActive || busy"
               @click.stop="onFeedbackClick"
             >
@@ -900,9 +926,16 @@ function onSendMain() {
                 :disabled="busy"
                 @click.stop="handleButton(() => emit('draw-enter', 'pen'))"
               >
-                <IconThickness :size="22" />
+                <IconThickness
+                  :size="22"
+                  :width="fontSizeMode ? undefined : draw.style.strokeWidth"
+                  :label="fontSizeMode ? String(draw.style.fontSize) : undefined"
+                />
               </button>
-              <template #content>{{ fontSizeMode ? 'Font size' : 'Thickness' }}</template>
+              <template #content>
+                {{ fontSizeMode ? 'Font size' : 'Thickness' }}
+                <span class="shortcut">{{ fontSizeMode ? draw.style.fontSize : draw.style.strokeWidth }} px</span>
+              </template>
             </AgentationTooltip>
             <button
               class="split-chevron"
@@ -914,7 +947,7 @@ function onSendMain() {
             </button>
           </div>
 
-          <!-- Send / Copy: main runs sendTarget, ▾ offers the other -->
+          <!-- Send / Copy: main runs Send (Draw) or sendTarget, ▾ offers the other -->
           <div
             v-else-if="id === 'send'"
             class="split-button"
@@ -922,17 +955,13 @@ function onSendMain() {
           >
             <AgentationTooltip v-bind="tip" class="button-wrapper">
               <button
-                :class="[
-                  'control-button',
-                  'split-main',
-                  (sendTarget === 'send' ? sendState === 'sent' || sendState === 'failed' : copied) ? 'status-showing' : '',
-                ]"
+                :class="['control-button', 'split-main', sendStatusShowing ? 'status-showing' : '']"
                 data-toolbar-item="send"
                 :disabled="mainDisabled"
-                :data-attention="sendTarget === 'copy' && needsCopyAttention && !copied && !inDraw"
+                :data-attention="mainTarget === 'copy' && needsCopyAttention && !copied && !inDraw"
                 @click.stop="onSendMain"
               >
-                <IconSendArrow v-if="sendTarget === 'send'" :size="24" :state="sendState" />
+                <IconSendArrow v-if="mainTarget === 'send'" :size="24" :state="sendIconState" />
                 <IconCopyAnimated
                   v-else
                   :size="24"
@@ -940,20 +969,22 @@ function onSendMain() {
                   :tint="isLayoutCopy && designCounts > 0 ? '#f97316' : undefined"
                 />
                 <span
-                  v-if="sendTarget === 'send' && !inDraw && hasAnnotations && sendState === 'idle'"
+                  v-if="mainTarget === 'send' && !inDraw && hasAnnotations && sendState === 'idle'"
                   class="button-badge"
                 >
                   {{ annotations.length }}
                 </span>
               </button>
               <template #content>
-                {{ sendLabel(sendTarget) }}
-                <span v-if="!inDraw" class="shortcut">{{ sendTarget === 'send' ? 'S' : 'C' }}</span>
+                {{ sendLabel(mainTarget) }}
+                <span v-if="inDraw" class="shortcut">S</span>
+                <span v-else class="shortcut">{{ mainTarget === 'send' ? 'S' : 'C' }}</span>
+                <span v-if="inDraw && !hasConnection" class="tooltip-note">No chat connected, copies instead</span>
               </template>
             </AgentationTooltip>
             <button
               class="split-chevron"
-              :aria-label="sendTarget === 'send' ? 'More send options' : 'More copy options'"
+              :aria-label="mainTarget === 'send' ? 'More send options' : 'More copy options'"
               :disabled="!isActive || busy"
               @click.stop="toggleMenu('send-menu')"
             >
@@ -1254,7 +1285,7 @@ function onSendMain() {
 
         <template #send-menu>
           <ToolbarMenuList
-            :title="sendTarget === 'send' ? 'Instead of sending' : 'Instead of copying'"
+            :title="mainTarget === 'send' ? 'Instead of sending' : 'Instead of copying'"
             :items="sendMenuItems"
             @select="onSendPick"
           />
@@ -1698,6 +1729,13 @@ function onSendMain() {
 .shortcut {
   margin-left: 4px;
   opacity: 0.5;
+}
+
+/* Second line in a tooltip, e.g. what Send does when nothing is connected. */
+.tooltip-note {
+  display: block;
+  margin-top: 2px;
+  opacity: 0.55;
 }
 
 /* button-wrapper-align-left / -align-right used to flip the legacy tooltip's

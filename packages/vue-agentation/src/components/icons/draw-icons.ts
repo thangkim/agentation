@@ -61,12 +61,49 @@ export const IconRedo = icon('IconRedo', () => [
   h('path', { d: 'M18.5 10.25H9.75C7.4 10.25 5.5 12.15 5.5 14.5C5.5 16.85 7.4 18.75 9.75 18.75H12.5', ...stroke }),
 ])
 
-/** Three lines of growing weight. */
-export const IconThickness = icon('IconThickness', () => [
-  h('path', { d: 'M5.5 7H18.5', stroke: 'currentColor', 'stroke-width': '1', 'stroke-linecap': 'round' }),
-  h('path', { d: 'M5.5 12H18.5', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round' }),
-  h('path', { d: 'M5.5 17.25H18.5', stroke: 'currentColor', 'stroke-width': '3.5', 'stroke-linecap': 'round' }),
-])
+/**
+ * Thickness. Without props: three lines of growing weight. With `width`: one
+ * line drawn at that stroke width, so the button shows the chosen thickness
+ * (the way the Shapes button shows the chosen shape). With `label`: that text
+ * instead, for font sizes.
+ */
+export const IconThickness = defineComponent({
+  name: 'IconThickness',
+  props: {
+    size: { type: Number, default: 24 },
+    width: { type: Number, default: undefined },
+    label: { type: String, default: undefined },
+  },
+  setup(props) {
+    return () => {
+      const svg = (children: ReturnType<typeof h>[]) =>
+        h('svg', { width: props.size, height: props.size, viewBox: '0 0 24 24', fill: 'none' }, children)
+      if (props.label) {
+        return svg([
+          h('text', {
+            x: 12,
+            y: 15.75,
+            'text-anchor': 'middle',
+            'font-size': props.label.length > 2 ? 10.5 : 12.5,
+            'font-weight': 600,
+            'font-family': '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+            fill: 'currentColor',
+          }, props.label),
+        ])
+      }
+      if (props.width) {
+        return svg([
+          h('path', { d: 'M5.5 12H18.5', stroke: 'currentColor', 'stroke-width': String(Math.min(props.width, 10)), 'stroke-linecap': 'round' }),
+        ])
+      }
+      return svg([
+        h('path', { d: 'M5.5 7H18.5', stroke: 'currentColor', 'stroke-width': '1', 'stroke-linecap': 'round' }),
+        h('path', { d: 'M5.5 12H18.5', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round' }),
+        h('path', { d: 'M5.5 17.25H18.5', stroke: 'currentColor', 'stroke-width': '3.5', 'stroke-linecap': 'round' }),
+      ])
+    }
+  },
+})
 
 /** Six dots: the drag handle of a reorderable row. */
 export const IconGrip = icon('IconGrip', () =>

@@ -14,6 +14,7 @@ import {
   LAYER_BASE_NAMES,
   type DrawLayer,
   type DrawLayerType,
+  type DrawMarquee,
   type DrawStyle,
   type ImageLayer,
 } from './types'
@@ -58,7 +59,9 @@ export function layerDisplayName(layer: DrawLayer): string {
 export function useDrawScene(opts: { style: Ref<DrawStyle> }) {
   const layers = ref<DrawLayer[]>([])
   const selection = ref<string[]>([])
-  const history = useDrawHistory(layers)
+  /** Pixel selection (the M tool's rectangle) on one image layer. Part of every undo step. */
+  const marquee = ref<DrawMarquee | null>(null)
+  const history = useDrawHistory(layers, marquee)
   const counters = new Map<string, number>()
 
   const screenshot = computed(() => layers.value[0] as ImageLayer | undefined)
@@ -91,6 +94,7 @@ export function useDrawScene(opts: { style: Ref<DrawStyle> }) {
     counters.clear()
     history.reset()
     selection.value = []
+    marquee.value = null
     layers.value = [
       {
         id: newId(),
@@ -116,6 +120,7 @@ export function useDrawScene(opts: { style: Ref<DrawStyle> }) {
     counters.clear()
     history.reset()
     selection.value = []
+    marquee.value = null
     layers.value = []
   }
 
@@ -253,6 +258,7 @@ export function useDrawScene(opts: { style: Ref<DrawStyle> }) {
   return {
     layers,
     selection,
+    marquee,
     history,
     screenshot,
     marks,

@@ -44,6 +44,9 @@ const TOOL_KEYS: Record<string, DrawTool> = {
   KeyT: 'text',
 }
 
+/** Wait this long for a paste event after Cmd+V before pasting the internal clipboard. */
+const PASTE_FALLBACK_MS = 120
+
 /** Z held longer than this springs back to the previous tool on release. */
 const SPRING_MS = 250
 
@@ -57,6 +60,21 @@ export function useDrawKeys(session: DrawSession, cb: DrawKeyCallbacks) {
   const { scene, view, tools, clipboard } = session
   let zoomDownAt = 0
   let toolBeforeZoom: DrawTool | null = null
+  let pasteFallback: ReturnType<typeof setTimeout> | null = null
+
+  function clearPasteFallback(): void {
+    if (pasteFallback) clearTimeout(pasteFallback)
+    pasteFallback = null
+  }
+
+  function onPaste(e: ClipboardEvent): void {
+    if (!session.active.value || isTypingTarget(e.target)) return
+    clearPasteFallback()
+    e.preventDefault()
+    e.stopPropagation()
+    if (session.capturing.value) return
+    clipboard.pasteFromEvent(e)
+  }
 
   function swallow(e: KeyboardEvent): void {
     e.preventDefault()
@@ -67,10 +85,7 @@ export function useDrawKeys(session: DrawSession, cb: DrawKeyCallbacks) {
   function onEscape(): void {
     if (cb.isToolbarPopoverOpen()) return cb.closeToolbarPopover()
     if (tools.cancel()) return
-    if (session.marquee.value) {
-      session.marquee.value = null
-      return
-    }
+    if (clipboard.deselect()) return
     if (scene.selection.value.length > 0) return scene.clearSelection()
     if (!session.hasMarks.value) cb.escapeEmpty()
   }
@@ -96,6 +111,21 @@ export function useDrawKeys(session: DrawSession, cb: DrawKeyCallbacks) {
       return
     }
 
+    // Cmd+V: let the browser fire its paste event, which carries images from the
+    // system clipboard. Keep the key away from the page, but don't cancel it.
+    if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyV') {
+      e.stopPropagation()
+      e.stopImmediatePropagation()
+      if (session.capturing.value) return e.preventDefault()
+      clearPasteFallback()
+      // No paste event (nothing focusable, restricted embed): paste the internal clipboard.
+      pasteFallback = setTimeout(() => {
+        pasteFallback = null
+        void clipboard.paste()
+      }, PASTE_FALLBACK_MS)
+      return
+    }
+
     // Everything else stays inside Draw mode.
     swallow(e)
     if (session.capturing.value) return
@@ -115,11 +145,13 @@ export function useDrawKeys(session: DrawSession, cb: DrawKeyCallbacks) {
         case 'KeyC':
           void clipboard.copy()
           return
-        case 'KeyV':
-          void clipboard.paste()
-          return
         case 'KeyD':
-          void clipboard.duplicate()
+          // Photoshop's Deselect when there is a pixel selection; otherwise duplicate the layers.
+          if (!clipboard.deselect()) void clipboard.duplicate()
+          return
+        case 'KeyJ':
+          // Photoshop's "layer via copy": the selected area as a new layer, in place.
+          if (!e.shiftKey) void clipboard.copyToLayer()
           return
         case 'Equal':
           return view.zoomStep(window.innerWidth / 2, window.innerHeight / 2, 1)
@@ -170,7 +202,9 @@ export function useDrawKeys(session: DrawSession, cb: DrawKeyCallbacks) {
 
     const next = TOOL_KEYS[e.code]
     if (next) {
-      tools.commit()
+      // V and M keep the layer selection: M acts on the selected layer, and V moves it.
+      if (next === 'select' || next === 'marquee') tools.finishEditing()
+      else tools.commit()
       session.setTool(next as DrawTool | DrawShape)
     }
   }
@@ -195,11 +229,14 @@ export function useDrawKeys(session: DrawSession, cb: DrawKeyCallbacks) {
   onMounted(() => {
     window.addEventListener('keydown', onKeyDown, true)
     window.addEventListener('keyup', onKeyUp, true)
+    window.addEventListener('paste', onPaste, true)
     window.addEventListener('blur', onBlur)
   })
   onBeforeUnmount(() => {
     window.removeEventListener('keydown', onKeyDown, true)
     window.removeEventListener('keyup', onKeyUp, true)
+    window.removeEventListener('paste', onPaste, true)
     window.removeEventListener('blur', onBlur)
+    clearPasteFallback()
   })
 }

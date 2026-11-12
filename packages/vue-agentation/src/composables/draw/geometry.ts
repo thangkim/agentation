@@ -19,6 +19,8 @@ export const MAX_FONT_SIZE = 512
 /** Transform handles, screen px. */
 export const HANDLE_SIZE = 8
 export const HANDLE_HIT = 6
+/** Screen px around each corner, outside the box, where the pointer rotates. */
+export const ROTATE_CORNER_ZONE = 18
 export const ROTATE_HANDLE_OFFSET = 20
 /** Edge handles hide when that side is shorter than this on screen. */
 export const EDGE_HANDLE_MIN_SIDE = 24
@@ -323,14 +325,32 @@ export function hitHandle(p: Point, box: Box, rotation: number, zoom: number, te
     const at = fromLocal(handleLocal(box, h), box, rotation)
     if (Math.abs(p.x - at.x) <= r && Math.abs(p.y - at.y) <= r) return h
   }
+  // Just outside a corner, as in Figma: the resize handle above wins on the corner itself
+  const q = toLocal(p, box, rotation)
+  const outside = q.x < 0 || q.y < 0 || q.x > box.width || q.y > box.height
+  if (outside) {
+    const zone = ROTATE_CORNER_ZONE / zoom
+    for (const h of CORNERS) {
+      const c = handleLocal(box, h)
+      if (Math.hypot(q.x - c.x, q.y - c.y) <= zone) return 'rotate'
+    }
+  }
   return null
 }
 
 const RESIZE_CURSORS = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize']
 
+const ROTATE_CURSOR_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">' +
+  '<g stroke="#fff" stroke-width="4.5"><path d="M19 12a7 7 0 1 1-2.05-4.95"/><path d="M19 4.5v3.75h-3.75"/></g>' +
+  '<g stroke="#111" stroke-width="2"><path d="M19 12a7 7 0 1 1-2.05-4.95"/><path d="M19 4.5v3.75h-3.75"/></g></svg>'
+
+/** Clockwise arrow ⟳ for the rotate handle: dark stroke with a white halo so it reads on any screenshot. */
+export const ROTATE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(ROTATE_CURSOR_SVG)}") 12 12, alias`
+
 /** Resize cursor for a handle on a box rotated by `rotation`. */
 export function handleCursor(h: TransformHandle, rotation: number): string {
-  if (h === 'rotate') return 'grab'
+  if (h === 'rotate') return ROTATE_CURSOR
   const { hx, hy } = HANDLE_DIR[h]
   const a = Math.atan2(hy, hx) / RAD + rotation
   const i = Math.round((((a % 180) + 180) % 180) / 45) % 4

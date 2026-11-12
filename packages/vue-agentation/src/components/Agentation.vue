@@ -1314,10 +1314,14 @@ function handleToolbarToggleDesignMode() {
 /**
  * F / 💬. Off leaves the toolbar open with the prototype usable: no hover,
  * no click-to-annotate, no targeting modes, and the Edit panel closes (Edit
- * needs Feedback). In Draw mode it leaves Draw mode to Feedback instead.
+ * needs Feedback). In Draw mode it leaves Draw mode to Feedback instead. While
+ * Edit is open it switches to Feedback rather than turning Feedback off.
  */
 function toggleFeedback() {
   if (draw.active.value) return leaveDrawTo('feedback')
+  // Edit and Feedback are exclusive: F while Edit is open switches to Feedback.
+  // Feedback stays on underneath (Edit needs its targeting), so only Edit closes.
+  if (popovers.showInspect.value) return guardedToggleInspect()
   if (pendingBlocksAction()) return
   if (feedbackEnabled.value) {
     popovers.closeOtherPopovers()
@@ -1461,8 +1465,10 @@ function handleDrawStyle(patch: Partial<DrawStyle>) {
  * drawing is kept or cleared per settings.
  */
 let drawSending = false
-async function sendDrawing(how: 'send' | 'copy' = drawSendTarget.value, opts: { leaving?: boolean } = {}): Promise<boolean> {
+async function sendDrawing(requested: 'send' | 'copy' = 'send', opts: { leaving?: boolean } = {}): Promise<boolean> {
   if (!draw.active.value || draw.capturing.value || drawSending) return false
+  // Send (S, the main button) copies instead when no chat is connected.
+  const how = requested === 'send' ? drawSendTarget.value : 'copy'
   drawSending = true
   try {
     const out = await exportDrawing(draw)
@@ -1552,7 +1558,7 @@ async function resolveDrawConfirm(choice: 'keep' | 'discard' | 'send') {
   c.after()
 }
 
-/** Main action of the Send/Copy split button: send when a webhook/MCP is connected, otherwise copy. */
+/** What Send does in Draw mode: send when a webhook/MCP is connected, otherwise copy. */
 const drawSendTarget = computed<'send' | 'copy'>(() => (hasValidWebhookComputed.value || !!props.endpoint ? 'send' : 'copy'))
 
 /** What the toolbar needs to render the Draw controls. */

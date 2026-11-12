@@ -4,15 +4,19 @@
 // =============================================================================
 //
 // Marching-ants rectangle for session.marquee, in stage px (scene × zoom +
-// pan) so the dashes keep their size at any zoom. Visual only: the stage
-// routes every pointer event to the marquee tool.
+// pan) so the dashes keep their size at any zoom. With the M tool it also
+// shows resize handles. Visual only: the stage routes every pointer event to
+// the marquee tool.
 //
 
 import { computed } from 'vue'
+import { handleLocal, visibleHandles } from '../../composables/draw/geometry'
 import { useDrawContext } from '../../composables/draw/use-draw-session'
 
 const session = useDrawContext()
-const { view, marquee } = session
+const { view, marquee, tool } = session
+
+const HANDLE_SIZE = 8
 
 const box = computed(() => {
   const m = marquee.value
@@ -24,6 +28,17 @@ const box = computed(() => {
     width: Math.max(1, m.width * zoom),
     height: Math.max(1, m.height * zoom),
   }
+})
+
+/** Handle squares in the overlay's own px, only while M is the active tool. */
+const handles = computed(() => {
+  const m = marquee.value
+  const b = box.value
+  if (!m || !b || tool.value !== 'marquee') return []
+  return visibleHandles(m, view.zoom.value, false).map(h => {
+    const at = handleLocal({ x: 0, y: 0, width: b.width, height: b.height }, h)
+    return { id: h, x: at.x - HANDLE_SIZE / 2, y: at.y - HANDLE_SIZE / 2 }
+  })
 })
 </script>
 
@@ -37,6 +52,15 @@ const box = computed(() => {
   >
     <rect class="draw-marquee-base" x="0.5" y="0.5" :width="Math.max(0, box.width - 1)" :height="Math.max(0, box.height - 1)" />
     <rect class="draw-marquee-ants" x="0.5" y="0.5" :width="Math.max(0, box.width - 1)" :height="Math.max(0, box.height - 1)" />
+    <rect
+      v-for="h in handles"
+      :key="h.id"
+      class="draw-marquee-handle"
+      :x="h.x"
+      :y="h.y"
+      :width="HANDLE_SIZE"
+      :height="HANDLE_SIZE"
+    />
   </svg>
 </template>
 
@@ -59,6 +83,12 @@ const box = computed(() => {
   stroke: #000000;
   stroke-dasharray: 4 4;
   animation: draw-marquee-march 0.4s linear infinite;
+}
+.draw-marquee-handle {
+  fill: #ffffff;
+  stroke: #000000;
+  stroke-width: 1;
+  shape-rendering: crispEdges;
 }
 @keyframes draw-marquee-march {
   to {

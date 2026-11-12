@@ -153,6 +153,13 @@ describe('handles', () => {
     expect(hitHandle({ x: 50, y: -10 }, box, 0, 2, false)).toBe('rotate')
     expect(hitHandle({ x: 50, y: 50 }, box, 0, 1, false)).toBe(null)
   })
+  it('rotates from just outside a corner, as in Figma', () => {
+    expect(hitHandle({ x: 110, y: 110 }, box, 0, 1, false)).toBe('rotate')
+    expect(hitHandle({ x: -8, y: -8 }, box, 0, 1, false)).toBe('rotate')
+    expect(hitHandle({ x: 130, y: 130 }, box, 0, 1, false)).toBe(null)
+    expect(hitHandle({ x: 90, y: 90 }, box, 0, 1, false)).toBe(null)
+    expect(hitHandle({ x: 100, y: 112 }, box, 90, 1, false)).toBe('rotate')
+  })
   it('gives text corners only and drops edges on short sides', () => {
     expect(visibleHandles(box, 1, true)).toEqual(['nw', 'ne', 'se', 'sw'])
     expect(visibleHandles({ x: 0, y: 0, width: 100, height: 0 }, 1, false)).toEqual(['nw', 'ne', 'se', 'sw', 'n', 's'])

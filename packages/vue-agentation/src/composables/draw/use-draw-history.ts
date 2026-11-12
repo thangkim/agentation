@@ -2,7 +2,8 @@
 // Draw mode — undo/redo over scene snapshots
 // =============================================================================
 //
-// Every change to the scene records a snapshot of the layers BEFORE it.
+// Every change to the scene records a snapshot of the layers and the pixel
+// selection (marquee) BEFORE it.
 // Callers call `record()` once before mutating. For a continuous gesture
 // (drag, resize, rotate, typing) record once at the start; if the gesture is
 // cancelled (Esc), `cancel()` restores that snapshot and drops it.
@@ -12,23 +13,34 @@
 //
 
 import { computed, ref, type Ref } from 'vue'
-import type { DrawLayer } from './types'
+import type { DrawLayer, DrawMarquee } from './types'
 
 const MAX_STEPS = 100
 
 export type DrawHistory = ReturnType<typeof useDrawHistory>
 
+type Snapshot = { layers: DrawLayer[]; marquee: DrawMarquee | null }
+
 function cloneLayers(layers: DrawLayer[]): DrawLayer[] {
   return layers.map(layer => JSON.parse(JSON.stringify(layer)) as DrawLayer)
 }
 
-export function useDrawHistory(layers: Ref<DrawLayer[]>) {
-  const past = ref<DrawLayer[][]>([])
-  const future = ref<DrawLayer[][]>([])
+export function useDrawHistory(layers: Ref<DrawLayer[]>, marquee: Ref<DrawMarquee | null> = ref(null)) {
+  const past = ref<Snapshot[]>([])
+  const future = ref<Snapshot[]>([])
 
-  /** Snapshot the current layers before a change. Clears redo. */
+  function snapshot(): Snapshot {
+    return { layers: cloneLayers(layers.value), marquee: marquee.value ? { ...marquee.value } : null }
+  }
+
+  function restore(s: Snapshot): void {
+    layers.value = s.layers
+    marquee.value = s.marquee
+  }
+
+  /** Snapshot the current layers and selection before a change. Clears redo. */
   function record(): void {
-    past.value.push(cloneLayers(layers.value))
+    past.value.push(snapshot())
     if (past.value.length > MAX_STEPS) past.value.shift()
     future.value = []
   }
@@ -36,16 +48,16 @@ export function useDrawHistory(layers: Ref<DrawLayer[]>) {
   function undo(): boolean {
     const prev = past.value.pop()
     if (!prev) return false
-    future.value.push(cloneLayers(layers.value))
-    layers.value = prev
+    future.value.push(snapshot())
+    restore(prev)
     return true
   }
 
   function redo(): boolean {
     const next = future.value.pop()
     if (!next) return false
-    past.value.push(cloneLayers(layers.value))
-    layers.value = next
+    past.value.push(snapshot())
+    restore(next)
     return true
   }
 
@@ -53,7 +65,7 @@ export function useDrawHistory(layers: Ref<DrawLayer[]>) {
   function cancel(): boolean {
     const prev = past.value.pop()
     if (!prev) return false
-    layers.value = prev
+    restore(prev)
     return true
   }
 

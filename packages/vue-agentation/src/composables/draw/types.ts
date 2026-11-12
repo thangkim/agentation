@@ -61,8 +61,8 @@ type LayerBase = {
 /**
  * Raster layer. `role` says where it came from:
  *   - screenshot: layer 0, the frozen viewport
- *   - cut: pixels lifted out with Cmd+X from a marquee area
- *   - image: pixels pasted (Cmd+V) or duplicated (Cmd+D) from a marquee area
+ *   - cut: pixels lifted out of a marquee area (Cmd+X, or dragging it with Select)
+ *   - image: pixels pasted (Cmd+V) or copied to a new layer (Cmd+J) from a marquee area
  */
 export type ImageLayer = LayerBase & {
   type: 'image'
@@ -95,8 +95,9 @@ export type TextLayer = LayerBase & {
 export type DrawLayer = ImageLayer | ShapeLayer | LineLayer | PenLayer | TextLayer
 
 /**
- * Marquee: a rectangle on one image layer, in scene px (unrotated, axis
- * aligned in scene space). Only one at a time.
+ * Pixel selection (the M tool): one rectangle on one image layer, in scene px
+ * (unrotated, axis aligned, snapped to whole image pixels). Only one at a time.
+ * It is tied to that layer, survives tool changes, and is part of undo.
  */
 export type DrawMarquee = { layerId: string } & Box
 
@@ -110,6 +111,8 @@ export type DrawToolHandler = {
   onPointerMove?: (e: PointerEvent, p: Point) => void
   onPointerUp?: (e: PointerEvent, p: Point) => void
   onDoubleClick?: (e: MouseEvent, p: Point) => void
+  /** Esc mid-gesture: drop the gesture and restore what it changed. True if one was open. */
+  onCancel?: () => boolean
   /** CSS cursor while this tool is active and nothing else overrides it. */
   cursor?: () => string
 }

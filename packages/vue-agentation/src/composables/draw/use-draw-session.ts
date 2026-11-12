@@ -24,7 +24,6 @@ import { useDockPage } from '../use-dock-page'
 import {
   DEFAULT_DRAW_STYLE,
   DRAW_PANEL_WIDTH,
-  type DrawMarquee,
   type DrawShape,
   type DrawStyle,
   type DrawTool,
@@ -62,8 +61,9 @@ function createCore() {
   const lastShape = ref<DrawShape>(loadLastShape())
   /** Text layer being edited in place, if any. */
   const editingTextId = ref<string | null>(null)
-  /** Marquee rectangle on an image layer, if any. */
-  const marquee = ref<DrawMarquee | null>(null)
+  /** Pixel selection on an image layer, if any. It outlives tool changes. */
+  const marquee = scene.marquee
+  let lifter: (() => Promise<string | null>) | null = null
   const handlers: Partial<Record<DrawTool, DrawToolHandler>> = {}
 
   /** Tools and clipboard register their pointer handlers here. */
@@ -75,6 +75,16 @@ function createCore() {
     return handlers[id]
   }
 
+  /** The clipboard registers how to lift the marquee's pixels into a new layer. */
+  function registerLifter(fn: () => Promise<string | null>): void {
+    lifter = fn
+  }
+
+  /** Lift the marquee's pixels into a new layer (leaving a hole). Resolves with its id, or null. */
+  function lift(): Promise<string | null> {
+    return lifter ? lifter() : Promise.resolve(null)
+  }
+
   /** Pick a tool. Picking a shape makes it the one the Shapes button shows. */
   function setTool(next: DrawTool): void {
     tool.value = next
@@ -82,10 +92,9 @@ function createCore() {
       lastShape.value = next as DrawShape
       try { localStorage.setItem(LAST_SHAPE_KEY, next) } catch { /* storage disabled */ }
     }
-    if (next !== 'marquee') marquee.value = null
   }
 
-  return { style, scene, view, tool, lastShape, editingTextId, marquee, registerTool, handlerFor, setTool }
+  return { style, scene, view, tool, lastShape, editingTextId, marquee, registerTool, handlerFor, registerLifter, lift, setTool }
 }
 
 export type DrawSession = ReturnType<typeof useDrawSession>
