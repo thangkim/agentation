@@ -39,8 +39,14 @@ click on **Reload** in the extensions page.
   stays on for it across visits. Click again to remove it. The badge shows
   `on` on enabled sites.
 - On the page: **Shift+Option+A** opens or closes the toolbar, **E** opens
-  the inspect panel. Copy the output and paste it into Claude Code in
-  `~/holistics`.
+  the inspect panel, **D** enters Draw mode. Copy the output and paste it into
+  Claude Code in `~/holistics`.
+- Draw mode freezes the page as a screenshot and docks a layers panel on the
+  left. Pick a tool (**V** select, **M** marquee, **D**/**P** pen, **R**
+  rectangle, **O** ellipse, **L** line, **A** arrow, **T** text, **Z** zoom),
+  draw, then Copy from the toolbar: the clipboard gets a PNG of the drawing and
+  a list naming the page element under each mark. Space-drag pans, Cmd+wheel
+  zooms. Leaving with marks asks to keep, discard or copy them.
 
 ## How it's built
 
@@ -61,3 +67,7 @@ shadow root: the toolbar teleports tooltips, dropdowns and its click shield to
 
 Not available here: the Cloudflare feedback overlay and the open-in-editor
 link, which need the prototype app's server.
+
+Draw's screenshot, like the other screenshot paths, fetches cross-origin images
+through the host app's `/api/img-proxy`. Where that route is missing, cross-origin
+images may not appear in the capture.
