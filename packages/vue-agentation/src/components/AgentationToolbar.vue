@@ -20,6 +20,7 @@ import {
   computeToolbarWidth,
   BUTTON_WIDTH,
   SPLIT_WIDTH,
+  SEND_CTA_WIDTH,
   TRAILING_WIDTHS,
   type ToolbarItemId,
 } from '../composables/use-toolbar-pinning'
@@ -137,35 +138,6 @@ const IconCopyAnimated = defineComponent({
         h('path', { d: 'M15 10L11 14.25L9.25 12.25', stroke: 'var(--agentation-color-green)', ...sw15 }),
       ]),
     ])
-  },
-})
-
-const IconSendArrow = defineComponent({
-  props: { size: { type: Number, default: 24 }, state: { type: String, default: 'idle' } },
-  setup(props) {
-    return () => {
-      const showArrow = props.state === 'idle'
-      const showCheck = props.state === 'sent'
-      const showError = props.state === 'failed'
-      const isSending = props.state === 'sending'
-      return h('svg', { width: props.size, height: props.size, viewBox: '0 0 24 24', fill: 'none' }, [
-        // Send arrow
-        h('g', { class: `${iconStyles.iconStateFast} ${showArrow ? iconStyles.visibleScaled : isSending ? iconStyles.sending : iconStyles.hiddenScaled}` }, [
-          h('path', { d: 'M9.875 14.125L12.3506 19.6951C12.7184 20.5227 13.9091 20.4741 14.2083 19.6193L18.8139 6.46032C19.0907 5.6695 18.3305 4.90933 17.5397 5.18611L4.38072 9.79174C3.52589 10.0909 3.47731 11.2816 4.30494 11.6494L9.875 14.125ZM9.875 14.125L13.375 10.625', stroke: 'currentColor', ...sw15 }),
-        ]),
-        // Green checkmark circle
-        h('g', { class: `${iconStyles.iconStateFast} ${showCheck ? iconStyles.visibleScaled : iconStyles.hiddenScaled}` }, [
-          h('path', { d: 'M12 20C7.58172 20 4 16.4182 4 12C4 7.58172 7.58172 4 12 4C16.4182 4 20 7.58172 20 12C20 16.4182 16.4182 20 12 20Z', stroke: 'var(--agentation-color-green)', ...sw15 }),
-          h('path', { d: 'M15 10L11 14.25L9.25 12.25', stroke: 'var(--agentation-color-green)', ...sw15 }),
-        ]),
-        // Red error circle
-        h('g', { class: `${iconStyles.iconStateFast} ${showError ? iconStyles.visibleScaled : iconStyles.hiddenScaled}` }, [
-          h('path', { d: 'M12 20C7.58172 20 4 16.4182 4 12C4 7.58172 7.58172 4 12 4C16.4182 4 20 7.58172 20 12C20 16.4182 16.4182 20 12 20Z', stroke: 'var(--agentation-color-red)', ...sw15 }),
-          h('path', { d: 'M12 8V12', stroke: 'var(--agentation-color-red)', ...sw15NoJoin }),
-          h('circle', { cx: 12, cy: 15, r: 0.5, fill: 'var(--agentation-color-red)', stroke: 'var(--agentation-color-red)', 'stroke-width': '1' }),
-        ]),
-      ])
-    }
   },
 })
 
@@ -424,9 +396,14 @@ const visibleSlots = computed<SlotId[]>(() => {
   return props.feedbackMode ? shown.filter((id) => !FEEDBACK_HIDDEN.has(id)) : shown
 })
 
+function slotWidth(id: SlotId): number {
+  if (id === 'send' && mainTarget.value === 'send') return SEND_CTA_WIDTH
+  return WIDE_SLOTS.has(id) ? SPLIT_WIDTH : BUTTON_WIDTH
+}
+
 const expandedWidth = computed(() =>
   computeToolbarWidth([
-    ...visibleSlots.value.map((id) => (WIDE_SLOTS.has(id) ? SPLIT_WIDTH : BUTTON_WIDTH)),
+    ...visibleSlots.value.map(slotWidth),
     ...TRAILING_WIDTHS,
   ]),
 )
@@ -499,17 +476,26 @@ const mainDisabled = computed(() => {
   return mainTarget.value === 'send' ? sendDisabled.value : copyDisabled.value
 })
 
-/** Draw's Send shows its result on the send icon, even when it fell back to copying. */
-const sendIconState = computed(() => (inDraw.value && props.copied ? 'sent' : props.sendState))
 const sendStatusShowing = computed(() =>
   mainTarget.value === 'send'
     ? props.sendState === 'sent' || props.sendState === 'failed' || (inDraw.value && props.copied)
     : props.copied,
 )
 
+/** Text on the "Add to chat" button; it reports the result in place for a moment. */
+const ctaLabel = computed(() => {
+  if (inDraw.value && props.copied) return 'Copied'
+  switch (props.sendState) {
+    case 'sending': return 'Adding…'
+    case 'sent': return 'Added'
+    case 'failed': return 'Failed'
+    default: return 'Add to chat'
+  }
+})
+
 function sendLabel(target: 'send' | 'copy'): string {
-  if (inDraw.value) return target === 'send' ? 'Send drawing' : 'Copy drawing'
-  if (target === 'send') return 'Send annotations'
+  if (inDraw.value) return target === 'send' ? 'Add drawing to chat' : 'Copy drawing'
+  if (target === 'send') return 'Add annotations to chat'
   return isLayoutCopy.value ? 'Copy layout' : 'Copy feedback'
 }
 
@@ -952,18 +938,19 @@ function onSendMain() {
           <!-- Send / Copy: main runs Send (Draw) or sendTarget, ▾ offers the other -->
           <div
             v-else-if="id === 'send'"
-            class="split-button"
+            :class="['split-button', mainTarget === 'send' && 'send-cta']"
             :data-open="openMenu === 'send-menu' || undefined"
           >
             <AgentationTooltip v-bind="tip" class="button-wrapper">
               <button
-                :class="['control-button', 'split-main', sendStatusShowing ? 'status-showing' : '']"
+                :class="['control-button', 'split-main', mainTarget === 'send' && 'send-cta-main', sendStatusShowing ? 'status-showing' : '']"
                 data-toolbar-item="send"
+                :data-no-hover="mainTarget === 'send' || undefined"
                 :disabled="mainDisabled"
                 :data-attention="mainTarget === 'copy' && needsCopyAttention && !copied && !inDraw"
                 @click.stop="onSendMain"
               >
-                <IconSendArrow v-if="mainTarget === 'send'" :size="24" :state="sendIconState" />
+                <span v-if="mainTarget === 'send'" class="send-cta-label">{{ ctaLabel }}</span>
                 <IconCopyAnimated
                   v-else
                   :size="24"
@@ -985,7 +972,7 @@ function onSendMain() {
               </template>
             </AgentationTooltip>
             <button
-              class="split-chevron"
+              :class="['split-chevron', mainTarget === 'send' && 'send-cta-chevron']"
               :aria-label="mainTarget === 'send' ? 'More send options' : 'More copy options'"
               :disabled="!isActive || busy"
               @click.stop="toggleMenu('send-menu')"
@@ -1287,7 +1274,7 @@ function onSendMain() {
 
         <template #send-menu>
           <ToolbarMenuList
-            :title="mainTarget === 'send' ? 'Instead of sending' : 'Instead of copying'"
+            :title="mainTarget === 'send' ? 'Instead of adding to chat' : 'Instead of copying'"
             :items="sendMenuItems"
             @select="onSendPick"
           />
@@ -1980,4 +1967,57 @@ function onSendMain() {
   font-family: system-ui, sans-serif;
 }
 
+
+/* =============================================================================
+   Add to chat: the primary call to action, a labelled pill with ▾ for Copy.
+   Last in the sheet so it wins over the light-mode button rules above.
+   Widths must match SEND_CTA_WIDTH in use-toolbar-pinning.ts.
+   ============================================================================= */
+
+.split-button.send-cta {
+  width: 112px;
+  background: var(--agentation-color-blue);
+  transition: filter 0.15s ease;
+
+  &:hover:not(:has(:disabled)),
+  &[data-open] {
+    background: var(--agentation-color-blue);
+    filter: brightness(1.1);
+  }
+
+  &:has(.send-cta-main:disabled) {
+    opacity: 0.45;
+  }
+}
+
+.split-button.send-cta .send-cta-main {
+  width: 90px;
+  height: 34px;
+  border-radius: 17px 0 0 17px;
+  background: transparent;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  opacity: 1;
+}
+
+.split-button.send-cta .send-cta-label {
+  display: block;
+}
+
+.split-button.send-cta .split-chevron.send-cta-chevron {
+  width: 22px;
+  border-left: 1px solid rgb(255 255 255 / 0.35);
+  color: #fff;
+  opacity: 1;
+
+  & svg {
+    margin-left: 0;
+  }
+}
+
+.split-button.send-cta .split-chevron.send-cta-chevron:disabled {
+  opacity: 0.6;
+}
 </style>

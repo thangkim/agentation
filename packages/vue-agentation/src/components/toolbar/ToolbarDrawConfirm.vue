@@ -34,7 +34,7 @@ const body = computed(() => `The drawing has ${props.layers} ${props.layers === 
         class="draw-confirm-btn primary"
         @click.stop="emit('choose', 'send')"
       >
-        {{ sendTarget === 'copy' ? 'Copy' : 'Send' }}
+        {{ sendTarget === 'copy' ? 'Copy' : 'Add to chat' }}
       </button>
     </div>
   </div>

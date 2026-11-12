@@ -20,59 +20,71 @@ function drag(s: ReturnType<typeof session>, from: { x: number; y: number }, to:
   h.onPointerUp!(e, to)
 }
 
-describe('Select tool: area of an image', () => {
-  it('a plain drag over the screenshot selects an area of its pixels', () => {
+describe('Select tool: layers, not images', () => {
+  it('a plain drag over the screenshot takes no pixels and selects nothing', () => {
     const s = session()
     drag(s, { x: 40, y: 50 }, { x: 140, y: 120 })
-    const m = s.marquee.value
-    expect(m).not.toBeNull()
-    expect(m!.layerId).toBe(s.scene.screenshot.value!.id)
-    expect(m!.x).toBeCloseTo(40)
-    expect(m!.y).toBeCloseTo(50)
-    expect(m!.width).toBeCloseTo(100)
-    expect(m!.height).toBeCloseTo(70)
+    expect(s.marquee.value).toBeNull()
     expect(s.scene.selection.value).toEqual([])
     expect(s.tool.value).toBe('select')
   })
 
-  it('a click without a drag clears the area', () => {
+  it('a click on the screenshot does not select it', () => {
     const s = session()
-    drag(s, { x: 40, y: 50 }, { x: 140, y: 120 })
     const h = s.handlerFor('select')!
     h.onPointerDown!(pointer(), { x: 200, y: 200 })
     h.onPointerUp!(pointer(), { x: 200, y: 200 })
-    expect(s.marquee.value).toBeNull()
+    expect(s.scene.selection.value).toEqual([])
   })
 
-  it('Shift+drag still band-selects layers instead of taking pixels', () => {
+  it('a click on a pasted image does not select it either', () => {
+    const s = session()
+    const img = s.scene.addLayer({ type: 'image', src: 'data:image/png;base64,AA==', x: 50, y: 50, width: 80, height: 80 } as never)
+    s.scene.clearSelection()
+    const h = s.handlerFor('select')!
+    h.onPointerDown!(pointer(), { x: 60, y: 60 })
+    h.onPointerUp!(pointer(), { x: 60, y: 60 })
+    expect(s.scene.selection.value).not.toContain(img.id)
+  })
+
+  it('a click on a mark selects the mark', () => {
     const s = session()
     const rect = s.scene.addLayer({ type: 'rect', x: 60, y: 60, width: 40, height: 40 })
     s.scene.clearSelection()
-    drag(s, { x: 20, y: 20 }, { x: 200, y: 200 }, pointer({ shiftKey: true }))
-    expect(s.marquee.value).toBeNull()
-    expect(s.scene.selection.value).toEqual([rect.id])
-  })
-
-  it('pressing a mark selects it and drops the pixel area', () => {
-    const s = session()
-    const rect = s.scene.addLayer({ type: 'rect', x: 60, y: 60, width: 40, height: 40 })
-    s.scene.clearSelection()
-    drag(s, { x: 150, y: 150 }, { x: 250, y: 250 })
-    expect(s.marquee.value).not.toBeNull()
     const h = s.handlerFor('select')!
     h.onPointerDown!(pointer(), { x: 60, y: 80 })
     h.onPointerUp!(pointer(), { x: 60, y: 80 })
     expect(s.scene.selection.value).toEqual([rect.id])
-    expect(s.marquee.value).toBeNull()
   })
 
-  it('hovering the screenshot shows a crosshair, hovering a mark does not', () => {
+  it('a drag band-selects marks and skips images', () => {
+    const s = session()
+    const rect = s.scene.addLayer({ type: 'rect', x: 60, y: 60, width: 40, height: 40 })
+    s.scene.addLayer({ type: 'image', src: 'data:image/png;base64,AA==', x: 20, y: 20, width: 200, height: 200 } as never)
+    s.scene.clearSelection()
+    drag(s, { x: 10, y: 10 }, { x: 300, y: 250 })
+    expect(s.scene.selection.value).toEqual([rect.id])
+  })
+
+  it('with a pixel selection from the Marquee tool, dragging with Select lifts it', () => {
+    const s = session()
+    s.setTool('marquee')
+    const m = s.handlerFor('marquee')!
+    m.onPointerDown!(pointer(), { x: 40, y: 50 })
+    m.onPointerMove!(pointer(), { x: 140, y: 120 })
+    m.onPointerUp!(pointer(), { x: 140, y: 120 })
+    expect(s.marquee.value).not.toBeNull()
+    s.setTool('select')
+    const h = s.handlerFor('select')!
+    h.onPointerDown!(pointer(), { x: 80, y: 80 })
+    h.onPointerMove!(pointer(), { x: 100, y: 100 })
+    expect(h.cursor!()).not.toBe('crosshair')
+  })
+
+  it('hovering the screenshot never shows the crosshair', () => {
     const s = session()
     const h = s.handlerFor('select')!
-    s.scene.addLayer({ type: 'rect', x: 60, y: 60, width: 40, height: 40 })
     h.onPointerMove!(pointer(), { x: 300, y: 200 })
-    expect(h.cursor!()).toBe('crosshair')
-    h.onPointerMove!(pointer(), { x: 60, y: 80 })
     expect(h.cursor!()).not.toBe('crosshair')
   })
 })
