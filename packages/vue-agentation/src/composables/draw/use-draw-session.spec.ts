@@ -26,8 +26,8 @@ async function finishShot(index: number): Promise<void> {
 }
 
 const sessions: DrawSession[] = []
-function createSession(): DrawSession {
-  const session = useDrawSession()
+function createSession(layersPanelDefault = false): DrawSession {
+  const session = useDrawSession({ layersPanelDefault: () => layersPanelDefault })
   sessions.push(session)
   return session
 }
@@ -73,9 +73,48 @@ describe('Draw session: armed → commit', () => {
     await session.commit()
     expect(session.armed.value).toBe(false)
     expect(session.active.value).toBe(true)
-    expect(session.dock.docked.value).toBe(true)
+    expect(session.panelShown.value).toBe(false)
+    expect(session.dock.docked.value).toBe(false)
     expect(session.scene.screenshot.value?.src).toBe(SHOT.src)
     expect(captureViewport).toHaveBeenCalledTimes(1)
+  })
+
+  it('commit docks the page and shows layers when the setting is on', async () => {
+    const session = createSession(true)
+    session.enter('pen')
+    await startCaptures()
+    await finishShot(0)
+    await session.commit()
+    expect(session.panelShown.value).toBe(true)
+    expect(session.dock.docked.value).toBe(true)
+  })
+
+  it('a press-opened stage waits for the stroke before showing layers', async () => {
+    const session = createSession(true)
+    session.enter('rect')
+    await startCaptures()
+    await finishShot(0)
+    await session.commit(new Event('pointerdown') as PointerEvent)
+    expect(session.active.value).toBe(true)
+    expect(session.panelShown.value).toBe(false)
+    expect(session.takePendingPress()?.released).toBe(false)
+    session.settleLayersPanel()
+    expect(session.panelShown.value).toBe(true)
+    expect(session.dock.docked.value).toBe(true)
+  })
+
+  it('layers can be collapsed and reopened', async () => {
+    const session = createSession(true)
+    session.enter('pen')
+    await startCaptures()
+    await finishShot(0)
+    await session.commit()
+    session.hidePanel()
+    expect(session.panelShown.value).toBe(false)
+    expect(session.dock.docked.value).toBe(false)
+    session.togglePanel()
+    expect(session.panelShown.value).toBe(true)
+    expect(session.dock.docked.value).toBe(true)
   })
 
   it('commit waits for a screenshot that is still being taken', async () => {

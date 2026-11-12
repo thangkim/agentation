@@ -29,6 +29,8 @@ export type ToolbarSettings = {
   webhooksEnabled: boolean
   /** Draw mode: keep or clear the drawing after it is sent or copied. */
   drawAfterSend: 'keep' | 'clear'
+  /** Draw mode: open the layers panel when Draw starts. Off by default; the toolbar can still open it. */
+  drawLayersPanel: boolean
 }
 
 // ---------------------------------------------------------------------------
@@ -57,6 +59,7 @@ const DEFAULT_SETTINGS: ToolbarSettings = {
   webhookUrl: '',
   webhooksEnabled: true,
   drawAfterSend: 'clear',
+  drawLayersPanel: false,
 }
 
 // ---------------------------------------------------------------------------
@@ -105,6 +108,7 @@ function loadSettings(): ToolbarSettings {
       // Respect persisted value; user can toggle via settings panel
       vueEnabled: saved.vueEnabled ?? DEFAULT_SETTINGS.vueEnabled,
       drawAfterSend: saved.drawAfterSend === 'keep' ? 'keep' : 'clear',
+      drawLayersPanel: saved.drawLayersPanel === true,
     }
   } catch {
     return DEFAULT_SETTINGS

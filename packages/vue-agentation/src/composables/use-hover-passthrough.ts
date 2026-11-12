@@ -13,12 +13,14 @@
 //    freezes — trusted leave events are blocked — so the tooltip stays open
 //    while the cursor moves onto it. Esc or P ends the freeze.
 //    A short tap on P keeps its old meaning (pause animations).
+//    P is the default for the rebindable "Pause animations" shortcut.
 //
 
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import { resolveOverlayTarget } from './use-overlay-interaction'
 import { closestCrossingShadow } from '../utils/element-identification'
+import { useShortcutBindings } from './use-shortcut-bindings'
 
 const TAP_THRESHOLD_MS = 250
 
@@ -231,8 +233,10 @@ export function useHoverPassthrough(options: {
     return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
   }
 
-  function isPlainP(e: KeyboardEvent) {
-    return (e.key === 'p' || e.key === 'P') && !e.metaKey && !e.ctrlKey && !e.altKey
+  const bindings = useShortcutBindings()
+
+  function isPauseKey(e: KeyboardEvent) {
+    return bindings.matches(e, 'pause')
   }
 
   function onKeyDown(e: KeyboardEvent) {
@@ -242,7 +246,7 @@ export function useHoverPassthrough(options: {
       unfreeze()
       return
     }
-    if (!isPlainP(e) || isTyping(e) || !isActive.value) return
+    if (!isPauseKey(e) || isTyping(e) || !isActive.value) return
     e.preventDefault()
     if (e.repeat) return
     if (isHoverFrozen.value) {
@@ -259,7 +263,7 @@ export function useHoverPassthrough(options: {
   }
 
   function onKeyUp(e: KeyboardEvent) {
-    if ((e.key !== 'p' && e.key !== 'P') || !isPeeking.value) return
+    if (!bindings.codeOf('pause') || e.code !== bindings.codeOf('pause') || !isPeeking.value) return
     const held = performance.now() - pressedAt
     if (held < TAP_THRESHOLD_MS) {
       isPeeking.value = false

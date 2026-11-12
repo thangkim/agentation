@@ -21,7 +21,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useDrawContext } from '../../composables/draw/use-draw-session'
 import { wheelZoomFactor } from '../../composables/draw/use-draw-view'
-import type { DrawToolHandler } from '../../composables/draw/types'
+import { DRAW_PANEL_WIDTH, type DrawToolHandler } from '../../composables/draw/types'
 import DrawLayerView from './DrawLayerView.vue'
 import DrawTransformBox from './DrawTransformBox.vue'
 import DrawMarqueeOverlay from './DrawMarqueeOverlay.vue'
@@ -39,9 +39,18 @@ function setEl(node: unknown) {
 // Fit
 // ---------------------------------------------------------------------------
 
+/**
+ * With the layers panel hidden the stage covers the viewport the screenshot was
+ * taken from, so it shows at 1:1 and the frozen page does not move. Otherwise it
+ * fits the room beside the panel.
+ */
 function refit(): void {
   const shot = scene.screenshot.value
-  if (shot) view.fit(shot.width, shot.height)
+  if (!shot) return
+  const rect = el?.getBoundingClientRect()
+  const overPage = !session.panelShown.value && rect && Math.abs(rect.width - shot.width) < 1 && Math.abs(rect.height - shot.height) < 1
+  if (overPage) view.actualSize()
+  else view.fit(shot.width, shot.height)
 }
 
 watch(() => scene.screenshot.value?.src, (src) => {
@@ -53,6 +62,7 @@ function refitIfAuto(): void {
   if (view.autoFit.value) refit()
 }
 watch(() => view.bottomGutter.value, refitIfAuto)
+watch(() => session.panelShown.value, () => void nextTick(refitIfAuto))
 
 // ---------------------------------------------------------------------------
 // Pointer routing
@@ -60,7 +70,7 @@ watch(() => view.bottomGutter.value, refitIfAuto)
 
 type Gesture =
   | { kind: 'pan'; pointerId: number; lastX: number; lastY: number }
-  | { kind: 'tool'; pointerId: number; handler: DrawToolHandler }
+  | { kind: 'tool'; pointerId: number; handler: DrawToolHandler; opening?: boolean }
 
 let gesture: Gesture | null = null
 /** Bumped on every routed event: tools keep hover state in plain variables, so the cursor re-reads them. */
@@ -109,6 +119,38 @@ function onPointerDown(e: PointerEvent): void {
   cursorTick.value++
 }
 
+/**
+ * The press that armed Draw froze the page and opened this stage; it carries on
+ * here as the first stroke. A press already released is replayed as a click.
+ */
+function startOpeningPress(): void {
+  const press = session.takePendingPress()
+  if (!press) return
+  const e = press.event
+  const handler = currentHandler()
+  if (!handler || session.tool.value === 'zoom') {
+    session.settleLayersPanel()
+    return
+  }
+  const p = scenePoint(e)
+  handler.onPointerDown?.(e, p)
+  cursorTick.value++
+  if (press.released) {
+    handler.onPointerUp?.(e, p)
+    session.settleLayersPanel()
+    return
+  }
+  gesture = { kind: 'tool', pointerId: e.pointerId, handler, opening: true }
+  try {
+    el?.setPointerCapture?.(e.pointerId)
+  } catch {
+    // The pointer is gone already: the release below never comes, so settle now.
+    gesture = null
+    handler.onPointerUp?.(e, p)
+    session.settleLayersPanel()
+  }
+}
+
 function onPointerMove(e: PointerEvent): void {
   if (session.capturing.value) return
   if (gesture) {
@@ -138,6 +180,7 @@ function endGesture(e: PointerEvent): void {
   if (g.kind === 'tool') {
     g.handler.onPointerUp?.(e, scenePoint(e))
     cursorTick.value++
+    if (g.opening) session.settleLayersPanel()
   }
 }
 
@@ -225,6 +268,8 @@ let resizeObserver: ResizeObserver | null = null
 onMounted(() => {
   view.stageEl.value = el
   if (!el) return
+  refit()
+  startOpeningPress()
   el.addEventListener('wheel', onWheel, { passive: false })
   el.addEventListener('gesturestart', onGestureStart)
   el.addEventListener('gesturechange', onGestureChange)
@@ -249,7 +294,7 @@ onBeforeUnmount(() => {
     :ref="setEl"
     class="draw-stage"
     data-agentation-draw-stage
-    :style="{ cursor }"
+    :style="{ cursor, left: session.panelShown.value ? `${DRAW_PANEL_WIDTH}px` : '0' }"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup="endGesture"
@@ -275,7 +320,7 @@ onBeforeUnmount(() => {
   top: 0;
   right: 0;
   bottom: 0;
-  left: 260px;
+  left: 0;
   z-index: 100004;
   overflow: hidden;
   background: #e5e5e5;

@@ -37,6 +37,7 @@ import { useMarkerAnimations } from '../composables/use-marker-animations'
 import { useToolbarDrag } from '../composables/use-toolbar-drag'
 import { useServerSync } from '../composables/use-server-sync'
 import { useKeyboardShortcuts } from '../composables/use-keyboard-shortcuts'
+import { useShortcutBindings } from '../composables/use-shortcut-bindings'
 import { useHoverPassthrough } from '../composables/use-hover-passthrough'
 import { useDesignMode } from '../composables/use-design-mode'
 import { useDrawSession, provideDrawSession } from '../composables/draw/use-draw-session'
@@ -230,7 +231,7 @@ const drag = useToolbarDrag({
   },
 })
 const design = useDesignMode({ pathname, isActive })
-const draw = useDrawSession()
+const draw = useDrawSession({ layersPanelDefault: () => settings.value.drawLayersPanel })
 provideDrawSession(draw)
 /** Draw is armed (page still live, first press opens the stage) or on. */
 const drawOn = computed(() => draw.active.value || draw.armed.value)
@@ -975,9 +976,11 @@ function closeAnyOpenPanel(): boolean {
   return closed
 }
 
+const shortcutBindings = useShortcutBindings()
+
 onMounted(() => {
   const onKeydown = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape') return
+    if (e.key !== 'Escape' || shortcutBindings.recording.value) return
     if (closeAnyOpenPanel()) {
       e.preventDefault()
       e.stopPropagation()
@@ -1385,7 +1388,7 @@ function cancelDrawArm() {
 function onDrawArmPointerDown(e: PointerEvent) {
   if (e.button !== 0) return
   e.preventDefault()
-  void draw.commit()
+  void draw.commit(e)
 }
 
 // Draw mode turns Feedback off. A Feedback popup that is open when Draw starts
@@ -1589,6 +1592,7 @@ const drawToolbarState = computed(() => ({
   lastShape: draw.lastShape.value,
   style: draw.style.value,
   selectedTypes: [...new Set(draw.scene.selectedLayers.value.map(l => l.type))],
+  panelShown: draw.panelShown.value,
   canUndo: draw.scene.history.canUndo.value,
   canRedo: draw.scene.history.canRedo.value,
   hasMarks: draw.hasMarks.value,
@@ -1837,6 +1841,7 @@ defineExpose({
         @toggle-feedback="toggleFeedback"
         @draw-enter="(tool: DrawTool) => enterDraw(tool)"
         @draw-style="handleDrawStyle"
+        @draw-layers="draw.togglePanel()"
         @draw-undo="draw.scene.undo()"
         @draw-redo="draw.scene.redo()"
         @draw-discard="handleDrawDiscard"

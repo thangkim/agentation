@@ -120,6 +120,12 @@ export function useDrawView() {
     autoFit.value = true
   }
 
+  /** Show the scene at 1:1 from the stage's top-left: the stage sits exactly over the page it was taken from. */
+  function actualSize(): void {
+    apply({ zoom: 1, panX: 0, panY: 0 })
+    autoFit.value = true
+  }
+
   /** Zoom by `factor` keeping the scene point under (clientX, clientY) fixed. */
   function zoomAt(clientX: number, clientY: number, factor: number): void {
     const rect = stageRect()
@@ -140,6 +146,6 @@ export function useDrawView() {
 
   return {
     stageEl, zoom, panX, panY, spaceHeld, panning, altHeld, bottomGutter, autoFit,
-    screenToScene, sceneToScreen, fit, zoomAt, zoomStep, panBy,
+    screenToScene, sceneToScreen, fit, actualSize, zoomAt, zoomStep, panBy,
   }
 }

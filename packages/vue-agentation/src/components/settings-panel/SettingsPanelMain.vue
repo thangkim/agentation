@@ -30,6 +30,7 @@ const emit = defineEmits<{
   'hide-toolbar': []
   'cycle-output-detail': []
   'open-toolbar-items': []
+  'open-shortcuts': []
 }>()
 
 const DRAW_AFTER_SEND_OPTIONS = [
@@ -172,6 +173,13 @@ const showMcpNavIndicator = computed(
         :checked="settings.blockInteractions"
         @change="(checked) => emit('settings-change', { blockInteractions: checked })"
       />
+      <CheckboxField
+        class="checkbox-field"
+        label="Show layers in Draw"
+        :checked="settings.drawLayersPanel"
+        tooltip="Open the layers panel when Draw mode starts. It can still be opened from the toolbar."
+        @change="(checked) => emit('settings-change', { drawLayersPanel: checked })"
+      />
       <div class="settings-row settings-row-margin-top">
         <div class="settings-label">
           After Send or Copy
@@ -195,6 +203,16 @@ const showMcpNavIndicator = computed(
     <!-- Nav to the toolbar items list (rendered by SettingsPanel) -->
     <button class="settings-nav-link" @click="emit('open-toolbar-items')">
       <span>Toolbar items</span>
+      <span class="settings-nav-link-right">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M7.5 12.5L12 8L7.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </span>
+    </button>
+
+    <!-- Nav to the shortcuts list (rendered by SettingsPanel) -->
+    <button class="settings-nav-link" @click="emit('open-shortcuts')">
+      <span>Shortcuts</span>
       <span class="settings-nav-link-right">
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
           <path d="M7.5 12.5L12 8L7.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>

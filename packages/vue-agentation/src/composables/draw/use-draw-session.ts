@@ -9,8 +9,11 @@
 // Lifecycle:
 //   enter(tool)  arm Draw: pick the tool and screenshot the viewport in the
 //                background. The page stays live and nothing is frozen yet.
-//   commit()     the first press while armed: wait for the screenshot, start a
-//                fresh scene, dock the page. Draw mode is now on.
+//   commit(e)    the first press while armed: wait for the screenshot, start a
+//                fresh scene and open the stage over the page at 1:1, so the page
+//                looks frozen in place. The press starts the stroke on the stage;
+//                the layers panel and the dock follow once it is released
+//                (showPanel). Without a press it docks straight away.
 //   exit()       disarm, or undock and drop the scene
 //   clearDrawing() back to the original screenshot, staying in Draw mode
 //   refresh()    take a fresh screenshot and start over, staying in Draw mode
@@ -103,7 +106,12 @@ function createCore() {
 
 export type DrawSession = ReturnType<typeof useDrawSession>
 
-export function useDrawSession() {
+export type DrawSessionOptions = {
+  /** Whether the layers panel opens by itself when Draw starts (the Draw settings). */
+  layersPanelDefault?: () => boolean
+}
+
+export function useDrawSession(options: DrawSessionOptions = {}) {
   const core = createCore()
   const { scene, view, tool, setTool, editingTextId, marquee } = core
   const tools = useDrawTools(core)
@@ -121,6 +129,14 @@ export function useDrawSession() {
   const capturing = ref(false)
   /** The first press has happened and the stage is waiting for the screenshot. */
   const committing = ref(false)
+  /**
+   * The layers panel is showing and the page is docked. Hidden by default, or
+   * when collapsed: the stage then covers the viewport at 1:1.
+   */
+  const panelShown = ref(false)
+  /** The press that opened the stage, handed to DrawStage to start the stroke. */
+  let pendingPress: { event: PointerEvent; released: boolean } | null = null
+  let stopWatchingPress: (() => void) | null = null
   let original: ViewportShot | null = null
 
   const hasMarks = computed(() => scene.hasMarks.value)
@@ -242,10 +258,11 @@ export function useDrawSession() {
    * a fresh scene and dock the page. Captured before docking, so the page has
    * not reflowed into it.
    */
-  async function commit(): Promise<void> {
+  async function commit(press?: PointerEvent): Promise<void> {
     if (!armed.value || committing.value) return
     const id = generation
     committing.value = true
+    if (press) watchPress(press)
     try {
       let started = 0
       const stale = () => shotStale && started <= MAX_INLINE_RETAKES
@@ -262,23 +279,84 @@ export function useDrawSession() {
         if (id !== generation) return
         if (pendingShot === run && !stale()) break
       }
-      if (!shot) return disarm()
+      if (!shot) {
+        dropPress()
+        return disarm()
+      }
       original = shot
       scene.reset(shot)
       resetTransient()
       disarm()
       active.value = true
-      dock.dock()
+      if (!press) settleLayersPanel()
     } finally {
       if (id === generation) committing.value = false
     }
+  }
+
+  /** Remember the opening press and whether it is still down when the stage takes over. */
+  function watchPress(event: PointerEvent): void {
+    dropPress()
+    const record = { event, released: false }
+    pendingPress = record
+    const up = () => {
+      record.released = true
+      stopWatchingPress?.()
+    }
+    window.addEventListener('pointerup', up, true)
+    window.addEventListener('pointercancel', up, true)
+    stopWatchingPress = () => {
+      window.removeEventListener('pointerup', up, true)
+      window.removeEventListener('pointercancel', up, true)
+      stopWatchingPress = null
+    }
+  }
+
+  function dropPress(): void {
+    stopWatchingPress?.()
+    pendingPress = null
+  }
+
+  /** DrawStage takes the press that opened it, once. */
+  function takePendingPress(): { event: PointerEvent; released: boolean } | null {
+    const press = pendingPress
+    pendingPress = null
+    if (press && !press.released) return press
+    stopWatchingPress?.()
+    return press
+  }
+
+  /** Show the layers panel and dock the page. */
+  function showPanel(opts: { instant?: boolean } = {}): void {
+    if (!active.value || panelShown.value) return
+    panelShown.value = true
+    dock.dock(opts)
+  }
+
+  /** Collapse the layers panel and give the page back its full width. */
+  function hidePanel(): void {
+    if (!panelShown.value) return
+    panelShown.value = false
+    dock.undock()
+  }
+
+  function togglePanel(): void {
+    if (panelShown.value) hidePanel()
+    else showPanel()
+  }
+
+  /** The first stroke is done: open the layers panel when the setting asks for it. */
+  function settleLayersPanel(): void {
+    if (options.layersPanelDefault?.()) showPanel()
   }
 
   /** Leave Draw mode and drop the drawing. Callers confirm first when there are marks. */
   function exit(): void {
     if (armed.value) return disarm()
     if (!active.value) return
+    dropPress()
     active.value = false
+    panelShown.value = false
     dock.undock()
     resetTransient()
     scene.clear()
@@ -302,7 +380,7 @@ export function useDrawSession() {
       scene.reset(original)
       resetTransient()
     } finally {
-      dock.dock({ instant: true })
+      if (panelShown.value) dock.dock({ instant: true })
       capturing.value = false
     }
   }
@@ -316,6 +394,12 @@ export function useDrawSession() {
     armed,
     capturing,
     committing,
+    panelShown,
+    showPanel,
+    takePendingPress,
+    hidePanel,
+    togglePanel,
+    settleLayersPanel,
     hasMarks,
     markCount,
     tool,
