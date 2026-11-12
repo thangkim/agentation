@@ -27,6 +27,8 @@ export type ToolbarSettings = {
   markerClickBehavior: MarkerClickBehavior
   webhookUrl: string
   webhooksEnabled: boolean
+  /** Draw mode: keep or clear the drawing after it is sent or copied. */
+  drawAfterSend: 'keep' | 'clear'
 }
 
 // ---------------------------------------------------------------------------
@@ -54,6 +56,7 @@ const DEFAULT_SETTINGS: ToolbarSettings = {
   markerClickBehavior: 'edit',
   webhookUrl: '',
   webhooksEnabled: true,
+  drawAfterSend: 'clear',
 }
 
 // ---------------------------------------------------------------------------
@@ -101,6 +104,7 @@ function loadSettings(): ToolbarSettings {
         : DEFAULT_SETTINGS.annotationColorId,
       // Respect persisted value; user can toggle via settings panel
       vueEnabled: saved.vueEnabled ?? DEFAULT_SETTINGS.vueEnabled,
+      drawAfterSend: saved.drawAfterSend === 'keep' ? 'keep' : 'clear',
     }
   } catch {
     return DEFAULT_SETTINGS

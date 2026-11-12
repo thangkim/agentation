@@ -2,18 +2,20 @@
 // Keyboard Shortcuts Composable
 // =============================================================================
 //
-// Global keydown listener wiring toolbar actions to keyboard shortcuts.
-// Escape chain: settings → design mode → draw mode → multi-select → deactivate.
-// Shift+Option+A toggles the toolbar the same way: expands it when collapsed,
-// and collapses everything (closing panels, exiting modes) when pressed again
-// while active. Esc reaches the same end state one step at a time;
-// Shift+Option+A does it in a single press.
-// Cmd+Z undo for last deleted annotation.
-// Ported from React source ~lines 3365-3503.
+// Global keydown listener wiring toolbar actions to keyboard shortcuts while
+// the toolbar is NOT in Draw mode (inside Draw mode, use-draw-keys.ts owns the
+// keyboard and swallows every key before this listener sees it).
+// Esc closes popups and panels one step at a time and never collapses the
+// toolbar; only the close button or Shift+Option+A does.
+// Shift+Option+A toggles the toolbar: expands it when collapsed, and closes
+// every panel/mode and collapses it in one press while open.
+// Letters match on e.code because Option rewrites e.key on macOS.
+// Cmd+Z undoes the last annotation deletion.
 //
 
 import { onMounted, onUnmounted } from 'vue'
 import type { Ref } from 'vue'
+import type { DrawShape, DrawTool } from './draw/types'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -21,7 +23,10 @@ import type { Ref } from 'vue'
 
 export type KeyboardShortcutHandlers = {
   isActive: Ref<boolean>
-  isDrawMode: Ref<boolean>
+  /** Draw mode is on: this handler stands aside (use-draw-keys.ts owns the keys). */
+  isDrawActive: Ref<boolean>
+  /** Feedback on: hover highlights, click opens the popup. */
+  feedbackEnabled: Ref<boolean>
   isDesignMode: Ref<boolean>
   showSettings: Ref<boolean>
   pendingAnnotation: Ref<unknown>
@@ -36,10 +41,11 @@ export type KeyboardShortcutHandlers = {
 
   deactivate: () => void
   setIsActive: (val: boolean) => void
-  setIsDrawMode: (val: boolean) => void
+  toggleFeedback: () => void
+  /** Enter Draw mode with `tool` picked (D: pen; R O L A T: that tool). */
+  enterDraw: (tool: DrawTool) => void
+  /** Layout mode (Shift+L). */
   toggleDesignMode: () => void
-  /** Comprehensive toggle — closes every other mode/popover before entering. */
-  toggleDrawMode: () => void
   closeDesignMode: () => void
   clearActiveDesignComponent: () => void
   setShowSettings: (val: boolean) => void
@@ -80,7 +86,7 @@ export type KeyboardShortcutHandlers = {
 export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
   const {
     isActive,
-    isDrawMode,
+    isDrawActive,
     isDesignMode,
     showSettings,
     pendingAnnotation,
@@ -92,11 +98,10 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     hasRearrangeState,
     sendState,
     hasValidWebhook,
-    deactivate,
     setIsActive,
-    setIsDrawMode,
+    toggleFeedback,
+    enterDraw,
     toggleDesignMode,
-    toggleDrawMode,
     closeDesignMode,
     clearActiveDesignComponent,
     setShowSettings,
@@ -120,7 +125,19 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     clearMeasurements,
   } = handlers
 
+  /** R O L A T enter Draw mode with that tool; D with the pen. */
+  const DRAW_KEYS: Record<string, DrawTool | DrawShape> = {
+    KeyD: 'pen',
+    KeyR: 'rect',
+    KeyO: 'ellipse',
+    KeyL: 'line',
+    KeyA: 'arrow',
+    KeyT: 'text',
+  }
+
   function handleKeyDown(e: KeyboardEvent) {
+    if (isDrawActive.value) return
+
     const target = e.target as HTMLElement
     const isTyping =
       target.tagName === 'INPUT' ||
@@ -128,54 +145,36 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
       target.isContentEditable
 
     // -------------------------------------------------------------------------
-    // Escape — priority chain (always fires, even while typing)
+    // Escape — closes one popup/panel per press (fires even while typing).
+    // Never collapses the toolbar.
     // -------------------------------------------------------------------------
     if (e.key === 'Escape') {
-      // 1. Exit design component selection
       if (isDesignMode.value && activeDesignComponent.value) {
         clearActiveDesignComponent()
         return
       }
-      // 2. Exit design mode
       if (isDesignMode.value) {
         closeDesignMode()
         return
       }
-      // 3. Close settings panel (after design mode — matches React priority)
       if (showSettings.value) {
         setShowSettings(false)
         return
       }
-      // 3b. Close inspect panel
       if (showInspect?.value) {
         toggleInspect()
         return
       }
-      // 4. Exit measurement mode
       if (isMeasurementMode.value) {
         toggleMeasurementMode()
         return
       }
-      // 5. Exit draw mode
-      if (isDrawMode.value) {
-        setIsDrawMode(false)
-        return
-      }
-      // 5. Clear pending multi-select
       if (pendingMultiSelectCount.value > 0) {
         clearPendingMultiSelect()
         return
       }
-      // 6. Let pending annotation popup handle its own Escape (popup watches
-      // this) — don't also deactivate here while one is open.
-      if (pendingAnnotation.value) {
-        return
-      }
-      // 7. Nothing else was open — deactivate the toolbar (same end state
-      // Shift+Option+A reaches in one press).
-      if (isActive.value) {
-        deactivate()
-      }
+      // A pending annotation popup handles its own Escape; history, handoff
+      // and the other toolbar popovers close on outside click.
       return
     }
 
@@ -191,10 +190,9 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     }
 
     // -------------------------------------------------------------------------
-    // Cmd+Z — undo last annotation deletion
-    // [H3 fix] Only intercept when active and NOT typing in an input field
+    // Cmd+Z — undo last annotation deletion (only when active and not typing)
     // -------------------------------------------------------------------------
-    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.code === 'KeyZ') {
       if (!isTyping && isActive.value && lastDeletedAnnotation.value) {
         e.preventDefault()
         undoLastDelete()
@@ -203,9 +201,8 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     }
 
     // -------------------------------------------------------------------------
-    // Shift+Option+A — toggle the toolbar: expands it when collapsed; pressed
-    // again while active, it closes every panel/mode and collapses it in one
-    // press. Matched on e.code because Option rewrites e.key on macOS.
+    // Shift+Option+A — open the toolbar, or close every panel/mode and
+    // collapse it in one press.
     // -------------------------------------------------------------------------
     if (e.code === 'KeyA' && e.shiftKey && e.altKey && !isTyping && !e.metaKey && !e.ctrlKey) {
       e.preventDefault()
@@ -218,7 +215,6 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
       if (showSettings.value) setShowSettings(false)
       if (showInspect?.value) toggleInspect()
       if (isMeasurementMode.value) toggleMeasurementMode()
-      if (isDrawMode.value) setIsDrawMode(false)
       if (pendingMultiSelectCount.value > 0) clearPendingMultiSelect()
       if (pendingAnnotation.value) cancelAnnotation()
       setIsActive(false)
@@ -226,105 +222,98 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     }
 
     // -------------------------------------------------------------------------
-    // Single-key shortcuts — skip when typing or modifier held
+    // Single-key shortcuts — only while the toolbar is open, never while
+    // typing or with Cmd/Ctrl/Option held. Shift only combines with L.
     // -------------------------------------------------------------------------
-    if (isTyping || e.metaKey || e.ctrlKey || !isActive.value) return
+    if (isTyping || e.metaKey || e.ctrlKey || e.altKey || !isActive.value) return
 
-    // "D" — toggle inspect mode (Figma DevMode-style). toggleInspectMode in
-    // Agentation.vue handles closing other mutually-exclusive modes.
-    if (e.key === 'd' || e.key === 'D') {
-      e.preventDefault()
-      toggleInspectMode()
-      return
-    }
-
-    // "N" — toggle handoff mode. Per phase 5 red team [C3], shortcut moved
-    // from D (collided with draw mode/devmode) to N ("Note").
-    if (e.key === 'n' || e.key === 'N') {
-      e.preventDefault()
-      toggleHandoffMode()
-      return
-    }
-
-    // "B" — toggle draw mode (was 'D' historically; moved here so 'D' could
-    // be used for DevMode-style inspect to match its toolbar tooltip).
-    // toggleDrawMode is the same comprehensive toggle the toolbar's Draw
-    // button uses — closes every other mode/popover before entering, so
-    // only one mode is ever active at a time (Pause animations excepted).
-    if (e.key === 'b' || e.key === 'B') {
-      e.preventDefault()
-      toggleDrawMode()
-      return
-    }
-
-    // "L" — toggle design/layout mode. Same comprehensive toggle as the
-    // toolbar's Layout button.
-    if (e.key === 'l' || e.key === 'L') {
+    // Shift+L — Layout mode
+    if (e.code === 'KeyL' && e.shiftKey) {
       e.preventDefault()
       toggleDesignMode()
       return
     }
+    if (e.shiftKey) return
 
-    // "E" — toggle the Edit (CSS property) panel. toggleInspect already
-    // closes every other mode/popover before opening (see guardedToggleInspect).
-    if (e.key === 'e' || e.key === 'E') {
+    const drawTool = DRAW_KEYS[e.code]
+    if (drawTool) {
       e.preventDefault()
-      toggleInspect()
+      enterDraw(drawTool)
       return
     }
 
-    // "M" — toggle measurement mode. toggleMeasurementMode already closes
-    // every other mode/popover before entering.
-    if (e.key === 'm' || e.key === 'M') {
-      e.preventDefault()
-      toggleMeasurementMode()
-      return
-    }
-
-    // "G" — toggle guide sub-mode (only when measurement mode active)
-    if ((e.key === 'g' || e.key === 'G') && isMeasurementMode.value) {
-      e.preventDefault()
-      measurementGuideSubMode.value = !measurementGuideSubMode.value
-      return
-    }
-
-    // "P" — tap toggles pause, hold peeks under the shield. Handled in
-    // use-hover-passthrough.ts, which needs keyup to tell a tap from a hold.
-
-    // "H" — toggle marker visibility (React 3440-3446)
-    if (e.key === 'h' || e.key === 'H') {
-      if (annotationCount.value > 0) {
+    switch (e.code) {
+      // F — Feedback on/off
+      case 'KeyF':
         e.preventDefault()
-        toggleMarkers()
-      }
-      return
-    }
+        toggleFeedback()
+        return
 
-    // "C" — copy output (React 3448-3455)
-    if (e.key === 'c' || e.key === 'C') {
-      if (annotationCount.value > 0 || designPlacementCount.value > 0 || hasRearrangeState.value) {
+      // E — Edit (CSS property panel). toggleInspect closes other modes first.
+      case 'KeyE':
         e.preventDefault()
-        copyOutput()
-      }
-      return
-    }
+        toggleInspect()
+        return
 
-    // "X" — clear all (React 3457-3465)
-    if (e.key === 'x' || e.key === 'X') {
-      if (annotationCount.value > 0 || designPlacementCount.value > 0 || hasRearrangeState.value) {
+      // I — Inspect element (DevMode-style)
+      case 'KeyI':
         e.preventDefault()
-        clearAll()
-      }
-      return
-    }
+        toggleInspectMode()
+        return
 
-    // "S" — send annotations (React 3468-3480)
-    if (e.key === 's' || e.key === 'S') {
-      if (annotationCount.value > 0 && hasValidWebhook.value && sendState.value === 'idle') {
+      // N — Handoff notes
+      case 'KeyN':
         e.preventDefault()
-        sendToWebhook()
-      }
-      return
+        toggleHandoffMode()
+        return
+
+      // M — Measure
+      case 'KeyM':
+        e.preventDefault()
+        toggleMeasurementMode()
+        return
+
+      // G — guide sub-mode, measurement mode only
+      case 'KeyG':
+        if (isMeasurementMode.value) {
+          e.preventDefault()
+          measurementGuideSubMode.value = !measurementGuideSubMode.value
+        }
+        return
+
+      // P — pause animations: handled in use-hover-passthrough.ts (tap vs hold).
+
+      // H — hide/show markers
+      case 'KeyH':
+        if (annotationCount.value > 0) {
+          e.preventDefault()
+          toggleMarkers()
+        }
+        return
+
+      // C — copy
+      case 'KeyC':
+        if (annotationCount.value > 0 || designPlacementCount.value > 0 || hasRearrangeState.value) {
+          e.preventDefault()
+          copyOutput()
+        }
+        return
+
+      // X — clear all
+      case 'KeyX':
+        if (annotationCount.value > 0 || designPlacementCount.value > 0 || hasRearrangeState.value) {
+          e.preventDefault()
+          clearAll()
+        }
+        return
+
+      // S — send (measurement mode's S is taken by the toolbar's shortcuts popover)
+      case 'KeyS':
+        if (annotationCount.value > 0 && hasValidWebhook.value && sendState.value === 'idle') {
+          e.preventDefault()
+          sendToWebhook()
+        }
+        return
     }
   }
 

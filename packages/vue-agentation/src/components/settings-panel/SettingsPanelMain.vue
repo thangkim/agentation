@@ -29,7 +29,22 @@ const emit = defineEmits<{
   'settings-page-change': [page: 'main' | 'automations']
   'hide-toolbar': []
   'cycle-output-detail': []
+  'open-toolbar-items': []
 }>()
+
+const DRAW_AFTER_SEND_OPTIONS = [
+  { value: 'clear', label: 'Clear the drawing' },
+  { value: 'keep', label: 'Keep the drawing' },
+] as const
+
+const drawAfterSendLabel = computed(
+  () => DRAW_AFTER_SEND_OPTIONS.find((opt) => opt.value === props.settings.drawAfterSend)?.label
+    ?? DRAW_AFTER_SEND_OPTIONS[0].label,
+)
+
+function cycleDrawAfterSend() {
+  emit('settings-change', { drawAfterSend: props.settings.drawAfterSend === 'keep' ? 'clear' : 'keep' })
+}
 
 const currentOutputLabel = computed(
   () => OUTPUT_DETAIL_OPTIONS.find((opt) => opt.value === props.settings.outputDetail)?.label ?? '',
@@ -157,9 +172,35 @@ const showMcpNavIndicator = computed(
         :checked="settings.blockInteractions"
         @change="(checked) => emit('settings-change', { blockInteractions: checked })"
       />
+      <div class="settings-row settings-row-margin-top">
+        <div class="settings-label">
+          After Send or Copy
+          <HelpTooltip content="What happens to a Draw mode drawing once it has been sent or copied" />
+        </div>
+        <button class="cycle-button" @click="cycleDrawAfterSend">
+          <span :key="drawAfterSendLabel" class="cycle-button-text">{{ drawAfterSendLabel }}</span>
+          <span class="cycle-dots">
+            <span
+              v-for="option in DRAW_AFTER_SEND_OPTIONS"
+              :key="option.value"
+              :class="['cycle-dot', (settings.drawAfterSend ?? 'clear') === option.value ? 'active' : '']"
+            />
+          </span>
+        </button>
+      </div>
     </div>
 
     <div class="divider" />
+
+    <!-- Nav to the toolbar items list (rendered by SettingsPanel) -->
+    <button class="settings-nav-link" @click="emit('open-toolbar-items')">
+      <span>Toolbar items</span>
+      <span class="settings-nav-link-right">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M7.5 12.5L12 8L7.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </span>
+    </button>
 
     <!-- Nav to automations page -->
     <button class="settings-nav-link" @click="emit('settings-page-change', 'automations')">
@@ -518,6 +559,10 @@ const showMcpNavIndicator = computed(
       color: rgba(0, 0, 0, 0.8);
     }
   }
+}
+
+.settings-nav-link + .settings-nav-link {
+  margin-top: 4px;
 }
 
 .settings-nav-link-right {

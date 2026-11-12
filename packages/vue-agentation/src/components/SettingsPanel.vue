@@ -2,12 +2,15 @@
 // =============================================================================
 // SettingsPanel — content for the settings dropdown.
 // Chrome + open/close animation come from AgentationPanel; this component
-// renders only the inner layout (Main + Automations pages side-by-side).
+// renders only the inner layout (Main + Automations pages side-by-side, or
+// the Toolbar items page in their place).
 // =============================================================================
 
+import { ref } from 'vue'
 import { OUTPUT_DETAIL_OPTIONS } from '../utils/generate-output'
 import SettingsPanelMain from './settings-panel/SettingsPanelMain.vue'
 import SettingsPanelAutomations from './settings-panel/SettingsPanelAutomations.vue'
+import ToolbarItemsSettings from './toolbar/ToolbarItemsSettings.vue'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -22,6 +25,7 @@ export type ToolbarSettings = {
   markerClickBehavior: 'edit' | 'delete'
   webhookUrl: string
   webhooksEnabled: boolean
+  drawAfterSend: 'keep' | 'clear'
 }
 
 type ConnectionStatus = 'disconnected' | 'connecting' | 'connected'
@@ -51,6 +55,10 @@ const emit = defineEmits<{
   'settings-page-change': [page: 'main' | 'automations']
   'hide-toolbar': []
 }>()
+
+// The Toolbar items page is local state, so the settingsPage contract with
+// the parent stays 'main' | 'automations'. It resets when the panel closes.
+const itemsOpen = ref(false)
 
 // ---------------------------------------------------------------------------
 // Handlers
@@ -83,7 +91,9 @@ function cycleOutputDetail() {
 
 <template>
   <div class="settings-panel-container" data-agentation-settings-panel>
+    <ToolbarItemsSettings v-if="itemsOpen" @back="itemsOpen = false" />
     <SettingsPanelMain
+      v-if="!itemsOpen"
       :settings="settings"
       :is-dark-mode="isDarkMode"
       :is-dev-mode="isDevMode"
@@ -96,8 +106,10 @@ function cycleOutputDetail() {
       @settings-page-change="onSettingsPageChange"
       @hide-toolbar="onHideToolbar"
       @cycle-output-detail="cycleOutputDetail"
+      @open-toolbar-items="itemsOpen = true"
     />
     <SettingsPanelAutomations
+      v-if="!itemsOpen"
       :settings="settings"
       :settings-page="settingsPage"
       :connection-status="connectionStatus"

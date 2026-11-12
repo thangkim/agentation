@@ -2,22 +2,51 @@
 // =============================================================================
 // AgentationToolbar — Floating pill-shaped toolbar
 // =============================================================================
-// Renders the main toolbar pill with collapse/expand toggle, control buttons,
-// tooltips (850ms hover delay), drag handle, and settings slide-out.
+// Collapsed pill ↔ expanded controls. Normal mode renders the items the user
+// shows (Settings → Toolbar items) in their order; Draw mode renders a fixed
+// set of draw controls. Menus (shapes, send/copy, colour, thickness) and the
+// Draw confirm share one AgentationPanel shell with settings/history/etc.
 
-import { ref, computed, watch, onMounted, onUnmounted, h, defineComponent } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, h, defineComponent, type Component } from 'vue'
 import type { Annotation } from '../types'
 import type { ToolbarSettings } from './SettingsPanel.vue'
 import type { AnnotationHistoryItem } from '../utils/storage'
+import type { DrawLayerType, DrawShape, DrawStyle, DrawTool } from '../composables/draw/types'
+import { DRAW_FONT_SIZES, STROKE_WIDTHS } from '../composables/draw/types'
 import { isValidUrl } from '../composables/use-orchestrator-actions'
 import { detectAvailableMethod, resetDetectionCache } from '../utils/vue-detection'
-import { useToolbarPinning, TOOLBAR_ITEMS, type ToolbarItemId } from '../composables/use-toolbar-pinning'
+import {
+  useToolbarPinning,
+  computeToolbarWidth,
+  BUTTON_WIDTH,
+  SPLIT_WIDTH,
+  TRAILING_WIDTHS,
+  type ToolbarItemId,
+} from '../composables/use-toolbar-pinning'
 import SettingsPanel from './SettingsPanel.vue'
 import AnnotationHistoryDropdown from './AnnotationHistoryDropdown.vue'
 import AgentationPanel from './AgentationPanel.vue'
 import AgentationTooltip from './AgentationTooltip.vue'
 import ToolbarItemInspect from './toolbar/ToolbarItemInspect.vue'
 import ToolbarItemHandoff from './toolbar/ToolbarItemHandoff.vue'
+import ToolbarMenuList, { type ToolbarMenuItem } from './toolbar/ToolbarMenuList.vue'
+import ToolbarDrawColor from './toolbar/ToolbarDrawColor.vue'
+import ToolbarDrawConfirm from './toolbar/ToolbarDrawConfirm.vue'
+import {
+  IconArrow,
+  IconChevronDown,
+  IconColorDot,
+  IconEllipse,
+  IconFeedback,
+  IconLine,
+  IconPen,
+  IconRectangle,
+  IconRedo,
+  IconShape,
+  IconText,
+  IconThickness,
+  IconUndo,
+} from './icons/draw-icons'
 
 // ─── Icon components — exact port from React icons.tsx with CSS module classes ─
 
@@ -218,18 +247,25 @@ const IconRuler = defineComponent({
   },
 })
 
-const IconMoreHorizontal = defineComponent({
-  props: { size: { type: Number, default: 24 } },
-  setup(props) {
-    return () => h('svg', { width: props.size, height: props.size, viewBox: '0 0 24 24', fill: 'none' }, [
-      h('circle', { cx: 5, cy: 12, r: 1.5, fill: 'currentColor' }),
-      h('circle', { cx: 12, cy: 12, r: 1.5, fill: 'currentColor' }),
-      h('circle', { cx: 19, cy: 12, r: 1.5, fill: 'currentColor' }),
-    ])
-  },
-})
-
 // ─── Props ────────────────────────────────────────────────────────────────────
+
+/** What the toolbar needs from Draw mode to render its controls. */
+export type DrawToolbarState = {
+  active: boolean
+  /** A screenshot is being taken (entering Draw, or capturing for send/copy). */
+  capturing: boolean
+  tool: DrawTool
+  /** Shape shown on the Shapes split button when the tool isn't a shape. */
+  lastShape: DrawShape
+  style: DrawStyle
+  /** Distinct types of the selected layers; empty when nothing is selected. */
+  selectedTypes: DrawLayerType[]
+  canUndo: boolean
+  canRedo: boolean
+  hasMarks: boolean
+}
+
+export type DrawConfirmState = { kind: 'leave' | 'discard'; layers: number }
 
 export interface AgentationToolbarProps {
   isActive: boolean
@@ -237,7 +273,13 @@ export interface AgentationToolbarProps {
   isFrozen: boolean
   showMarkers: boolean
   isDesignMode: boolean
-  isDrawMode: boolean
+  /** Feedback (annotate) tool is on. */
+  feedbackEnabled: boolean
+  draw: DrawToolbarState
+  /** Main action of the Send/Copy split button. */
+  sendTarget: 'send' | 'copy'
+  /** Draw mode confirm shown in the panel shell; takes precedence over every menu. */
+  drawConfirm?: DrawConfirmState | null
   showSettings: boolean
   showInspect?: boolean
   inspectedElement?: HTMLElement | null
@@ -256,7 +298,6 @@ export interface AgentationToolbarProps {
   designPlacementCount?: number
   rearrangeSectionCount?: number
   blankCanvas?: boolean
-  drawStrokeCount?: number
   version?: string
   annotationHistory?: AnnotationHistoryItem[]
   needsCopyAttention?: boolean
@@ -267,16 +308,14 @@ export interface AgentationToolbarProps {
   handoffCount?: number
   showHandoff?: boolean
   showHistory?: boolean
-  showMore?: boolean
   showMeasureShortcuts?: boolean
-  /** Layout-mode palette is open — drives the 5th slot of the shared dropdown shell. */
+  /** Layout-mode palette is open — drives a slot of the shared dropdown shell. */
   showPalette?: boolean
   annotationCount?: number
   /**
-   * Trim the toolbar to feedback-only features. Hides design palette, draw,
-   * measurement, inspect, hide-toolbar, and other dev-only buttons. Used
-   * by the production FeedbackOverlay so reviewers only see annotation
-   * tools + history.
+   * Trim the toolbar to feedback-only features. Hides layout, draw,
+   * measurement, inspect, handoff and other dev-only buttons. Used by the
+   * production FeedbackOverlay so reviewers only see annotation tools.
    */
   feedbackMode?: boolean
 }
@@ -290,7 +329,14 @@ const emit = defineEmits<{
   'toggle-freeze': []
   'toggle-markers': []
   'toggle-design-mode': []
-  'toggle-draw-mode': []
+  'toggle-feedback': []
+  'draw-enter': [tool: DrawTool]
+  'draw-style': [patch: Partial<DrawStyle>]
+  'draw-undo': []
+  'draw-redo': []
+  'draw-discard': []
+  'leave-draw': [target: 'feedback' | 'edit']
+  'draw-confirm': [choice: 'keep' | 'discard' | 'send']
   'toggle-settings': []
   'toggle-inspect': []
   'copy': []
@@ -311,20 +357,14 @@ const emit = defineEmits<{
   'toggle-handoff-mode': []
   'toggle-handoff': []
   'toggle-history': []
-  'toggle-more': []
   'toggle-measure-shortcuts': []
 }>()
 
 // ─── Tooltip state ────────────────────────────────────────────────────────────
 //
 // Tooltips render via <AgentationTooltip> (teleports to body, owns its own
-// 200ms hover delay). The only state this component still drives is:
-//   - tooltipsSuppressed: after any toolbar button click, hide tooltips until
-//     the cursor leaves the controls area. Prevents the just-clicked button's
-//     tooltip from re-popping on hover. Bound via `:disabled` on each tooltip.
-//
-// The previous per-button timer / session-instant-show logic was dead code
-// (onButtonEnter was defined but never wired in the template).
+// hover delay). After any toolbar button click, tooltips stay hidden until the
+// cursor leaves the controls, so the clicked button's tooltip doesn't re-pop.
 
 const tooltipsSuppressed = ref(false)
 
@@ -336,34 +376,259 @@ function onControlsLeave() {
   tooltipsSuppressed.value = false
 }
 
-// ─── Toolbar pinning ─────────────────────────────────────────────────────────
+const isNearTop = computed(() => {
+  if (!props.toolbarPosition) return false
+  return props.toolbarPosition.y < 100
+})
 
-const { isPinned, togglePin, computeExpandedWidth, items: pinnedItemDefs } = useToolbarPinning()
+/** Shared AgentationTooltip props; each button fills the #content slot. */
+const tip = computed(() => ({
+  placement: (isNearTop.value ? 'bottom' : 'top') as 'top' | 'bottom',
+  delay: 200,
+  disabled: tooltipsSuppressed.value,
+  isDarkMode: props.isDarkMode,
+  content: '',
+}))
 
-// Buttons that the template force-hides in feedbackMode. Their pinned slot
-// must not reserve width on the toolbar, otherwise the pill renders with a
-// gap where the dev-only button used to sit.
-const FEEDBACK_HIDDEN_IDS = new Set<ToolbarItemId>(['inspect', 'design', 'measurement', 'devmode', 'handoff'])
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent)
+const modKey = isMac ? '⌘' : 'Ctrl+'
+const shiftKey = isMac ? '⇧' : 'Shift+'
+const altKey = isMac ? '⌥' : 'Alt'
+
+// ─── Items: which buttons render, in what order ──────────────────────────────
+
+/** A toolbar item, or a control that only exists in the Draw mode toolbar. */
+type SlotId = ToolbarItemId | 'draw-color' | 'draw-thickness' | 'undo' | 'redo' | 'discard'
+
+const { orderedItems, isShown } = useToolbarPinning()
+
+/** Dev-only items, hidden in feedbackMode whatever the user's settings. */
+const FEEDBACK_HIDDEN = new Set<SlotId>(['edit', 'layout', 'measure', 'inspect-element', 'handoff', 'draw', 'shapes', 'text'])
+
+/** Draw mode toolbar, fixed order; ignores the Toolbar items settings. */
+const DRAW_SLOTS: readonly SlotId[] = [
+  'feedback', 'edit', 'draw', 'shapes', 'text', 'draw-color', 'draw-thickness',
+  'send', 'undo', 'redo', 'discard',
+]
+
+/** Wider than one button: split buttons and the colour button (dot + ▾). */
+const WIDE_SLOTS = new Set<SlotId>(['shapes', 'send', 'draw-color', 'draw-thickness'])
+
+const visibleSlots = computed<SlotId[]>(() => {
+  if (props.draw.active) {
+    return props.feedbackMode ? DRAW_SLOTS.filter((id) => id !== 'edit') : [...DRAW_SLOTS]
+  }
+  const shown = orderedItems.value.filter((i) => isShown(i.id)).map((i) => i.id as SlotId)
+  return props.feedbackMode ? shown.filter((id) => !FEEDBACK_HIDDEN.has(id)) : shown
+})
+
 const expandedWidth = computed(() =>
-  computeExpandedWidth(props.feedbackMode ? FEEDBACK_HIDDEN_IDS : new Set()),
+  computeToolbarWidth([
+    ...visibleSlots.value.map((id) => (WIDE_SLOTS.has(id) ? SPLIT_WIDTH : BUTTON_WIDTH)),
+    ...TRAILING_WIDTHS,
+  ]),
 )
+
+// ─── Draw state helpers ──────────────────────────────────────────────────────
+
+const SHAPES: ReadonlyArray<{ key: DrawShape; label: string; shortcut: string; icon: Component }> = [
+  { key: 'rect', label: 'Rectangle', shortcut: 'R', icon: IconRectangle },
+  { key: 'ellipse', label: 'Ellipse', shortcut: 'O', icon: IconEllipse },
+  { key: 'line', label: 'Line', shortcut: 'L', icon: IconLine },
+  { key: 'arrow', label: 'Arrow', shortcut: 'A', icon: IconArrow },
+]
+
+function isShape(tool: DrawTool): tool is DrawShape {
+  return tool === 'rect' || tool === 'ellipse' || tool === 'line' || tool === 'arrow'
+}
+
+const inDraw = computed(() => props.draw.active)
+const busy = computed(() => props.draw.active && props.draw.capturing)
+const currentShape = computed<DrawShape>(() => (isShape(props.draw.tool) ? props.draw.tool : props.draw.lastShape))
+const currentShapeDef = computed(() => SHAPES.find((s) => s.key === currentShape.value) ?? SHAPES[0])
+
+/** Select, marquee and zoom are keyboard-only; they light up the Draw button. */
+const drawButtonActive = computed(() =>
+  inDraw.value && ['pen', 'select', 'marquee', 'zoom'].includes(props.draw.tool),
+)
+
+const selected = computed(() => props.draw.selectedTypes)
+
+/** Fill applies to rectangles and ellipses: selected ones, or the tool about to draw one. */
+const showFill = computed(() =>
+  selected.value.length > 0
+    ? selected.value.some((t) => t === 'rect' || t === 'ellipse')
+    : props.draw.tool === 'rect' || props.draw.tool === 'ellipse',
+)
+
+/** Thickness becomes Font size when only text is selected, or the Text tool is on with nothing selected. */
+const fontSizeMode = computed(() =>
+  selected.value.length > 0
+    ? selected.value.every((t) => t === 'text')
+    : props.draw.tool === 'text',
+)
+
+// ─── Annotation / send helpers ───────────────────────────────────────────────
+
+const hasAnnotations = computed(() => props.annotations.length > 0)
+const hasConnection = computed(() => isValidUrl(props.settings.webhookUrl) || isValidUrl(props.endpoint || ''))
+const designCounts = computed(() => (props.designPlacementCount ?? 0) + (props.rearrangeSectionCount ?? 0))
+const isLayoutCopy = computed(() => props.isDesignMode && !!props.blankCanvas)
+
+const copyDisabled = computed(() => {
+  if (inDraw.value) return busy.value
+  return isLayoutCopy.value ? designCounts.value === 0 : !hasAnnotations.value && designCounts.value === 0
+})
+
+const sendDisabled = computed(() => {
+  if (inDraw.value) return busy.value || props.sendState === 'sending'
+  return !hasAnnotations.value || !hasConnection.value || props.sendState === 'sending'
+})
+
+const mainDisabled = computed(() => (props.sendTarget === 'send' ? sendDisabled.value : copyDisabled.value))
+
+function sendLabel(target: 'send' | 'copy'): string {
+  if (inDraw.value) return target === 'send' ? 'Send drawing' : 'Copy drawing'
+  if (target === 'send') return 'Send annotations'
+  return isLayoutCopy.value ? 'Copy layout' : 'Copy feedback'
+}
+
+const clearDisabled = computed(() => !hasAnnotations.value && designCounts.value === 0)
+
+// ─── Toolbar menus (shapes, send, colour, thickness) ─────────────────────────
+//
+// Menus render in the shared AgentationPanel shell, one at a time. The open
+// menu is local state; opening one closes any parent-owned dropdown, and a
+// parent dropdown opening closes the menu.
+
+type ToolbarMenuKey = 'shapes' | 'send-menu' | 'draw-color' | 'draw-thickness'
+
+const openMenu = ref<ToolbarMenuKey | null>(null)
+const rootEl = ref<HTMLElement | null>(null)
+
+/** Panel slot keys in order; the shell slides by index when switching. */
+const SLOT_ORDER = [
+  'settings', 'history', 'handoff', 'measure', 'palette',
+  'shapes', 'send-menu', 'draw-color', 'draw-thickness', 'draw-confirm',
+] as const
+
+function closeParentDropdowns() {
+  if (props.showSettings) emit('toggle-settings')
+  if (props.showHistory) emit('toggle-history')
+  if (props.showHandoff) emit('toggle-handoff')
+  if (props.showMeasureShortcuts) emit('toggle-measure-shortcuts')
+}
+
+function toggleMenu(key: ToolbarMenuKey) {
+  suppressTooltips()
+  if (props.drawConfirm) return
+  if (openMenu.value === key) {
+    openMenu.value = null
+    return
+  }
+  closeParentDropdowns()
+  openMenu.value = key
+}
+
+function closeMenus() {
+  openMenu.value = null
+}
+
+watch(
+  () => [props.showSettings, props.showHistory, props.showHandoff, props.showMeasureShortcuts],
+  (open) => { if (open.some(Boolean)) openMenu.value = null },
+)
+watch(() => [props.isActive, props.draw.active, !!props.drawConfirm], closeMenus)
+
+function onDocPointerDown(e: PointerEvent) {
+  if (!openMenu.value) return
+  const target = e.target as Node | null
+  if (target && rootEl.value?.contains(target)) return
+  openMenu.value = null
+}
+
+// Draw mode's own key handler closes menus (via closeMenus) on Esc; outside
+// Draw mode Esc closes the menu here and stops, so it doesn't also close a panel.
+function onDocKeyDown(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || !openMenu.value || props.draw.active) return
+  e.preventDefault()
+  e.stopImmediatePropagation()
+  openMenu.value = null
+}
+
+onMounted(() => {
+  document.addEventListener('pointerdown', onDocPointerDown, true)
+  document.addEventListener('keydown', onDocKeyDown, true)
+})
+onUnmounted(() => {
+  document.removeEventListener('pointerdown', onDocPointerDown, true)
+  document.removeEventListener('keydown', onDocKeyDown, true)
+})
+
+defineExpose({
+  hasOpenMenu: () => openMenu.value !== null,
+  closeMenus,
+})
+
+const shapeMenuItems = computed<ToolbarMenuItem[]>(() =>
+  SHAPES.map((s) => ({ key: s.key, label: s.label, shortcut: s.shortcut, icon: s.icon, active: inDraw.value && props.draw.tool === s.key })),
+)
+
+const sendMenuItems = computed<ToolbarMenuItem[]>(() => {
+  const other = props.sendTarget === 'send' ? 'copy' : 'send'
+  if (other === 'copy') {
+    return [{ key: 'copy', label: sendLabel('copy'), shortcut: inDraw.value ? undefined : 'C', disabled: copyDisabled.value }]
+  }
+  return [{
+    key: 'send',
+    label: sendLabel('send'),
+    shortcut: inDraw.value ? undefined : 'S',
+    disabled: !hasConnection.value || sendDisabled.value,
+    hint: hasConnection.value ? undefined : 'Connect MCP or a webhook in Settings',
+  }]
+})
+
+const thicknessMenuItems = computed<ToolbarMenuItem[]>(() =>
+  fontSizeMode.value
+    ? DRAW_FONT_SIZES.map((size) => ({ key: String(size), label: `${size} px`, active: props.draw.style.fontSize === size }))
+    : STROKE_WIDTHS.map((w) => ({ key: String(w), label: `${w} px`, lineWidth: w, active: props.draw.style.strokeWidth === w })),
+)
+
+function onShapePick(key: string) {
+  openMenu.value = null
+  emit('draw-enter', key as DrawShape)
+}
+
+function onSendPick(key: string) {
+  openMenu.value = null
+  if (key === 'send') emit('send')
+  else emit('copy')
+}
+
+function onThicknessPick(key: string) {
+  const value = Number(key)
+  openMenu.value = null
+  if (fontSizeMode.value) {
+    emit('draw-style', { fontSize: value })
+    return
+  }
+  emit('draw-enter', 'pen')
+  emit('draw-style', { strokeWidth: value })
+}
 
 // ─── Active dropdown — drives the single AgentationPanel ─────────────────────
 
-const activeDropdown = computed<'settings' | 'history' | 'handoff' | 'more' | 'measure' | 'palette' | null>(() => {
+const activeDropdown = computed<(typeof SLOT_ORDER)[number] | null>(() => {
   if (!props.isActive) return null
+  if (props.drawConfirm) return 'draw-confirm'
+  if (openMenu.value) return openMenu.value
   if (props.showSettings) return 'settings'
   if (props.showHistory) return 'history'
   if (props.showHandoff) return 'handoff'
-  if (props.showMore) return 'more'
   if (props.showMeasureShortcuts && props.isMeasurementMode) return 'measure'
   if (props.showPalette) return 'palette'
   return null
 })
-
-const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent)
-const modKey = isMac ? '⌘' : 'Ctrl+'
-const altKey = isMac ? '⌥' : 'Alt'
 
 const MEASURE_SHORTCUTS = [
   { label: 'Toggle guide mode', shortcut: 'G' },
@@ -373,16 +638,16 @@ const MEASURE_SHORTCUTS = [
   { label: 'Select all guides', shortcut: `${modKey}A` },
   { label: 'Delete selected', shortcut: isMac ? '⌫' : 'Del' },
   { label: 'Undo', shortcut: `${modKey}Z` },
-  { label: 'Redo', shortcut: `${modKey}${isMac ? '⇧' : 'Shift+'}Z` },
+  { label: 'Redo', shortcut: `${modKey}${shiftKey}Z` },
 ] as const
 
-// "S" key toggles shortcuts popover when in measurement mode
+// "S" toggles the shortcuts popover in measurement mode (instead of Send)
 function handleMeasureShortcutKey(e: KeyboardEvent) {
-  if (!props.isMeasurementMode) return
+  if (!props.isMeasurementMode || props.draw.active) return
   const target = e.target as HTMLElement
   if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return
-  if (e.metaKey || e.ctrlKey) return
-  if (e.key === 's' || e.key === 'S') {
+  if (e.metaKey || e.ctrlKey || e.altKey) return
+  if (e.code === 'KeyS') {
     e.preventDefault()
     e.stopImmediatePropagation()
     emit('toggle-measure-shortcuts')
@@ -394,7 +659,6 @@ onUnmounted(() => document.removeEventListener('keydown', handleMeasureShortcutK
 
 // ─── Computed helpers ─────────────────────────────────────────────────────────
 
-const hasAnnotations = computed(() => props.annotations.length > 0)
 // Enable Vue component inspection only when Vue's dev-only instance bridge is present.
 const isDevMode = ref(false)
 onMounted(() => {
@@ -404,19 +668,12 @@ onMounted(() => {
   })
 })
 
-// ─── History dropdown ────────────────────────────────────────────────────────
 const historyCount = computed(() => props.annotationHistory?.length ?? 0)
 
+// When null (default bottom-right position), the panel shows above the toolbar.
 const isNearBottom = computed(() => {
-  // Matches React: toolbarNearBottom={!!toolbarPosition && toolbarPosition.y < 230}
-  // When null (default bottom-right position), returns false → panel shows above toolbar
   if (!props.toolbarPosition) return false
   return props.toolbarPosition.y < 230
-})
-
-const isNearTop = computed(() => {
-  if (!props.toolbarPosition) return false
-  return props.toolbarPosition.y < 100
 })
 
 const isNearRightEdge = computed(() => {
@@ -429,8 +686,6 @@ const isNearLeftEdge = computed(() => {
   return props.toolbarPosition.x < 120
 })
 
-// ─── Toolbar position style ───────────────────────────────────────────────────
-
 const toolbarStyle = computed(() => {
   if (!props.toolbarPosition) return undefined
   return {
@@ -441,13 +696,6 @@ const toolbarStyle = computed(() => {
   }
 })
 
-// ─── Utilities ────────────────────────────────────────────────────────────────
-
-/** Map connectionStatus to kebab-case class name for mcp indicator */
-function cx(key: string): string {
-  return key // connectionStatus values are already valid class names: 'connected', 'connecting', 'disconnected'
-}
-
 // ─── Handlers ─────────────────────────────────────────────────────────────────
 
 function handleToggleActive() {
@@ -456,15 +704,30 @@ function handleToggleActive() {
   }
 }
 
+/** Every plain button click: hide tooltips and close any open toolbar menu. */
 function handleButton(action: () => void) {
   suppressTooltips()
+  openMenu.value = null
   action()
+}
+
+function onFeedbackClick() {
+  handleButton(() => (inDraw.value ? emit('leave-draw', 'feedback') : emit('toggle-feedback')))
+}
+
+function onEditClick() {
+  handleButton(() => (inDraw.value ? emit('leave-draw', 'edit') : emit('toggle-inspect')))
+}
+
+function onSendMain() {
+  handleButton(() => (props.sendTarget === 'send' ? emit('send') : emit('copy')))
 }
 </script>
 
 <template>
   <div
     v-if="!isToolbarHidden"
+    ref="rootEl"
     class="toolbar"
     data-feedback-toolbar
     data-agentation-toolbar
@@ -478,13 +741,13 @@ function handleButton(action: () => void) {
         isActive ? 'expanded' : 'collapsed',
         showEntranceAnimation ? 'entrance' : '',
         isToolbarHiding ? 'hiding' : '',
-        !settings.webhooksEnabled && (isValidUrl(settings.webhookUrl) || isValidUrl(endpoint || '')) ? 'server-connected' : '',
       ]"
+      :data-busy="busy || undefined"
       @mousedown="(e: MouseEvent) => emit('drag-start', e)"
       @click="!isActive ? handleToggleActive() : undefined"
       :role="!isActive ? 'button' : undefined"
       :tabindex="!isActive ? 0 : -1"
-      :title="!isActive ? 'Start feedback mode (⇧⌥A)' : undefined"
+      :title="!isActive ? 'Open Agentation (⇧⌥A)' : undefined"
     >
       <!-- Toggle content: visible when collapsed -->
       <div :class="['toggle-content', 'ag-toolbar-toggle', !isActive ? 'visible' : 'hidden']">
@@ -497,295 +760,397 @@ function handleButton(action: () => void) {
         </span>
       </div>
 
-      <!-- Controls content: visible when expanded -->
+      <!-- Controls content: visible when expanded. Normal mode renders the
+           user's shown items in their order; Draw mode a fixed set. -->
       <div
-        :class="[
-          'controls-content',
-          'ag-toolbar-controls',
-          isActive ? 'visible' : 'hidden',
-        ]"
+        :class="['controls-content', 'ag-toolbar-controls', isActive ? 'visible' : 'hidden']"
         @mouseleave="onControlsLeave"
       >
-        <!-- Edit (CSS property editor) — dev only -->
-        <AgentationTooltip
-          v-if="isPinned('inspect') && !feedbackMode"
-          :class="['button-wrapper', isNearLeftEdge ? 'button-wrapper-align-left' : '']"
-          :placement="isNearTop ? 'bottom' : 'top'"
-          :delay="200"
-          :disabled="tooltipsSuppressed"
-          :is-dark-mode="isDarkMode"
-          content=""
-        >
-          <button
-            class="control-button"
-            :data-active="showInspect"
+        <template v-for="id in visibleSlots" :key="id">
+          <!-- Feedback -->
+          <AgentationTooltip
+            v-if="id === 'feedback'"
+            v-bind="tip"
+            :class="['button-wrapper', isNearLeftEdge ? 'button-wrapper-align-left' : '']"
+          >
+            <button
+              class="control-button"
+              data-toolbar-item="feedback"
+              :data-active="feedbackEnabled && !inDraw"
+              :disabled="!isActive || busy"
+              @click.stop="onFeedbackClick"
+            >
+              <IconFeedback :size="22" />
+            </button>
+            <template #content>
+              Feedback
+              <span class="shortcut">F</span>
+            </template>
+          </AgentationTooltip>
+
+          <!-- Edit (CSS property editor) -->
+          <AgentationTooltip v-else-if="id === 'edit'" v-bind="tip" class="button-wrapper">
+            <button
+              class="control-button"
+              data-toolbar-item="edit"
+              :data-active="!!showInspect && !inDraw"
+              :disabled="!isActive || busy"
+              @click.stop="onEditClick"
+            >
+              <IconSliders :size="20" />
+            </button>
+            <template #content>
+              Edit
+              <span class="shortcut">E</span>
+            </template>
+          </AgentationTooltip>
+
+          <!-- Draw (pen) -->
+          <AgentationTooltip v-else-if="id === 'draw'" v-bind="tip" class="button-wrapper">
+            <button
+              class="control-button"
+              data-toolbar-item="draw"
+              :data-active="drawButtonActive"
+              :disabled="!isActive || busy"
+              @click.stop="handleButton(() => emit('draw-enter', 'pen'))"
+            >
+              <IconPen :size="22" />
+            </button>
+            <template #content>
+              Draw
+              <span class="shortcut">D</span>
+            </template>
+          </AgentationTooltip>
+
+          <!-- Shapes: main draws the current/last shape, ▾ picks one -->
+          <div
+            v-else-if="id === 'shapes'"
+            class="split-button"
+            :data-open="openMenu === 'shapes' || undefined"
+          >
+            <AgentationTooltip v-bind="tip" class="button-wrapper">
+              <button
+                class="control-button split-main"
+                data-toolbar-item="shapes"
+                :data-active="inDraw && isShape(draw.tool)"
+                :disabled="!isActive || busy"
+                @click.stop="handleButton(() => emit('draw-enter', currentShape))"
+              >
+                <IconShape :shape="currentShape" :size="22" />
+              </button>
+              <template #content>
+                {{ currentShapeDef.label }}
+                <span class="shortcut">{{ currentShapeDef.shortcut }}</span>
+              </template>
+            </AgentationTooltip>
+            <button
+              class="split-chevron"
+              aria-label="Choose shape"
+              :disabled="!isActive || busy"
+              @click.stop="toggleMenu('shapes')"
+            >
+              <IconChevronDown />
+            </button>
+          </div>
+
+          <!-- Text -->
+          <AgentationTooltip v-else-if="id === 'text'" v-bind="tip" class="button-wrapper">
+            <button
+              class="control-button"
+              data-toolbar-item="text"
+              :data-active="inDraw && draw.tool === 'text'"
+              :disabled="!isActive || busy"
+              @click.stop="handleButton(() => emit('draw-enter', 'text'))"
+            >
+              <IconText :size="22" />
+            </button>
+            <template #content>
+              Text
+              <span class="shortcut">T</span>
+            </template>
+          </AgentationTooltip>
+
+          <!-- Colour (Draw mode): one wide button, dot + ▾ -->
+          <AgentationTooltip v-else-if="id === 'draw-color'" v-bind="tip" class="button-wrapper">
+            <button
+              class="control-button wide-button"
+              data-toolbar-item="draw-color"
+              :data-active="openMenu === 'draw-color'"
+              :disabled="busy"
+              aria-label="Colour"
+              @click.stop="toggleMenu('draw-color')"
+            >
+              <IconColorDot :color="draw.style.color" :size="22" />
+              <IconChevronDown class="wide-chevron" />
+            </button>
+            <template #content>Colour</template>
+          </AgentationTooltip>
+
+          <!-- Thickness / Font size (Draw mode): main picks the pen, ▾ the size -->
+          <div
+            v-else-if="id === 'draw-thickness'"
+            class="split-button"
+            :data-open="openMenu === 'draw-thickness' || undefined"
+          >
+            <AgentationTooltip v-bind="tip" class="button-wrapper">
+              <button
+                class="control-button split-main"
+                data-toolbar-item="draw-thickness"
+                :disabled="busy"
+                @click.stop="handleButton(() => emit('draw-enter', 'pen'))"
+              >
+                <IconThickness :size="22" />
+              </button>
+              <template #content>{{ fontSizeMode ? 'Font size' : 'Thickness' }}</template>
+            </AgentationTooltip>
+            <button
+              class="split-chevron"
+              :aria-label="fontSizeMode ? 'Choose font size' : 'Choose thickness'"
+              :disabled="busy"
+              @click.stop="toggleMenu('draw-thickness')"
+            >
+              <IconChevronDown />
+            </button>
+          </div>
+
+          <!-- Send / Copy: main runs sendTarget, ▾ offers the other -->
+          <div
+            v-else-if="id === 'send'"
+            class="split-button"
+            :data-open="openMenu === 'send-menu' || undefined"
+          >
+            <AgentationTooltip v-bind="tip" class="button-wrapper">
+              <button
+                :class="[
+                  'control-button',
+                  'split-main',
+                  (sendTarget === 'send' ? sendState === 'sent' || sendState === 'failed' : copied) ? 'status-showing' : '',
+                ]"
+                data-toolbar-item="send"
+                :disabled="mainDisabled"
+                :data-attention="sendTarget === 'copy' && needsCopyAttention && !copied && !inDraw"
+                @click.stop="onSendMain"
+              >
+                <IconSendArrow v-if="sendTarget === 'send'" :size="24" :state="sendState" />
+                <IconCopyAnimated
+                  v-else
+                  :size="24"
+                  :copied="copied"
+                  :tint="isLayoutCopy && designCounts > 0 ? '#f97316' : undefined"
+                />
+                <span
+                  v-if="sendTarget === 'send' && !inDraw && hasAnnotations && sendState === 'idle'"
+                  class="button-badge"
+                >
+                  {{ annotations.length }}
+                </span>
+              </button>
+              <template #content>
+                {{ sendLabel(sendTarget) }}
+                <span v-if="!inDraw" class="shortcut">{{ sendTarget === 'send' ? 'S' : 'C' }}</span>
+              </template>
+            </AgentationTooltip>
+            <button
+              class="split-chevron"
+              :aria-label="sendTarget === 'send' ? 'More send options' : 'More copy options'"
+              :disabled="!isActive || busy"
+              @click.stop="toggleMenu('send-menu')"
+            >
+              <IconChevronDown />
+            </button>
+          </div>
+
+          <!-- Show/Hide markers -->
+          <AgentationTooltip v-else-if="id === 'markers'" v-bind="tip" class="button-wrapper">
+            <button
+              class="control-button"
+              data-toolbar-item="markers"
+              :disabled="!hasAnnotations || isDesignMode"
+              @click.stop="handleButton(() => emit('toggle-markers'))"
+            >
+              <IconEyeAnimated :size="24" :is-open="showMarkers" />
+            </button>
+            <template #content>
+              {{ showMarkers ? 'Hide markers' : 'Show markers' }}
+              <span class="shortcut">H</span>
+            </template>
+          </AgentationTooltip>
+
+          <!-- Clear all -->
+          <AgentationTooltip v-else-if="id === 'clear'" v-bind="tip" class="button-wrapper">
+            <button
+              class="control-button"
+              data-toolbar-item="clear"
+              :disabled="clearDisabled"
+              data-danger
+              @click.stop="handleButton(() => emit('clear'))"
+            >
+              <IconTrashAlt :size="24" />
+            </button>
+            <template #content>
+              Clear all
+              <span class="shortcut">X</span>
+            </template>
+          </AgentationTooltip>
+
+          <!-- Layout mode -->
+          <AgentationTooltip v-else-if="id === 'layout'" v-bind="tip" class="button-wrapper">
+            <button
+              class="control-button"
+              data-toolbar-item="layout"
+              :data-active="isDesignMode"
+              @click.stop="handleButton(() => emit('toggle-design-mode'))"
+            >
+              <IconLayout :size="21" />
+            </button>
+            <template #content>
+              {{ isDesignMode ? 'Exit layout mode' : 'Layout mode' }}
+              <span class="shortcut">{{ shiftKey }}L</span>
+            </template>
+          </AgentationTooltip>
+
+          <!-- Pause/Resume animations -->
+          <AgentationTooltip v-else-if="id === 'freeze'" v-bind="tip" class="button-wrapper">
+            <button
+              class="control-button"
+              data-toolbar-item="freeze"
+              :data-active="isFrozen"
+              @click.stop="handleButton(() => emit('toggle-freeze'))"
+            >
+              <IconPausePlayAnimated :size="24" :is-paused="isFrozen" />
+            </button>
+            <template #content>
+              {{ isFrozen ? 'Resume animations' : 'Pause animations' }}
+              <span class="shortcut">P</span>
+            </template>
+          </AgentationTooltip>
+
+          <!-- Measurement mode -->
+          <AgentationTooltip v-else-if="id === 'measure'" v-bind="tip" class="button-wrapper">
+            <button
+              class="control-button"
+              data-toolbar-item="measure"
+              :data-active="isMeasurementMode"
+              data-measure-shortcuts-button
+              @click.stop="handleButton(() => {
+                if (isMeasurementMode) emit('toggle-measure-shortcuts')
+                else emit('toggle-measurement-mode')
+              })"
+            >
+              <IconRuler :size="20" />
+            </button>
+            <template #content>
+              {{ isMeasurementMode
+                ? (measurementGuideSubMode ? 'Guide mode (G to switch)' : 'Measure (S for shortcuts)')
+                : 'Measure' }}
+              <span class="shortcut">M</span>
+            </template>
+          </AgentationTooltip>
+
+          <!-- Inspect element (shared with the prod toolbar) -->
+          <ToolbarItemInspect
+            v-else-if="id === 'inspect-element'"
+            :active="!!isInspectMode"
             :disabled="!isActive"
-            @click.stop="handleButton(() => emit('toggle-inspect'))"
+            :placement="tip.placement"
+            :tooltip-disabled="tooltipsSuppressed"
+            :is-dark-mode="isDarkMode"
+            @click="handleButton(() => emit('toggle-inspect-mode'))"
           >
-            <IconSliders :size="20" />
-          </button>
-          <template #content>
-            Edit
-            <span class="shortcut">E</span>
-          </template>
-        </AgentationTooltip>
+            <template #tooltip>
+              Inspect element
+              <span class="shortcut">I</span>
+            </template>
+          </ToolbarItemInspect>
 
-        <!-- Pause/Resume animations -->
-        <AgentationTooltip
-          v-if="isPinned('freeze')"
-          class="button-wrapper"
-          :placement="isNearTop ? 'bottom' : 'top'"
-          :delay="200"
-          :disabled="tooltipsSuppressed"
-          :is-dark-mode="isDarkMode"
-          content=""
-        >
-          <button
-            class="control-button"
-            :data-active="isFrozen"
-            @click.stop="handleButton(() => emit('toggle-freeze'))"
-          >
-            <IconPausePlayAnimated :size="24" :is-paused="isFrozen" />
-          </button>
-          <template #content>
-            {{ isFrozen ? 'Resume animations' : 'Pause animations' }}
-            <span class="shortcut">P</span>
-          </template>
-        </AgentationTooltip>
-
-        <!-- Layout mode — dev only -->
-        <AgentationTooltip
-          v-if="isPinned('design') && !feedbackMode"
-          class="button-wrapper"
-          :placement="isNearTop ? 'bottom' : 'top'"
-          :delay="200"
-          :disabled="tooltipsSuppressed"
-          :is-dark-mode="isDarkMode"
-          content=""
-        >
-          <button
-            class="control-button"
-            :data-active="isDesignMode"
-            @click.stop="handleButton(() => emit('toggle-design-mode'))"
-          >
-            <IconLayout :size="21" />
-          </button>
-          <template #content>
-            {{ isDesignMode ? 'Exit layout mode' : 'Layout mode' }}
-            <span class="shortcut">L</span>
-          </template>
-        </AgentationTooltip>
-
-        <!-- Measurement mode — dev only -->
-        <AgentationTooltip
-          v-if="isPinned('measurement') && !feedbackMode"
-          class="button-wrapper"
-          :placement="isNearTop ? 'bottom' : 'top'"
-          :delay="200"
-          :disabled="tooltipsSuppressed"
-          :is-dark-mode="isDarkMode"
-          content=""
-        >
-          <button
-            class="control-button"
-            :data-active="isMeasurementMode"
-            data-measure-shortcuts-button
-            @click.stop="handleButton(() => {
-              if (isMeasurementMode) {
-                emit('toggle-measure-shortcuts')
-              } else {
-                emit('toggle-measurement-mode')
-              }
+          <!-- Handoff notes (shared with the prod toolbar) -->
+          <ToolbarItemHandoff
+            v-else-if="id === 'handoff'"
+            :active="!!(isHandoffMode || showHandoff)"
+            :disabled="!isActive"
+            :count="handoffCount ?? 0"
+            :placement="tip.placement"
+            :tooltip-disabled="tooltipsSuppressed"
+            :is-dark-mode="isDarkMode"
+            @click="handleButton(() => {
+              if (isHandoffMode) emit('toggle-handoff')
+              else emit('toggle-handoff-mode')
             })"
           >
-            <IconRuler :size="20" />
-          </button>
-          <template #content>
-            {{ isMeasurementMode
-              ? (measurementGuideSubMode ? 'Guide mode (G to switch)' : 'Measure (S for shortcuts)')
-              : 'Measure' }}
-            <span class="shortcut">M</span>
-          </template>
-        </AgentationTooltip>
+            <template #tooltip>
+              {{ isHandoffMode
+                ? (showHandoff ? 'Hide handoff notes' : 'Show handoff notes')
+                : 'Handoff notes' }}
+              <span class="shortcut">N</span>
+            </template>
+          </ToolbarItemHandoff>
 
-        <!-- Inspect element (DevMode) — dev only. Extracted as shared item
-             so the prod read-only toolbar can render the same button. -->
-        <ToolbarItemInspect
-          v-if="isPinned('devmode') && !feedbackMode"
-          :active="!!isInspectMode"
-          :disabled="!isActive"
-          :placement="isNearTop ? 'bottom' : 'top'"
-          :tooltip-disabled="tooltipsSuppressed"
-          :is-dark-mode="isDarkMode"
-          @click="handleButton(() => emit('toggle-inspect-mode'))"
-        />
+          <!-- History -->
+          <AgentationTooltip v-else-if="id === 'history'" v-bind="tip" class="button-wrapper">
+            <button
+              class="control-button"
+              data-toolbar-item="history"
+              :data-active="showHistory"
+              data-history-button
+              @click.stop="handleButton(() => emit('toggle-history'))"
+            >
+              <IconClockHistory :size="20" />
+              <span v-if="historyCount > 0" class="button-badge">{{ historyCount }}</span>
+            </button>
+            <template #content>Annotation history</template>
+          </AgentationTooltip>
 
-        <!-- Handoff notes — dev only. Same shared item as prod; dev click
-             logic toggles compose vs panel based on current handoff state. -->
-        <ToolbarItemHandoff
-          v-if="isPinned('handoff') && !feedbackMode"
-          :active="!!(isHandoffMode || showHandoff)"
-          :disabled="!isActive"
-          :count="handoffCount ?? 0"
-          :placement="isNearTop ? 'bottom' : 'top'"
-          :tooltip-disabled="tooltipsSuppressed"
-          :is-dark-mode="isDarkMode"
-          @click="handleButton(() => {
-            if (isHandoffMode) {
-              emit('toggle-handoff')
-            } else {
-              emit('toggle-handoff-mode')
-            }
-          })"
-        >
-          <template #tooltip>
-            {{ isHandoffMode
-              ? (showHandoff ? 'Hide handoff notes' : 'Show handoff notes')
-              : 'Handoff notes' }}
-            <span class="shortcut">N</span>
-          </template>
-        </ToolbarItemHandoff>
+          <!-- Undo / Redo / Discard (Draw mode) -->
+          <AgentationTooltip v-else-if="id === 'undo'" v-bind="tip" class="button-wrapper">
+            <button
+              class="control-button"
+              data-toolbar-item="undo"
+              :disabled="!draw.canUndo || busy"
+              @click.stop="handleButton(() => emit('draw-undo'))"
+            >
+              <IconUndo :size="22" />
+            </button>
+            <template #content>
+              Undo
+              <span class="shortcut">{{ modKey }}Z</span>
+            </template>
+          </AgentationTooltip>
 
-        <!-- Show/Hide markers -->
-        <AgentationTooltip
-          v-if="isPinned('markers')"
-          class="button-wrapper"
-          :placement="isNearTop ? 'bottom' : 'top'"
-          :delay="200"
-          :disabled="tooltipsSuppressed"
-          :is-dark-mode="isDarkMode"
-          content=""
-        >
+          <AgentationTooltip v-else-if="id === 'redo'" v-bind="tip" class="button-wrapper">
+            <button
+              class="control-button"
+              data-toolbar-item="redo"
+              :disabled="!draw.canRedo || busy"
+              @click.stop="handleButton(() => emit('draw-redo'))"
+            >
+              <IconRedo :size="22" />
+            </button>
+            <template #content>
+              Redo
+              <span class="shortcut">{{ modKey }}{{ shiftKey }}Z</span>
+            </template>
+          </AgentationTooltip>
+
+          <AgentationTooltip v-else-if="id === 'discard'" v-bind="tip" class="button-wrapper">
+            <button
+              class="control-button"
+              data-toolbar-item="discard"
+              :disabled="!draw.hasMarks || busy"
+              data-danger
+              @click.stop="handleButton(() => emit('draw-discard'))"
+            >
+              <IconTrashAlt :size="24" />
+            </button>
+            <template #content>Discard drawing</template>
+          </AgentationTooltip>
+        </template>
+
+        <!-- Settings: always shown -->
+        <AgentationTooltip v-bind="tip" class="button-wrapper" content="Settings">
           <button
             class="control-button"
-            :disabled="!hasAnnotations || isDesignMode"
-            @click.stop="handleButton(() => emit('toggle-markers'))"
-          >
-            <IconEyeAnimated :size="24" :is-open="showMarkers" />
-          </button>
-          <template #content>
-            {{ showMarkers ? 'Hide markers' : 'Show markers' }}
-            <span class="shortcut">H</span>
-          </template>
-        </AgentationTooltip>
-
-        <!-- Copy -->
-        <AgentationTooltip
-          v-if="isPinned('copy')"
-          class="button-wrapper"
-          :placement="isNearTop ? 'bottom' : 'top'"
-          :delay="200"
-          :disabled="tooltipsSuppressed"
-          :is-dark-mode="isDarkMode"
-          content=""
-        >
-          <button
-            :class="['control-button', copied ? 'status-showing' : '']"
-            :disabled="isDesignMode && blankCanvas
-              ? (designPlacementCount ?? 0) === 0 && (rearrangeSectionCount ?? 0) === 0
-              : !hasAnnotations && (drawStrokeCount ?? 0) === 0 && (designPlacementCount ?? 0) === 0 && (rearrangeSectionCount ?? 0) === 0"
-            :data-active="copied"
-            :data-attention="needsCopyAttention && !copied"
-            @click.stop="handleButton(() => emit('copy'))"
-          >
-            <IconCopyAnimated :size="24" :copied="copied" :tint="isDesignMode && blankCanvas && ((designPlacementCount ?? 0) > 0 || (rearrangeSectionCount ?? 0) > 0) ? '#f97316' : undefined" />
-          </button>
-          <template #content>
-            {{ isDesignMode && blankCanvas ? 'Copy layout' : 'Copy feedback' }}
-            <span class="shortcut">C</span>
-          </template>
-        </AgentationTooltip>
-
-        <!-- History -->
-        <AgentationTooltip
-          v-if="isPinned('history')"
-          class="button-wrapper"
-          :placement="isNearTop ? 'bottom' : 'top'"
-          :delay="200"
-          :disabled="tooltipsSuppressed"
-          :is-dark-mode="isDarkMode"
-          content="Annotation history"
-        >
-          <button
-            class="control-button"
-            :data-active="showHistory"
-            data-history-button
-            @click.stop="handleButton(() => emit('toggle-history'))"
-          >
-            <IconClockHistory :size="20" />
-            <span v-if="historyCount > 0" class="button-badge">
-              {{ historyCount }}
-            </span>
-          </button>
-        </AgentationTooltip>
-
-        <!-- Send (only visible when webhook configured and webhooks auto-send is off) -->
-        <AgentationTooltip
-          :class="[
-            'button-wrapper',
-            'send-button-wrapper',
-            isActive && !settings.webhooksEnabled && (isValidUrl(settings.webhookUrl) || isValidUrl(endpoint || '')) ? 'send-button-visible' : '',
-          ]"
-          :placement="isNearTop ? 'bottom' : 'top'"
-          :delay="200"
-          :disabled="tooltipsSuppressed"
-          :is-dark-mode="isDarkMode"
-          content=""
-        >
-          <button
-            :class="['control-button', (sendState === 'sent' || sendState === 'failed') ? 'status-showing' : '']"
-            :disabled="!hasAnnotations || (!isValidUrl(settings.webhookUrl) && !isValidUrl(endpoint || '')) || sendState === 'sending'"
-            :data-no-hover="sendState === 'sent' || sendState === 'failed'"
-            :tabindex="isValidUrl(settings.webhookUrl) || isValidUrl(endpoint || '') ? 0 : -1"
-            @click.stop="handleButton(() => emit('send'))"
-          >
-            <IconSendArrow :size="24" :state="sendState" />
-            <span v-if="hasAnnotations && sendState === 'idle'" class="button-badge">
-              {{ annotations.length }}
-            </span>
-          </button>
-          <template #content>
-            Send Annotations
-            <span class="shortcut">S</span>
-          </template>
-        </AgentationTooltip>
-
-        <!-- Clear all -->
-        <AgentationTooltip
-          v-if="isPinned('clear')"
-          class="button-wrapper"
-          :placement="isNearTop ? 'bottom' : 'top'"
-          :delay="200"
-          :disabled="tooltipsSuppressed"
-          :is-dark-mode="isDarkMode"
-          content=""
-        >
-          <button
-            class="control-button"
-            :disabled="!hasAnnotations && (drawStrokeCount ?? 0) === 0 && (designPlacementCount ?? 0) === 0 && (rearrangeSectionCount ?? 0) === 0"
-            data-danger
-            @click.stop="handleButton(() => emit('clear'))"
-          >
-            <IconTrashAlt :size="24" />
-          </button>
-          <template #content>
-            Clear all
-            <span class="shortcut">X</span>
-          </template>
-        </AgentationTooltip>
-
-        <!-- Settings -->
-        <AgentationTooltip
-          v-if="isPinned('settings')"
-          class="button-wrapper"
-          :placement="isNearTop ? 'bottom' : 'top'"
-          :delay="200"
-          :disabled="tooltipsSuppressed"
-          :is-dark-mode="isDarkMode"
-          content="Settings"
-        >
-          <button
-            class="control-button"
+            data-toolbar-item="settings"
+            :disabled="busy"
             @click.stop="handleButton(() => emit('toggle-settings'))"
           >
             <IconGear :size="24" />
@@ -793,71 +1158,44 @@ function handleButton(action: () => void) {
           <!-- MCP connection indicator -->
           <span
             v-if="endpoint && connectionStatus !== 'disconnected'"
-            :class="['mcp-indicator', cx(connectionStatus), showSettings ? 'hidden' : '']"
+            :class="['mcp-indicator', connectionStatus, showSettings ? 'hidden' : '']"
             :title="connectionStatus === 'connected' ? 'MCP Connected' : 'MCP Connecting...'"
           />
         </AgentationTooltip>
 
-        <!-- More (toolbar customization) -->
-        <AgentationTooltip
-          class="button-wrapper"
-          :placement="isNearTop ? 'bottom' : 'top'"
-          :delay="200"
-          :disabled="tooltipsSuppressed"
-          :is-dark-mode="isDarkMode"
-          content="More"
-        >
-          <button
-            class="control-button"
-            :data-active="showMore"
-            data-more-button
-            @click.stop="handleButton(() => emit('toggle-more'))"
-          >
-            <IconMoreHorizontal :size="20" />
-          </button>
-        </AgentationTooltip>
-
-        <!-- Divider -->
         <div class="divider" />
 
-        <!-- Close / Exit -->
+        <!-- Close: the only way to collapse the toolbar -->
         <AgentationTooltip
+          v-bind="tip"
           :class="['button-wrapper', isNearRightEdge ? 'button-wrapper-align-right' : '']"
-          :placement="isNearTop ? 'bottom' : 'top'"
-          :delay="200"
-          :disabled="tooltipsSuppressed"
-          :is-dark-mode="isDarkMode"
-          content=""
         >
           <button
             class="control-button"
+            data-toolbar-item="close"
             @click.stop="handleButton(() => emit('close'))"
           >
             <IconXmarkLarge :size="24" />
           </button>
           <template #content>
-            Exit
-            <span class="shortcut">⇧⌥A</span>
+            Close
+            <span class="shortcut">{{ shiftKey }}{{ altKey }}A</span>
           </template>
         </AgentationTooltip>
       </div>
 
-      <!-- Single shared shell hosts ALL toolbar dropdowns (settings, history,
-           more, measure, palette). Content swaps via AnimatePresence inside
-           AgentationPanel — chrome and animation defined once.
-           v-if on `isActive` so deactivating the toolbar UNMOUNTS the panel
-           immediately, skipping AnimatePresence's exit animation (panels are
-           tied to toolbar lifecycle, not their own enter/exit choreography). -->
+      <!-- Single shared shell hosts ALL toolbar dropdowns and menus. Content
+           swaps inside AgentationPanel — chrome and animation defined once.
+           v-if on `isActive` so deactivating UNMOUNTS the panel immediately. -->
       <AgentationPanel
         v-if="isActive"
         :active-key="activeDropdown"
+        :slot-order="SLOT_ORDER"
         :near-bottom="isNearBottom"
         :is-light="!isDarkMode"
       >
         <template #palette>
-          <!-- Layout-mode palette is rendered here from the parent (Agentation.vue)
-               via the named #palette slot — keeps design-mode state in its
-               original owner without duplicating it into the toolbar. -->
+          <!-- Layout-mode palette, filled from Agentation.vue -->
           <slot name="palette" />
         </template>
 
@@ -890,36 +1228,8 @@ function handleButton(action: () => void) {
         </template>
 
         <template #handoff>
-          <!-- HandoffPanel content lives in Agentation.vue so it can wire
-               draft notes + jump-to-element + delete handlers without
-               re-piping all of useHandoffMode through toolbar props. -->
+          <!-- HandoffPanel content lives in Agentation.vue -->
           <slot name="handoff" />
-        </template>
-
-        <template #more>
-          <div class="more-panel" data-agentation-root>
-            <div class="more-header">
-              <span class="more-title">Toolbar items</span>
-            </div>
-            <div class="more-divider" />
-            <div class="more-list">
-              <div v-for="item in pinnedItemDefs" :key="item.id" class="more-row">
-                <span class="more-label">
-                  {{ item.label }}
-                  <span v-if="item.shortcut" class="more-shortcut">{{ item.shortcut }}</span>
-                </span>
-                <label class="switch-container">
-                  <input
-                    type="checkbox"
-                    class="switch-input"
-                    :checked="isPinned(item.id)"
-                    @change="togglePin(item.id)"
-                  />
-                  <div class="switch-thumb" />
-                </label>
-              </div>
-            </div>
-          </div>
         </template>
 
         <template #measure>
@@ -935,6 +1245,46 @@ function handleButton(action: () => void) {
               </div>
             </div>
           </div>
+        </template>
+
+        <template #shapes>
+          <ToolbarMenuList title="Shapes" :items="shapeMenuItems" @select="onShapePick" />
+        </template>
+
+        <template #send-menu>
+          <ToolbarMenuList
+            :title="sendTarget === 'send' ? 'Instead of sending' : 'Instead of copying'"
+            :items="sendMenuItems"
+            @select="onSendPick"
+          />
+        </template>
+
+        <template #draw-color>
+          <ToolbarDrawColor
+            :color="draw.style.color"
+            :fill="draw.style.fill"
+            :show-fill="showFill"
+            @pick="(color) => emit('draw-style', { color })"
+            @fill="(fill) => emit('draw-style', { fill })"
+          />
+        </template>
+
+        <template #draw-thickness>
+          <ToolbarMenuList
+            :title="fontSizeMode ? 'Font size' : 'Thickness'"
+            :items="thicknessMenuItems"
+            @select="onThicknessPick"
+          />
+        </template>
+
+        <template #draw-confirm>
+          <ToolbarDrawConfirm
+            v-if="drawConfirm"
+            :kind="drawConfirm.kind"
+            :layers="drawConfirm.layers"
+            :send-target="sendTarget"
+            @choose="(choice) => emit('draw-confirm', choice)"
+          />
         </template>
       </AgentationPanel>
 
@@ -1073,10 +1423,10 @@ function handleButton(action: () => void) {
     border-radius: 1.5rem;
     padding: 0.375rem;
     width: var(--toolbar-expanded-width, 411px);
+  }
 
-    &.server-connected {
-      width: calc(var(--toolbar-expanded-width, 411px) + 40px);
-    }
+  &[data-busy] {
+    cursor: progress;
   }
 }
 
@@ -1321,35 +1671,6 @@ function handleButton(action: () => void) {
   justify-content: center;
 }
 
-.send-button-wrapper {
-  width: 0;
-  opacity: 0;
-  overflow: hidden;
-  pointer-events: none;
-  margin-left: -0.375rem;
-  transition:
-    width 0.4s cubic-bezier(0.19, 1, 0.22, 1),
-    opacity 0.3s cubic-bezier(0.19, 1, 0.22, 1),
-    margin 0.4s cubic-bezier(0.19, 1, 0.22, 1);
-
-  .control-button {
-    transform: scale(0.8);
-    transition: transform 0.4s cubic-bezier(0.19, 1, 0.22, 1);
-  }
-
-  &.send-button-visible {
-    width: 34px;
-    opacity: 1;
-    overflow: visible;
-    pointer-events: auto;
-    margin-left: 0;
-
-    .control-button {
-      transform: scale(1);
-    }
-  }
-}
-
 /* Shortcut chip rendered inside AgentationTooltip's #content slot. */
 .shortcut {
   margin-left: 4px;
@@ -1364,6 +1685,67 @@ function handleButton(action: () => void) {
 .button-wrapper-align-left,
 .button-wrapper-align-right {
   /* no-op */
+}
+
+/* =============================================================================
+   Split buttons (main part + ▾) and the wide colour button.
+   Widths must match SPLIT_WIDTH in use-toolbar-pinning.ts.
+   ============================================================================= */
+
+.split-button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 48px;
+  height: 34px;
+  border-radius: 17px;
+  transition: background-color 0.15s ease;
+
+  &:hover:has(.split-chevron:hover:not(:disabled)),
+  &[data-open] {
+    background: rgba(255, 255, 255, 0.08);
+  }
+}
+
+.split-chevron {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: 0 17px 17px 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  cursor: pointer;
+  transition: color 0.15s ease;
+
+  &:hover:not(:disabled),
+  [data-open] > & {
+    color: #fff;
+  }
+
+  &:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  & svg {
+    margin-left: -3px;
+  }
+}
+
+.control-button.wide-button {
+  width: 48px;
+  border-radius: 17px;
+  gap: 0;
+  padding-left: 4px;
+}
+
+.wide-chevron {
+  margin-left: -1px;
+  opacity: 0.55;
 }
 
 /* =============================================================================
@@ -1449,11 +1831,24 @@ function handleButton(action: () => void) {
   .divider {
     background: rgba(0, 0, 0, 0.1);
   }
+
+  .split-button:hover:has(.split-chevron:hover:not(:disabled)),
+  .split-button[data-open] {
+    background: rgba(0, 0, 0, 0.05);
+  }
+
+  .split-chevron {
+    color: rgba(0, 0, 0, 0.45);
+
+    &:hover:not(:disabled),
+    [data-open] > & {
+      color: rgba(0, 0, 0, 0.85);
+    }
+  }
 }
 
 /* ───────────── Inline panel content (more / measure shortcuts) ───────────── */
 
-.more-panel,
 .measure-panel {
   padding: 0 var(--ag-space-4);
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -1515,11 +1910,6 @@ function handleButton(action: () => void) {
   }
 }
 
-.more-shortcut {
-  margin-left: 4px;
-  opacity: 0.5;
-}
-
 .more-kbd {
   flex-shrink: 0;
   font-size: 11px;
@@ -1527,56 +1917,4 @@ function handleButton(action: () => void) {
   font-family: system-ui, sans-serif;
 }
 
-/* ───────────── Inline switch styles (mirrors switch.module.scss) ─── */
-
-.switch-container {
-  display: flex;
-  align-items: center;
-  position: relative;
-  padding: 2px;
-  width: var(--ag-space-6);
-  height: var(--ag-space-4);
-  border-radius: var(--ag-space-2);
-  background-color: #cdcdcd;
-  transition:
-    background-color var(--ag-duration-fast),
-    opacity var(--ag-duration-fast);
-
-  [data-agentation-theme="dark"] & {
-    background-color: #484848;
-  }
-
-  &:has(.switch-input:checked) {
-    background-color: var(--agentation-color-blue);
-  }
-
-  &:has(.switch-input:disabled) {
-    opacity: 0.3;
-  }
-}
-
-.switch-input {
-  position: absolute;
-  z-index: 1;
-  inset: 0;
-  border-radius: inherit;
-  opacity: 0;
-  cursor: pointer;
-
-  &:disabled {
-    cursor: not-allowed;
-  }
-}
-
-.switch-thumb {
-  border-radius: 50%;
-  width: var(--ag-space-3);
-  height: var(--ag-space-3);
-  background-color: #fff;
-  transition: transform var(--ag-duration-fast);
-
-  .switch-container:has(.switch-input:checked) & {
-    transform: translateX(8px);
-  }
-}
 </style>
