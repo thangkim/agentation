@@ -18,6 +18,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { UseHandoffModeReturn } from './use-handoff-mode'
+import { querySelectorDeep } from '../utils/frame-pierce'
 
 export type UseHandoffKeyboardOptions = {
   /** True while handoff overlay is mounted. */
@@ -101,7 +102,7 @@ export function useHandoffKeyboard(options: UseHandoffKeyboardOptions) {
         if (readOnly?.value) return
         const note = focusedNote.value
         if (!note) return
-        const el = document.querySelector(note.element.cssSelector) as HTMLElement | null
+        const el = querySelectorDeep(note.element.cssSelector)
         if (!el) return
         handoff.openComposer(el, note.id)
         e.preventDefault()

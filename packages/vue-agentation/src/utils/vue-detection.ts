@@ -1,3 +1,4 @@
+import { isHtmlElement } from './frame-pierce'
 // =============================================================================
 // Vue Component Detection — mirrors Vue DevTools approach
 // =============================================================================
@@ -582,17 +583,17 @@ function getInstanceRootEl(
   }
   // 2. Single-root template: vnode.el IS the rendered root.
   const vnodeEl = instance.vnode?.el
-  if (vnodeEl instanceof HTMLElement) return vnodeEl
+  if (isHtmlElement(vnodeEl)) return vnodeEl
   // 3. Fragment-rooted: subTree.el is the first rendered DOM node.
   const subEl = instance.subTree?.el
-  if (subEl instanceof HTMLElement) return subEl
+  if (isHtmlElement(subEl)) return subEl
   // 4. Last resort — walk the VNode tree for any HTMLElement.
   return walkVNodeForFirstEl(instance.subTree)
 }
 
 function walkVNodeForFirstEl(vnode: any): HTMLElement | null {
   if (!vnode) return null
-  if (vnode.el instanceof HTMLElement) return vnode.el
+  if (isHtmlElement(vnode.el)) return vnode.el
   if (Array.isArray(vnode.children)) {
     for (const child of vnode.children) {
       const found = walkVNodeForFirstEl(child)

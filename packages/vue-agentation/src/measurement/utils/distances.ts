@@ -5,6 +5,7 @@
 import { clamp, denormalizeRect, getViewportSize, normalizeRect, rectEdges, rectCenter } from './geometry'
 import { createId } from './helpers'
 import type { DistanceOverlay, Rect, Measurement, Guide, Distance } from '../types'
+import { getTopRect, isInPage } from '../../utils/frame-pierce'
 
 // =============================================================================
 // New mesurer-style distance overlay (for alt+hover distances)
@@ -102,14 +103,14 @@ export const updateDistanceForResize = (
   let rectA = distance.rectA
   let rectB = distance.rectB
 
-  if (distance.elementRefA && document.contains(distance.elementRefA)) {
-    rectA = distance.elementRefA.getBoundingClientRect()
+  if (distance.elementRefA && isInPage(distance.elementRefA)) {
+    rectA = getTopRect(distance.elementRefA)
   } else {
     rectA = denormalizeRect(normalizedRectA, viewport)
   }
 
-  if (distance.elementRefB && document.contains(distance.elementRefB)) {
-    rectB = distance.elementRefB.getBoundingClientRect()
+  if (distance.elementRefB && isInPage(distance.elementRefB)) {
+    rectB = getTopRect(distance.elementRefB)
   } else {
     rectB = denormalizeRect(normalizedRectB, viewport)
   }

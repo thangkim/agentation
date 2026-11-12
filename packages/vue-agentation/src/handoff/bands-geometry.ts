@@ -12,6 +12,7 @@
 // =============================================================================
 
 import type { BoxEdges, Rect } from '../measurement/types'
+import { isHtmlElement } from '../utils/frame-pierce'
 
 export type BandSides = BoxEdges
 
@@ -126,7 +127,7 @@ export const detectGapRects = (
   if (gap < 1) return { rects: [], gap: 0 }
 
   const children = Array.from(parent.children).filter(
-    (c): c is HTMLElement => c instanceof HTMLElement
+    (c): c is HTMLElement => isHtmlElement(c)
   )
   if (children.length < 2) return { rects: [], gap: 0 }
 
@@ -303,7 +304,7 @@ export const buildBandTree = (
 
     const children: BandTreeNode[] = []
     for (const child of Array.from(el.children)) {
-      if (!(child instanceof HTMLElement)) continue
+      if (!(isHtmlElement(child))) continue
       const node = walk(child, depth + 1)
       if (node) children.push(node)
     }

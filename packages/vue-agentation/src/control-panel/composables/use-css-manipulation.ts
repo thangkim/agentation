@@ -9,6 +9,7 @@ import { getControlPanelStore } from './use-control-panel-store'
 import { findEditableTextNode } from '../inspectors/find-editable-text-node'
 import { resolveToken, type TokenSpec } from '../inspectors/hds-tokens'
 import type { TokenChange } from '../types'
+import { isInPage, querySelectorDeep } from '../../utils/frame-pierce'
 
 // Escape special CSS selector characters in class names (e.g. Tailwind's `max-w-[800px]`)
 function escapeCssSelector(className: string): string {
@@ -138,8 +139,8 @@ export function useCssManipulation() {
     if (!selectedPath.value) return null
     const held = selectedElementRef?.deref()
     if (held && held.isConnected) return held
-    const el = document.querySelector(selectedPath.value) as HTMLElement | null
-    if (!el || !document.contains(el)) {
+    const el = querySelectorDeep(selectedPath.value)
+    if (!el || !isInPage(el)) {
       // Element gone — clear selection
       selectedPath.value = null
       return null

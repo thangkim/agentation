@@ -4,6 +4,7 @@
 
 import { getRectFromDom } from './dom'
 import type { InspectMeasurement, Point } from '../types'
+import { isHtmlElement, isInPage } from '../../utils/frame-pierce'
 
 export const getPrimarySelectedMeasurement = (
   selectedMeasurements: InspectMeasurement[],
@@ -21,7 +22,7 @@ export const getSelectedMeasurementHit = (params: {
   const candidates = params.selectedMeasurements
     .map((measurement) => {
       const element = measurement.elementRef
-      if (!element || !document.contains(element)) return null
+      if (!element || !isInPage(element)) return null
       const rect = getRectFromDom(element)
       return {
         measurement,
@@ -37,7 +38,7 @@ export const getSelectedMeasurementHit = (params: {
 
   const stack = document.elementsFromPoint(params.point.x, params.point.y)
   for (const element of stack) {
-    if (!(element instanceof HTMLElement)) continue
+    if (!(isHtmlElement(element))) continue
     if (params.overlayNode && params.overlayNode.contains(element)) continue
     for (const candidate of candidates) {
       if (

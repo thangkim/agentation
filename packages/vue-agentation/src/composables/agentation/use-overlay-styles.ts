@@ -1,5 +1,6 @@
 import { ref, watch, type Ref, type CSSProperties } from 'vue'
 import type { Annotation } from '../../types'
+import { getTopRect, isInPage } from '../../utils/frame-pierce'
 
 interface OriginRect { x: number; y: number; width: number; height: number }
 
@@ -73,15 +74,15 @@ export function useOverlayStyles({ scrollY, selectionOriginRect }: UseOverlaySty
   }
 
   function isInDocument(el: HTMLElement | null | undefined): el is HTMLElement {
-    return !!el && document.contains(el)
+    return !!el && isInPage(el)
   }
 
   function liveRect(el: HTMLElement | null | undefined): DOMRect | null {
-    return isInDocument(el) ? el.getBoundingClientRect() : null
+    return isInDocument(el) ? getTopRect(el) : null
   }
 
   function elementRectStyle(el: HTMLElement): CSSProperties {
-    const r = el.getBoundingClientRect()
+    const r = getTopRect(el)
     return { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` }
   }
 
@@ -107,7 +108,7 @@ export function useOverlayStyles({ scrollY, selectionOriginRect }: UseOverlaySty
   }
 
   function multiSelectItemStyle(el: HTMLElement, totalCount: number): CSSProperties {
-    const r = el.getBoundingClientRect()
+    const r = getTopRect(el)
     const base: CSSProperties = { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` }
     if (totalCount <= 1) {
       return { ...base, borderColor: 'color-mix(in srgb, var(--agentation-color-accent) 60%, transparent)', backgroundColor: 'color-mix(in srgb, var(--agentation-color-accent) 5%, transparent)' }

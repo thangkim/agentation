@@ -2,6 +2,8 @@
 // Element Identification Utilities
 // =============================================================================
 
+import { withFrameSelector } from "./frame-pierce";
+
 // =============================================================================
 // Shadow DOM Helpers
 // =============================================================================
@@ -115,8 +117,8 @@ export function identifyElement(target: HTMLElement): { name: string; path: stri
     const svg = closestCrossingShadow(target, "svg");
     if (svg) {
       const parent = getParentElement(svg);
-      if (parent instanceof HTMLElement) {
-        const parentName = identifyElement(parent).name;
+      if (parent && parent.nodeType === 1) {
+        const parentName = identifyElement(parent as HTMLElement).name;
         return { name: `graphic in ${parentName}`, path };
       }
     }
@@ -318,7 +320,7 @@ export function getNearbyElements(element: HTMLElement): string {
     : Array.from(parent.children);
 
   const siblings = children.filter(
-    (child) => child !== element && child instanceof HTMLElement
+    (child) => child !== element && child.nodeType === 1
   ) as HTMLElement[];
 
   if (siblings.length === 0) return "";
@@ -585,10 +587,15 @@ export function getAccessibilityInfo(target: HTMLElement): string {
  * for uniqueness.
  */
 export function getCssSelector(element: HTMLElement): string {
+  return withFrameSelector(element, getLocalCssSelector(element), getLocalCssSelector);
+}
+
+function getLocalCssSelector(element: HTMLElement): string {
   const path: string[] = [];
   let current: HTMLElement | null = element;
+  const ownBody = element.ownerDocument.body;
 
-  while (current && current !== document.body && current.tagName.toLowerCase() !== "html") {
+  while (current && current !== ownBody && current.tagName.toLowerCase() !== "html") {
     let selector = current.tagName.toLowerCase();
 
     if (current.id) {

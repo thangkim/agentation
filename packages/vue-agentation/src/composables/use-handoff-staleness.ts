@@ -22,6 +22,7 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { HandoffNote } from '../handoff/types'
+import { querySelectorDeep } from '../utils/frame-pierce'
 
 const DEBOUNCE_MS = 150
 
@@ -50,7 +51,7 @@ export function useHandoffStaleness(options: UseHandoffStalenessOptions) {
       if (!sel) continue
       let found: Element | null = null
       try {
-        found = document.querySelector(sel)
+        found = querySelectorDeep(sel)
       } catch {
         // Invalid selector — treat as stale so it shows in greyed state.
         next.add(note.id)

@@ -30,6 +30,7 @@ import {
   clearWireframeState,
 } from '../utils/storage'
 import { originalSetTimeout } from '../utils/freeze-animations'
+import { elementsFromPointDeep, getTopRect, isInPage, querySelectorDeep, toFramePoint } from '../utils/frame-pierce'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -91,10 +92,11 @@ export function isValidUrl(url: string): boolean {
  * Recursively pierces shadow DOMs to find the deepest element at a point.
  */
 function deepElementFromPoint(x: number, y: number): HTMLElement | null {
-  let element = document.elementFromPoint(x, y) as HTMLElement | null
+  let element = elementsFromPointDeep(x, y).find((el) => !el.closest('[data-agentation-shield]')) ?? null
   if (!element) return null
   while (element?.shadowRoot) {
-    const deeper = element.shadowRoot.elementFromPoint(x, y) as HTMLElement | null
+    const local = toFramePoint(element, x, y)
+    const deeper = element.shadowRoot.elementFromPoint(local.x, local.y) as HTMLElement | null
     if (!deeper || deeper === element) break
     element = deeper
   }
@@ -378,8 +380,8 @@ export function useOrchestratorActions(deps: OrchestratorDeps) {
     // target (the descendant), NOT the retargeted ancestor.
     if (
       !annotation.elementBoundingBoxes?.length &&
-      annotation.targetElement instanceof HTMLElement &&
-      document.contains(annotation.targetElement)
+      annotation.targetElement?.nodeType === 1 &&
+      isInPage(annotation.targetElement)
     ) {
       hoveredTargetElement.value = annotation.targetElement
       hoveredTargetElements.value = []
@@ -391,7 +393,7 @@ export function useOrchestratorActions(deps: OrchestratorDeps) {
       for (const bb of annotation.elementBoundingBoxes) {
         const centerX = bb.x + bb.width / 2
         const centerY = bb.y + bb.height / 2 - window.scrollY
-        const allEls = document.elementsFromPoint(centerX, centerY)
+        const allEls = elementsFromPointDeep(centerX, centerY)
         const el = allEls.find(
           (e) => !e.closest('[data-annotation-marker]') && !e.closest('[data-agentation-root]'),
         ) as HTMLElement | undefined
@@ -408,7 +410,7 @@ export function useOrchestratorActions(deps: OrchestratorDeps) {
       const el = deepElementFromPoint(centerX, centerY)
 
       if (el) {
-        const elRect = el.getBoundingClientRect()
+        const elRect = getTopRect(el)
         const widthRatio = elRect.width / bb.width
         const heightRatio = elRect.height / bb.height
         hoveredTargetElement.value = (widthRatio < 0.5 || heightRatio < 0.5) ? null : el
@@ -449,7 +451,7 @@ export function useOrchestratorActions(deps: OrchestratorDeps) {
       const el = deepElementFromPoint(centerX, centerY)
 
       if (el) {
-        const elRect = el.getBoundingClientRect()
+        const elRect = getTopRect(el)
         const widthRatio = elRect.width / bb.width
         const heightRatio = elRect.height / bb.height
         editingTargetElement.value = (widthRatio < 0.5 || heightRatio < 0.5) ? null : el
@@ -465,8 +467,8 @@ export function useOrchestratorActions(deps: OrchestratorDeps) {
     // Fallback: resolve element via stored CSS selector when bounding box fails
     if (!editingTargetElement.value && !editingTargetElements.value.length && annotation.cssSelector) {
       try {
-        const el = document.querySelector(annotation.cssSelector) as HTMLElement | null
-        if (el && document.contains(el)) {
+        const el = querySelectorDeep(annotation.cssSelector)
+        if (el && isInPage(el)) {
           editingTargetElement.value = el
         }
       } catch { /* invalid selector — ignore */ }

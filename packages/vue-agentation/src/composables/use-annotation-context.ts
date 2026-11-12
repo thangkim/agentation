@@ -16,6 +16,7 @@
 import { reactive, readonly } from 'vue'
 
 import type { AppContext } from '../types'
+import { elementsFromPointDeep, isHtmlElement, toFramePoint } from '../utils/frame-pierce'
 
 // ---------------------------------------------------------------------------
 // Lane 2 — semantic context registry
@@ -60,7 +61,7 @@ function captureOverlays(): AppContext['overlays'] {
   if (typeof document === 'undefined') return []
   const out: AppContext['overlays'] = []
   for (const child of Array.from(document.body.children)) {
-    if (!(child instanceof HTMLElement)) continue
+    if (!(isHtmlElement(child))) continue
     if (child.hasAttribute('data-agentation-root')) continue
     if (child.style.display === 'none' || child.hidden) continue
 
@@ -162,9 +163,9 @@ function pickElementForRegion(
     const r = rects[0]
     const cx = r.x + r.width / 2
     const cy = r.y + r.height / 2
-    const stack = document.elementsFromPoint(cx, cy)
+    const stack = elementsFromPointDeep(cx, cy)
     for (const el of stack) {
-      if (!(el instanceof HTMLElement)) continue
+      if (!(isHtmlElement(el))) continue
       if (el.hasAttribute('data-agentation-root')) continue
       if (el.closest?.('[data-agentation-root]')) continue
       return el
@@ -225,7 +226,7 @@ export async function captureAnnotationScreenshot(
   // wrapper-sized components (cards, sections, etc.) — the reviewer expects
   // the whole component, not its centre icon.
   const explicit =
-    input.target instanceof HTMLElement &&
+    isHtmlElement(input.target) &&
     !input.target.hasAttribute('data-agentation-root') &&
     !input.target.closest?.('[data-agentation-root]')
       ? input.target
@@ -235,12 +236,19 @@ export async function captureAnnotationScreenshot(
   // Use the target's own bounding box when we have an explicit element so
   // the crop aligns with what the reviewer saw highlighted, regardless of
   // where exactly inside it they clicked.
+  // The crop is computed in the target's own viewport, which differs from the
+  // top window's when the target lives inside an iframe.
   const region = explicit
     ? (() => {
         const r = explicit.getBoundingClientRect()
         return { x: r.left, y: r.top, width: r.width, height: r.height }
       })()
-    : unionRect(rects)
+    : (() => {
+        const u = unionRect(rects)
+        const topLeft = toFramePoint(target, u.x, u.y)
+        const bottomRight = toFramePoint(target, u.x + u.width, u.y + u.height)
+        return { x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y }
+      })()
 
   // Hide the entire agentation root during capture — selective hiding
   // accidentally leaves toolbar / chrome in the screenshot. We surface a

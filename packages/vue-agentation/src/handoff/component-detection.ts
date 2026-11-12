@@ -8,6 +8,7 @@
 // =============================================================================
 
 import { getVueComponentChain, isFrameworkInternalName } from '../utils/vue-detection'
+import { isElementNode } from '../utils/frame-pierce'
 
 const MAX_PROPS = 20
 const MAX_STRING_LEN = 200
@@ -439,7 +440,7 @@ function resolveInstanceRenderedRoots(instance: any): Set<Element> {
   // Real Vue always sets subTree on mount, so this only matters under puppets.
   if (out.size === 0) {
     const vnodeEl = instance.vnode?.el
-    if (vnodeEl instanceof Element) out.add(vnodeEl)
+    if (isElementNode(vnodeEl)) out.add(vnodeEl)
   }
   return out
 }
@@ -464,7 +465,7 @@ function collectVnodeRoots(vnode: any, out: Set<Element>): void {
   // div → div → TreeNodeContent; HSelect → div → trigger; many more) stop
   // discovering the inner component's rendered root, which breaks the chain
   // walk and reverts to fallback-clone rendering in Figma.
-  if (vnode.el instanceof Element) {
+  if (isElementNode(vnode.el)) {
     out.add(vnode.el)
     if (Array.isArray(vnode.children)) {
       for (const c of vnode.children) {
@@ -514,7 +515,7 @@ function collectNestedComponentRoots(vnode: any, out: Set<Element>): void {
     return
   }
   // Plain DOM element — DO NOT add to `out`; traverse its children only.
-  if (vnode.el instanceof Element) {
+  if (isElementNode(vnode.el)) {
     if (Array.isArray(vnode.children)) {
       for (const c of vnode.children) collectNestedComponentRoots(c, out)
     }

@@ -17,6 +17,7 @@ import type {
   Measurement,
   Rect,
 } from '../types'
+import { isInPage } from '../../utils/frame-pierce'
 
 // =============================================================================
 // Registry API (module-level singleton for non-measurement consumers)
@@ -34,7 +35,7 @@ let registryFrame: number | null = null
 function tickRegistry() {
   for (const entry of registry.values()) {
     const el = entry.elementSource()
-    if (!el || !document.contains(el)) {
+    if (!el || !isInPage(el)) {
       if (entry.lastRect !== null) {
         entry.lastRect = null
         entry.onRect(null)
@@ -103,7 +104,7 @@ export function useLiveElementTracking(options: UseLiveElementTrackingOptions) {
   function tick() {
     // Update transient measurements
     measurements.value = measurements.value.map((measurement) => {
-      if (!measurement.elementRef || !document.contains(measurement.elementRef)) {
+      if (!measurement.elementRef || !isInPage(measurement.elementRef)) {
         return measurement
       }
       const rect = getRectFromDom(measurement.elementRef)
@@ -117,7 +118,7 @@ export function useLiveElementTracking(options: UseLiveElementTrackingOptions) {
     })
 
     // Update active measurement
-    if (activeMeasurement.value?.elementRef && document.contains(activeMeasurement.value.elementRef)) {
+    if (activeMeasurement.value?.elementRef && isInPage(activeMeasurement.value.elementRef)) {
       const rect = getRectFromDom(activeMeasurement.value.elementRef)
       if (!rectAlmostEqual(rect, activeMeasurement.value.rect)) {
         activeMeasurement.value = {
@@ -131,8 +132,8 @@ export function useLiveElementTracking(options: UseLiveElementTrackingOptions) {
 
     // Update held distances
     heldDistances.value = heldDistances.value.map((distance) => {
-      const canTrackA = distance.elementRefA && document.contains(distance.elementRefA)
-      const canTrackB = distance.elementRefB && document.contains(distance.elementRefB)
+      const canTrackA = distance.elementRefA && isInPage(distance.elementRefA)
+      const canTrackB = distance.elementRefB && isInPage(distance.elementRefB)
       if (!canTrackA && !canTrackB) return distance
 
       const rectA = canTrackA ? getRectFromDom(distance.elementRefA!) : distance.rectA
@@ -147,7 +148,7 @@ export function useLiveElementTracking(options: UseLiveElementTrackingOptions) {
 
     // Update selected measurement
     const selected = selectedElement.value
-    if (selected && document.contains(selected)) {
+    if (selected && isInPage(selected)) {
       const next = getInspectMeasurement(selected)
       if (!selectedMeasurement.value || !rectAlmostEqual(selectedMeasurement.value.rect, next.rect)) {
         selectedMeasurement.value = next
@@ -156,7 +157,7 @@ export function useLiveElementTracking(options: UseLiveElementTrackingOptions) {
 
     // Update multi-selected measurements
     selectedMeasurements.value = selectedMeasurements.value.map((measurement) => {
-      if (!measurement.elementRef || !document.contains(measurement.elementRef)) {
+      if (!measurement.elementRef || !isInPage(measurement.elementRef)) {
         return measurement
       }
       const next = getInspectMeasurement(measurement.elementRef)
@@ -166,7 +167,7 @@ export function useLiveElementTracking(options: UseLiveElementTrackingOptions) {
 
     // Update hover rect
     const hover = hoverElement.value
-    if (hover && document.contains(hover)) {
+    if (hover && isInPage(hover)) {
       const rect = getRectFromDom(hover)
       if (!hoverRect.value || !rectAlmostEqual(hoverRect.value, rect)) {
         hoverRect.value = rect

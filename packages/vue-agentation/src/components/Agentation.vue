@@ -20,6 +20,7 @@ import {
 } from 'vue'
 import type { Annotation } from '../types'
 import { syncAnnotation } from '../utils/sync'
+import { querySelectorDeep } from '../utils/frame-pierce'
 import type { AgentationInspector } from '../extension-api'
 import { AGENTATION_KEY } from '../extension-api'
 import type { VueComponentMode } from '../utils/generate-output'
@@ -192,7 +193,7 @@ function revertCssChanges(list: Annotation[]) {
   for (const a of list) {
     if (!a.cssChanges?.length || !a.cssSelector) continue
     try {
-      const el = document.querySelector(a.cssSelector) as HTMLElement | null
+      const el = querySelectorDeep(a.cssSelector)
       if (!el) continue
       for (const change of a.cssChanges) {
         el.style.removeProperty(change.property)
@@ -386,7 +387,7 @@ function handleHandoffJump(id: string): void {
   const sel = note.element.cssSelector
   let el: HTMLElement | null = null
   if (sel) {
-    try { el = document.querySelector(sel) as HTMLElement | null } catch { el = null }
+    try { el = querySelectorDeep(sel) } catch { el = null }
   }
   if (el) {
     el.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -508,7 +509,7 @@ async function handleHandoffExportBands(id: string): Promise<void> {
   const note = handoffSource.notes.value.find((n) => n.id === id)
   if (!note) return
   let el: HTMLElement | null = null
-  try { el = document.querySelector(note.element.cssSelector) as HTMLElement | null } catch { /* invalid selector */ }
+  try { el = querySelectorDeep(note.element.cssSelector) } catch { /* invalid selector */ }
   if (!el) return
   await exportElementCapture(el, note.element.elementName || note.element.tagName || 'element')
 }
@@ -534,7 +535,7 @@ async function handleHandoffExportScreenshotForNote(id: string): Promise<void> {
   const note = handoffSource.notes.value.find((n) => n.id === id)
   if (!note) return
   let el: HTMLElement | null = null
-  try { el = document.querySelector(note.element.cssSelector) as HTMLElement | null } catch { /* invalid selector */ }
+  try { el = querySelectorDeep(note.element.cssSelector) } catch { /* invalid selector */ }
   if (!el) return
   await exportElementCapture(el, note.element.elementName || note.element.tagName || 'element', { bands: false })
 }
@@ -869,7 +870,7 @@ onMounted(() => {
     for (const annotation of annotations.value) {
       if (!annotation.cssChanges?.length || !annotation.cssSelector) continue
       try {
-        const el = document.querySelector(annotation.cssSelector) as HTMLElement | null
+        const el = querySelectorDeep(annotation.cssSelector)
         if (!el) continue
         for (const change of annotation.cssChanges) {
           if (isTokenClassChange(change)) el.classList.add(change.value)

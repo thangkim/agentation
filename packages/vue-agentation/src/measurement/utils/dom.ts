@@ -4,6 +4,7 @@
 
 import { denormalizeRect, getViewportSize, normalizeRect } from './geometry'
 import { createId } from './helpers'
+import { collectFrameBodyElements, getStyleOf, getTopRect, isInPage } from '../../utils/frame-pierce'
 import type { InspectMeasurement, Measurement, Rect } from '../types'
 
 const getElementLabel = (element: HTMLElement) => {
@@ -18,7 +19,7 @@ const getElementLabel = (element: HTMLElement) => {
 const parseEdge = (value: string) => Number.parseFloat(value) || 0
 
 export const getRectFromDom = (element: Element): Rect => {
-  const rect = element.getBoundingClientRect()
+  const rect = getTopRect(element)
   return {
     left: rect.left,
     top: rect.top,
@@ -57,17 +58,15 @@ export const getBodyElementsCached = () => {
     return cachedElements
   }
   cachedFrame = frame
-  cachedElements = Array.from(document.querySelectorAll('body *')).filter(
-    (element): element is HTMLElement => element instanceof HTMLElement
-  )
+  cachedElements = collectFrameBodyElements(document)
   return cachedElements
 }
 
 export const getInspectMeasurement = (
   element: HTMLElement
 ): InspectMeasurement => {
-  const rect = element.getBoundingClientRect()
-  const style = window.getComputedStyle(element)
+  const rect = getTopRect(element)
+  const style = getStyleOf(element)
   const padding = {
     top: parseEdge(style.paddingTop),
     right: parseEdge(style.paddingRight),
@@ -114,7 +113,7 @@ export const updateMeasurementForResize = (
   viewport = getViewportSize()
 ): Measurement => {
   let rect = measurement.rect
-  if (measurement.elementRef && document.contains(measurement.elementRef)) {
+  if (measurement.elementRef && isInPage(measurement.elementRef)) {
     rect = getRectFromDom(measurement.elementRef)
   } else if (measurement.normalizedRect) {
     rect = denormalizeRect(measurement.normalizedRect, viewport)

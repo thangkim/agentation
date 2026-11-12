@@ -17,6 +17,7 @@ import { ref, onMounted, onUnmounted, type Ref } from 'vue'
 import type { HandoffElementContext } from '../handoff/types'
 import { resolveOverlayTarget } from './use-overlay-interaction'
 import { getElementContext } from '../handoff/element-context'
+import { elementsFromPointDeep } from '../utils/frame-pierce'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -66,7 +67,7 @@ export function useInspectMode(active: Ref<boolean>) {
     // hover untouched; don't drill through to page elements beneath. Skip the
     // click-shield from the lookup — it sits above the page and would always
     // be the topmost hit while a targeting mode is active.
-    const els = document.elementsFromPoint(e.clientX, e.clientY) as HTMLElement[]
+    const els = elementsFromPointDeep(e.clientX, e.clientY)
     const topEl = els.find(el => !el.closest('[data-agentation-shield]')) ?? null
     if (topEl && isOnChrome(topEl)) return
 

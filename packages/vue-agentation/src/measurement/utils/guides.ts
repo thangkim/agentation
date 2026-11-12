@@ -6,6 +6,7 @@ import { GUIDE_SNAP_DISTANCE, MIN_SINGLE_TARGET_SIZE } from './constants'
 import { getBodyElementsCached, getRectFromDomCached } from './dom'
 import { getViewportSize } from './geometry'
 import type { Guide, Point, Rect } from '../types'
+import { isHtmlElement } from '../../utils/frame-pierce'
 
 export const getGuideRect = (guide: Guide): Rect => {
   const viewport = getViewportSize()
@@ -37,7 +38,7 @@ export const getSnapGuidePosition = (params: {
   let bestDistance = GUIDE_SNAP_DISTANCE + 1
 
   for (const element of elements) {
-    if (!(element instanceof HTMLElement)) continue
+    if (!(isHtmlElement(element))) continue
     if (overlayNode && overlayNode.contains(element)) continue
     if (element === document.body || element === document.documentElement)
       continue
@@ -107,7 +108,7 @@ export const getNearestElementToGuide = (params: {
   let bestArea = Number.POSITIVE_INFINITY
 
   for (const element of elements) {
-    if (!(element instanceof HTMLElement)) continue
+    if (!(isHtmlElement(element))) continue
     if (params.overlayNode && params.overlayNode.contains(element)) continue
     if (element === document.body || element === document.documentElement)
       continue

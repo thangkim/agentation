@@ -22,6 +22,7 @@ import {
   type BandTreeNode,
 } from '../handoff/bands-geometry'
 import type { Rect } from '../measurement/types'
+import { isHtmlElement } from './frame-pierce';
 
 // Cache the import result so we only try once
 let _domCaptureModule: {
@@ -70,7 +71,7 @@ function findCaptureTarget(
   const elements = document.elementsFromPoint(cx, cy);
 
   for (const el of elements) {
-    if (!(el instanceof HTMLElement)) continue;
+    if (!(isHtmlElement(el))) continue;
     // Skip agentation UI
     if (el.hasAttribute("data-agentation-root")) continue;
     if (el.closest?.("[data-agentation-root]")) continue;

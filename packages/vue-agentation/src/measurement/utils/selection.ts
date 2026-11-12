@@ -11,6 +11,7 @@ import {
 import { rectsOverlap } from './geometry'
 import { pickMultiTargets, pickPointTarget, pickSingleTarget } from './targets'
 import type { Point, Rect } from '../types'
+import { getTopRect, isHtmlElement } from '../../utils/frame-pierce'
 
 export const getTargetElement = (
   point: Point,
@@ -23,11 +24,11 @@ export const getTargetElement = (
     overlayNode.style.pointerEvents = previous
 
     for (const element of elements) {
-      if (!(element instanceof HTMLElement)) continue
+      if (!(isHtmlElement(element))) continue
       if (overlayNode.contains(element)) continue
       if (element === document.body || element === document.documentElement)
         continue
-      const rect = element.getBoundingClientRect()
+      const rect = getTopRect(element)
       if (rect.width <= 2 || rect.height <= 2) continue
       return element
     }
@@ -36,10 +37,10 @@ export const getTargetElement = (
 
   const elements = document.elementsFromPoint(point.x, point.y)
   for (const element of elements) {
-    if (!(element instanceof HTMLElement)) continue
+    if (!(isHtmlElement(element))) continue
     if (element === document.body || element === document.documentElement)
       continue
-    const rect = element.getBoundingClientRect()
+    const rect = getTopRect(element)
     if (rect.width <= 2 || rect.height <= 2) continue
     return element
   }
@@ -53,11 +54,11 @@ export const getShiftClickTarget = (
   const elements = document.elementsFromPoint(point.x, point.y)
   for (let i = elements.length - 1; i >= 0; i -= 1) {
     const element = elements[i]
-    if (!(element instanceof HTMLElement)) continue
+    if (!(isHtmlElement(element))) continue
     if (overlayNode && overlayNode.contains(element)) continue
     if (element === document.body || element === document.documentElement)
       continue
-    const rect = element.getBoundingClientRect()
+    const rect = getTopRect(element)
     if (rect.width <= 2 || rect.height <= 2) continue
     return element
   }

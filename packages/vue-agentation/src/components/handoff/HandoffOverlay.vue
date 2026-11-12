@@ -18,6 +18,7 @@ import type { UseHandoffModeReturn } from '../../composables/use-handoff-mode'
 import type { UseHandoffElementTrackingReturn } from '../../composables/use-handoff-element-tracking'
 import { register } from '../../measurement/composables/use-live-element-tracking'
 import type { Rect } from '../../measurement/types'
+import { querySelectorDeep } from '../../utils/frame-pierce'
 
 import HandoffMarker from './HandoffMarker.vue'
 import HandoffReadCard from './HandoffReadCard.vue'
@@ -324,7 +325,7 @@ const bandsHoveredEl = computed<HTMLElement | null>(() => {
   if (!id) return null
   const note = props.handoff.notes.value.find((n) => n.id === id)
   if (!note) return null
-  return document.querySelector(note.element.cssSelector) as HTMLElement | null
+  return querySelectorDeep(note.element.cssSelector)
 })
 
 const editingNoteId = computed(() => props.handoff.editingNoteId.value)
@@ -382,7 +383,7 @@ function onMarkerClick(note: HandoffNote): void {
   // In read-only mode the marker is purely a hover affordance — the click
   // does nothing because the read card is already attached to hover.
   if (props.readOnly) return
-  const el = document.querySelector(note.element.cssSelector) as HTMLElement | null
+  const el = querySelectorDeep(note.element.cssSelector)
   if (!el) return
   props.handoff.openComposer(el, note.id)
 }

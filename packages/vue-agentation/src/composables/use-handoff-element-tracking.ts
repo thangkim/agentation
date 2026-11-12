@@ -19,6 +19,7 @@ import type { Ref } from 'vue'
 import type { HandoffNote } from '../handoff/types'
 import type { Rect } from '../measurement/types'
 import { register } from '../measurement/composables/use-live-element-tracking'
+import { isInPage, querySelectorDeep } from '../utils/frame-pierce'
 
 export type UseHandoffElementTrackingOptions = {
   notes: Ref<readonly HandoffNote[]>
@@ -40,10 +41,10 @@ export function useHandoffElementTracking(options: UseHandoffElementTrackingOpti
 
   function resolveElement(note: HandoffNote): HTMLElement | null {
     const cached = elementCache.get(note.id)
-    if (cached && document.contains(cached)) return cached
+    if (cached && isInPage(cached)) return cached
 
     try {
-      const el = document.querySelector(note.element.cssSelector) as HTMLElement | null
+      const el = querySelectorDeep(note.element.cssSelector)
       elementCache.set(note.id, el)
       return el
     } catch {

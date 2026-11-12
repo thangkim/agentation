@@ -21,6 +21,7 @@ import type {
   HandoffSection,
 } from '../handoff/types'
 import { getElementContext } from '../handoff/element-context'
+import { getTopRect, querySelectorDeep } from '../utils/frame-pierce'
 import type { UseHandoffDraftReturn } from './use-handoff-draft'
 
 export type UseHandoffModeOptions = {
@@ -94,7 +95,7 @@ export function useHandoffMode(options: UseHandoffModeOptions) {
       if (!sel) continue
       let match: Element | null = null
       try {
-        match = document.querySelector(sel)
+        match = querySelectorDeep(sel)
       } catch {
         // Invalid selector — skip rather than throw.
         continue
@@ -234,7 +235,7 @@ export function useHandoffMode(options: UseHandoffModeOptions) {
   // ---------------------------------------------------------------------------
 
   function rectAnchor(el: HTMLElement): { x: number; y: number } {
-    const r = el.getBoundingClientRect()
+    const r = getTopRect(el)
     if (typeof window === 'undefined') return { x: 0, y: 0 }
     // Marker drops at element's top-right; x stored as % of viewport width.
     const xPx = r.left + r.width

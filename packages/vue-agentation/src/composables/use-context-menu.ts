@@ -8,6 +8,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import type { SourceLocationResult } from '../utils/source-location'
 import { getSourceLocation, findNearestComponentSource } from '../utils/source-location'
 import { identifyElement, getNearbyText, getElementClasses } from '../utils/element-identification'
+import { elementsFromPointDeep } from '../utils/frame-pierce'
 
 export type ContextMenuAction = 'copy-source' | 'copy-context' | 'open-editor'
 
@@ -75,7 +76,7 @@ export function useContextMenu(options: UseContextMenuOptions) {
     // chrome — `elementFromPoint` would otherwise return the shield itself
     // and source resolution would run against an empty <div>. Mirrors the
     // skip list in `resolveOverlayTarget` (use-overlay-interaction.ts).
-    const stack = document.elementsFromPoint(e.clientX, e.clientY) as HTMLElement[]
+    const stack = elementsFromPointDeep(e.clientX, e.clientY)
     const elementUnder = stack.find(el =>
       !el.closest('[data-agentation-shield]') &&
       !el.closest('[data-agentation-root]') &&

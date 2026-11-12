@@ -22,6 +22,13 @@ import {
 import { detectSourceFile } from '../utils/source-location'
 import { getVueComponentChain, type VueDetectionConfig } from '../utils/vue-detection'
 import type { PendingAnnotation } from './use-annotations'
+import {
+  elementsFromPointDeep,
+  getStyleOf,
+  getTopRect,
+  isDocumentBody,
+  toFramePoint,
+} from '../utils/frame-pierce'
 // Measurement utils — reused for coverage-based marquee selection
 import { getBodyElementsCached, getRectFromDomCached } from '../measurement/utils/dom'
 import { intersectionArea, rectArea, rectsOverlap } from '../measurement/utils/geometry'
@@ -122,10 +129,10 @@ const SEMANTIC_TAGS = new Set([
 function findSemanticAncestor(el: HTMLElement | null): HTMLElement | null {
   if (!el) return null
   let current: HTMLElement | null = el
-  while (current && current !== document.body) {
+  while (current && !isDocumentBody(current)) {
     if (SEMANTIC_TAGS.has(current.tagName)) return current
     if (current.tagName === 'DIV' || current.tagName === 'SPAN') {
-      const cursor = window.getComputedStyle(current).cursor
+      const cursor = getStyleOf(current).cursor
       if (cursor === 'pointer') return current
     }
     current = current.parentElement
@@ -150,7 +157,7 @@ export function resolveOverlayTarget(
   point: Point,
   opts: ResolveOverlayTargetOptions = {},
 ): HTMLElement | null {
-  const els = document.elementsFromPoint(point.x, point.y)
+  const els = elementsFromPointDeep(point.x, point.y)
   const found = (els.find(
     (el) =>
       !closestCrossingShadow(el, '[data-feedback-toolbar]') &&
@@ -223,11 +230,12 @@ export function useOverlayInteraction(options: {
     // modes) so we resolve the actual underlying page element. elementsFromPoint
     // returns z-ordered results; the shield is filtered out and we take the
     // next-deepest hit before piercing shadow DOMs.
-    const els = document.elementsFromPoint(x, y) as HTMLElement[]
+    const els = elementsFromPointDeep(x, y)
     let element = els.find(el => !el.closest('[data-agentation-shield]')) ?? null
     if (!element) return null
     while (element?.shadowRoot) {
-      const deeper = element.shadowRoot.elementFromPoint(x, y) as HTMLElement | null
+      const local = toFramePoint(element, x, y)
+      const deeper = element.shadowRoot.elementFromPoint(local.x, local.y) as HTMLElement | null
       if (!deeper || deeper === element) break
       element = deeper
     }
@@ -252,8 +260,8 @@ export function useOverlayInteraction(options: {
 
   function isElementFixed(element: HTMLElement): boolean {
     let current: HTMLElement | null = element
-    while (current && current !== document.body) {
-      const style = window.getComputedStyle(current)
+    while (current && !isDocumentBody(current)) {
+      const style = getStyleOf(current)
       const position = style.position
       if (position === 'fixed' || position === 'sticky') return true
       current = current.parentElement
@@ -297,7 +305,7 @@ export function useOverlayInteraction(options: {
       // Interactive cursor (pointer/text) → always meaningful.
       // Coverage-aware ancestor pruning handles parent-child overlap,
       // so we don't need the inner-semantic-children exclusion here.
-      const cursor = window.getComputedStyle(el).cursor
+      const cursor = getStyleOf(el).cursor
       if (cursor === 'pointer' || cursor === 'text') return true
 
       const hasText = !!el.textContent && el.textContent.trim().length > 0
@@ -403,7 +411,7 @@ export function useOverlayInteraction(options: {
   ): Array<{ element: HTMLElement; rect: Rect }> {
     const atomicParents = new Set<HTMLElement>()
     for (const { element: el } of items) {
-      const cursor = window.getComputedStyle(el).cursor
+      const cursor = getStyleOf(el).cursor
       if (cursor === 'pointer' || cursor === 'text') {
         atomicParents.add(el)
       }
@@ -491,7 +499,7 @@ export function useOverlayInteraction(options: {
     const presentation = getElementPresentation(target, elementName)
 
     onHover({
-      rect: target.getBoundingClientRect(),
+      rect: getTopRect(target),
       elementName: presentation.elementName,
       vueComponents: presentation.vueComponents,
     })
@@ -606,7 +614,7 @@ export function useOverlayInteraction(options: {
     // React lines 2018-2022: identify element
     const { name: rawName, path: elementPath } = identifyElement(elementUnder)
     const presentation = getElementPresentation(elementUnder, rawName)
-    const rect = elementUnder.getBoundingClientRect()
+    const rect = getTopRect(elementUnder)
     const x = (e.clientX / window.innerWidth) * 100
 
     // React lines 2025-2026: handle fixed positioning
@@ -741,7 +749,7 @@ export function useOverlayInteraction(options: {
     const firstEl = firstItem.element
     const isMulti = pendingMultiSelectElements.value.length > 1
     const freshRects = pendingMultiSelectElements.value.map((item) =>
-      item.element.getBoundingClientRect(),
+      getTopRect(item.element),
     )
 
     if (!isMulti) {
@@ -1008,7 +1016,7 @@ export function useOverlayInteraction(options: {
   ): Promise<Partial<PendingAnnotation>> {
     const { name: rawName, path: elementPath } = identifyElement(newEl)
     const presentation = getElementPresentation(newEl, rawName)
-    const rect = newEl.getBoundingClientRect()
+    const rect = getTopRect(newEl)
     const isFixed = isElementFixed(newEl)
 
     return {
