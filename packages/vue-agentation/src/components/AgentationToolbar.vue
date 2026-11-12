@@ -252,6 +252,8 @@ const IconRuler = defineComponent({
 /** What the toolbar needs from Draw mode to render its controls. */
 export type DrawToolbarState = {
   active: boolean
+  /** Draw is picked but the page is still live: the first press on it freezes it. */
+  armed: boolean
   /** A screenshot is being taken (entering Draw, or capturing for send/copy). */
   capturing: boolean
   tool: DrawTool
@@ -415,7 +417,7 @@ const DRAW_SLOTS: readonly SlotId[] = [
 const WIDE_SLOTS = new Set<SlotId>(['shapes', 'send', 'draw-color', 'draw-thickness'])
 
 const visibleSlots = computed<SlotId[]>(() => {
-  if (props.draw.active) {
+  if (props.draw.active || props.draw.armed) {
     return props.feedbackMode ? DRAW_SLOTS.filter((id) => id !== 'edit') : [...DRAW_SLOTS]
   }
   const shown = orderedItems.value.filter((i) => isShown(i.id)).map((i) => i.id as SlotId)
@@ -442,7 +444,7 @@ function isShape(tool: DrawTool): tool is DrawShape {
   return tool === 'rect' || tool === 'ellipse' || tool === 'line' || tool === 'arrow'
 }
 
-const inDraw = computed(() => props.draw.active)
+const inDraw = computed(() => props.draw.active || props.draw.armed)
 const busy = computed(() => props.draw.active && props.draw.capturing)
 const currentShape = computed<DrawShape>(() => (isShape(props.draw.tool) ? props.draw.tool : props.draw.lastShape))
 const currentShapeDef = computed(() => SHAPES.find((s) => s.key === currentShape.value) ?? SHAPES[0])
@@ -476,12 +478,12 @@ const designCounts = computed(() => (props.designPlacementCount ?? 0) + (props.r
 const isLayoutCopy = computed(() => props.isDesignMode && !!props.blankCanvas)
 
 const copyDisabled = computed(() => {
-  if (inDraw.value) return busy.value
+  if (inDraw.value) return busy.value || props.draw.armed
   return isLayoutCopy.value ? designCounts.value === 0 : !hasAnnotations.value && designCounts.value === 0
 })
 
 const sendDisabled = computed(() => {
-  if (inDraw.value) return busy.value || props.sendState === 'sending'
+  if (inDraw.value) return busy.value || props.draw.armed || props.sendState === 'sending'
   return !hasAnnotations.value || !hasConnection.value || props.sendState === 'sending'
 })
 
@@ -493,7 +495,7 @@ const sendDisabled = computed(() => {
 const mainTarget = computed<'send' | 'copy'>(() => (inDraw.value ? 'send' : props.sendTarget))
 
 const mainDisabled = computed(() => {
-  if (inDraw.value) return busy.value || props.sendState === 'sending'
+  if (inDraw.value) return busy.value || props.draw.armed || props.sendState === 'sending'
   return mainTarget.value === 'send' ? sendDisabled.value : copyDisabled.value
 })
 
@@ -556,7 +558,7 @@ watch(
   () => [props.showSettings, props.showHistory, props.showHandoff, props.showMeasureShortcuts],
   (open) => { if (open.some(Boolean)) openMenu.value = null },
 )
-watch(() => [props.isActive, props.draw.active, !!props.drawConfirm], closeMenus)
+watch(() => [props.isActive, props.draw.active, props.draw.armed, !!props.drawConfirm], closeMenus)
 
 function onDocPointerDown(e: PointerEvent) {
   if (!openMenu.value) return
@@ -568,7 +570,7 @@ function onDocPointerDown(e: PointerEvent) {
 // Draw mode's own key handler closes menus (via closeMenus) on Esc; outside
 // Draw mode Esc closes the menu here and stops, so it doesn't also close a panel.
 function onDocKeyDown(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || !openMenu.value || props.draw.active) return
+  if (e.key !== 'Escape' || !openMenu.value || props.draw.active || props.draw.armed) return
   e.preventDefault()
   e.stopImmediatePropagation()
   openMenu.value = null

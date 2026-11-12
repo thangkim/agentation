@@ -25,6 +25,10 @@ export type KeyboardShortcutHandlers = {
   isActive: Ref<boolean>
   /** Draw mode is on: this handler stands aside (use-draw-keys.ts owns the keys). */
   isDrawActive: Ref<boolean>
+  /** Draw is armed (tool picked, page still live): only the Draw keys, F, E and Esc apply. */
+  isDrawArmed?: Ref<boolean>
+  /** Esc while armed: close an open toolbar popover, otherwise disarm. */
+  cancelDrawArm?: () => void
   /** Feedback on: hover highlights, click opens the popup. */
   feedbackEnabled: Ref<boolean>
   isDesignMode: Ref<boolean>
@@ -87,6 +91,8 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
   const {
     isActive,
     isDrawActive,
+    isDrawArmed,
+    cancelDrawArm,
     isDesignMode,
     showSettings,
     pendingAnnotation,
@@ -149,6 +155,10 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     // Never collapses the toolbar.
     // -------------------------------------------------------------------------
     if (e.key === 'Escape') {
+      if (isDrawArmed?.value) {
+        cancelDrawArm?.()
+        return
+      }
       if (isDesignMode.value && activeDesignComponent.value) {
         clearActiveDesignComponent()
         return
@@ -226,6 +236,9 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     // typing or with Cmd/Ctrl/Option held. Shift only combines with L.
     // -------------------------------------------------------------------------
     if (isTyping || e.metaKey || e.ctrlKey || e.altKey || !isActive.value) return
+
+    // Armed: the page is about to freeze, so only the Draw keys, F and E apply.
+    if (isDrawArmed?.value && (e.shiftKey || !(DRAW_KEYS[e.code] || e.code === 'KeyF' || e.code === 'KeyE'))) return
 
     // Shift+L — Layout mode
     if (e.code === 'KeyL' && e.shiftKey) {
