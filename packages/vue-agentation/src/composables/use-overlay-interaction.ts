@@ -24,6 +24,7 @@ import { getVueComponentChain, type VueDetectionConfig } from '../utils/vue-dete
 import type { PendingAnnotation } from './use-annotations'
 import {
   elementsFromPointDeep,
+  ensureStylesLoaded,
   getStyleOf,
   getTopRect,
   isDocumentBody,
@@ -270,6 +271,7 @@ export function useOverlayInteraction(options: {
   }
 
   async function buildElementMetadata(target: HTMLElement) {
+    await ensureStylesLoaded(target)
     return {
       nearbyText: getNearbyText(target),
       cssClasses: getElementClasses(target),

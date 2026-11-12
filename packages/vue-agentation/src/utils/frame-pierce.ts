@@ -6,8 +6,18 @@
 // a frame selects the whole frame. These helpers descend into frames that the
 // page is allowed to read (same-origin / srcdoc) and map rects back into the
 // top window's viewport so every overlay keeps drawing in one coordinate space.
-// Cross-origin frames cannot be read; they stay a single selectable element.
+// Cross-origin frames cannot be read; they stay a single selectable element,
+// unless the browser extension's frame agent mirrors them (see remote-frame.ts).
 //
+
+import {
+  ensureRemoteElementDetails,
+  getRemoteFrameDocument,
+  getRemoteFrameOfDocument,
+  getRemoteStyle,
+  isRemoteDocument,
+  remoteElementsFromPoint,
+} from './remote-frame'
 
 export type FrameTransform = { left: number; top: number; scaleX: number; scaleY: number }
 
@@ -32,14 +42,25 @@ export function isFrameElement(el: Element | null | undefined): el is HTMLIFrame
   return !!el && (el.tagName === 'IFRAME' || el.tagName === 'FRAME')
 }
 
-/** The frame's document when the page may read it, otherwise null (cross-origin, unloaded). */
+/**
+ * The frame's document when the page may read it. For a frame it cannot read
+ * (sandboxed, cross-origin) that is the frame agent's mirror document when the
+ * extension provides one, otherwise null.
+ */
 export function getFrameDocument(frame: Element): Document | null {
   if (!isFrameElement(frame)) return null
+  let doc: Document | null = null
   try {
-    return frame.contentDocument
+    doc = frame.contentDocument
   } catch {
-    return null
+    doc = null
   }
+  return doc ?? getRemoteFrameDocument(frame)
+}
+
+/** The <iframe> element a document sits in, for real and mirror documents alike. */
+function frameOfDocument(doc: Document): HTMLIFrameElement | null {
+  return (doc.defaultView?.frameElement as HTMLIFrameElement | null) ?? getRemoteFrameOfDocument(doc)
 }
 
 /** Maps a point in the frame's own viewport into the frame element's parent viewport. */
@@ -62,12 +83,12 @@ function frameContentTransform(frame: HTMLIFrameElement): FrameTransform {
 /** Frame elements between the top window and `el`, outermost first. */
 export function getFrameChain(el: Element): HTMLIFrameElement[] {
   const chain: HTMLIFrameElement[] = []
-  let win = el.ownerDocument?.defaultView ?? null
-  while (win && win !== window) {
-    const frame = win.frameElement as HTMLIFrameElement | null
+  let doc: Document | null = el.ownerDocument ?? null
+  while (doc && doc !== document) {
+    const frame = frameOfDocument(doc)
     if (!frame) break
     chain.unshift(frame)
-    win = frame.ownerDocument.defaultView
+    doc = frame.ownerDocument
   }
   return chain
 }
@@ -123,7 +144,21 @@ export function isDocumentBody(el: Element): boolean {
 
 /** Computed style from the element's own window — cross-document safe. */
 export function getStyleOf(el: Element): CSSStyleDeclaration {
-  return (el.ownerDocument.defaultView ?? window).getComputedStyle(el)
+  return getRemoteStyle(el) ?? (el.ownerDocument.defaultView ?? window).getComputedStyle(el)
+}
+
+/**
+ * Makes `getStyleOf` complete for an element that lives in a frame the page
+ * cannot read, by asking the frame for its computed styles. Resolves at once
+ * for any other element. Call before reading more than layout flags.
+ */
+export function ensureStylesLoaded(el: Element): Promise<void> {
+  return isRemoteDocument(el.ownerDocument) ? ensureRemoteElementDetails(el) : Promise.resolve()
+}
+
+/** True for an element in a frame the page cannot read, mirrored by the frame agent. */
+export function isRemoteElement(el: Element): boolean {
+  return isRemoteDocument(el.ownerDocument)
 }
 
 /**
@@ -146,7 +181,9 @@ function expandStack(stack: HTMLElement[], x: number, y: number, depth: number):
       const t = frameContentTransform(el as HTMLIFrameElement)
       const lx = (x - t.left) / t.scaleX
       const ly = (y - t.top) / t.scaleY
-      const inner = doc.elementsFromPoint(lx, ly) as HTMLElement[]
+      const inner = isRemoteDocument(doc)
+        ? remoteElementsFromPoint(doc, lx, ly)
+        : (doc.elementsFromPoint(lx, ly) as HTMLElement[])
       out.push(...expandStack(inner, lx, ly, depth + 1))
     }
     out.push(el)

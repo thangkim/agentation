@@ -47,6 +47,12 @@ click on **Reload** in the extensions page.
   draw, then Copy from the toolbar: the clipboard gets a PNG of the drawing and
   a list naming the page element under each mark. Space-drag pans, Cmd+wheel
   zooms. Leaving with marks asks to keep, discard or copy them.
+- **M** draws a pixel selection on the selected raster layer (the screenshot if
+  none is selected). Drag inside to move it, drag a handle to resize it, click
+  outside to clear it; each change undoes. With **V**, dragging while a
+  selection exists lifts its pixels into a new layer and leaves a hole behind.
+  **Cmd+J** copies the area to a new layer in place, **Cmd+D** deselects,
+  **Delete** leaves a hole, **Cmd+X/C/V** cut, copy and paste the area.
 
 ## How it's built
 
@@ -55,6 +61,7 @@ click on **Reload** in the extensions page.
 | `src/page.ts` → `dist/page.js` | page main world | mounts the toolbar; main world is required to read Vue's `__vueParentComponent` |
 | `public/site-bridge.js` | isolated content script | on/off state only, registered per site on demand |
 | `public/bridge.js` | isolated content script | injects `page.js` as a `<script>`; on/off state from `chrome.storage`; dev auto-reload |
+| `public/frame-agent.js` | isolated content script, every frame | describes a sandboxed iframe's DOM to the toolbar over `postMessage` |
 | `public/background.js` | service worker | toolbar button |
 
 `page.js` is injected rather than listed as a content script on purpose:
@@ -70,6 +77,20 @@ localhost:3000) would show a second toolbar on top of this one. While the
 extension is on, `page.ts` hides that copy and makes it inert, and swallows its
 Cmd/Ctrl+Shift+F toggle, so the extension's toolbar is the only one in use.
 Turning the extension off brings the page's copy back.
+
+Sandboxed iframes (`sandbox` without `allow-same-origin`, for example a
+`srcdoc` preview) have an opaque origin, so the page cannot read them. Chrome
+still injects `frame-agent.js` into them, because it is registered with
+`match_origin_as_fallback` (static in `manifest.json`, `matchOriginAsFallback`
+in `background.js` for enabled sites), and an isolated-world script ignores the
+frame's CSP and sandbox. The agent sends the frame's tags, attributes, text,
+layout flags and rects; the toolbar rebuilds them as an inert mirror document
+(`vue-agentation/src/utils/remote-frame.ts`), so hover, click, marquee and
+saved selectors (`iframe >>> button`) work on elements inside the frame. The
+sandbox is untouched, and a script inside the frame can send the same
+messages, so the toolbar treats them as untrusted. Limits: only iframes
+directly in the top document, no screenshot for those elements, and the
+inspect panel's style edits change the mirror, not the frame.
 
 Not available here: the Cloudflare feedback overlay and the open-in-editor
 link, which need the prototype app's server.

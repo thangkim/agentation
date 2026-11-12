@@ -46,20 +46,48 @@ async function showTabState(tabId, url) {
   chrome.action.setTitle({ tabId, title })
 }
 
-async function registerSite(pattern) {
+function siteScriptIds(pattern) {
   const id = siteScriptId(pattern)
-  const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [id, id + '-page'] })
+  return [id, id + '-page', id + '-frame']
+}
+
+async function registerSite(pattern) {
+  const [id, pageId, frameId] = siteScriptIds(pattern)
+  const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [id, pageId, frameId] })
   if (existing.length) await chrome.scripting.unregisterContentScripts({ ids: existing.map((s) => s.id) })
   await chrome.scripting.registerContentScripts([
     { id, matches: [pattern], js: ['site-bridge.js'], runAt: 'document_start', world: 'ISOLATED', persistAcrossSessions: true },
-    { id: id + '-page', matches: [pattern], js: ['page.js'], runAt: 'document_idle', world: 'MAIN', persistAcrossSessions: true },
+    { id: pageId, matches: [pattern], js: ['page.js'], runAt: 'document_idle', world: 'MAIN', persistAcrossSessions: true },
+    // Lets the toolbar select elements inside sandboxed iframes. matchOriginAsFallback is what makes Chrome
+    // inject into opaque-origin (sandbox without allow-same-origin) srcdoc frames.
+    {
+      id: frameId,
+      matches: [pattern],
+      js: ['frame-agent.js'],
+      allFrames: true,
+      matchOriginAsFallback: true,
+      runAt: 'document_start',
+      world: 'ISOLATED',
+      persistAcrossSessions: true,
+    },
   ])
 }
 
 async function unregisterSite(pattern) {
-  const id = siteScriptId(pattern)
-  const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [id, id + '-page'] })
+  const existing = await chrome.scripting.getRegisteredContentScripts({ ids: siteScriptIds(pattern) })
   if (existing.length) await chrome.scripting.unregisterContentScripts({ ids: existing.map((s) => s.id) })
+}
+
+// Sites enabled before the frame agent existed have no frame registration; add it on update and startup.
+async function syncFrameAgents() {
+  try {
+    const sites = await getSites()
+    for (const pattern of sites) {
+      const frameId = siteScriptIds(pattern)[2]
+      const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [frameId] })
+      if (!existing.length) await registerSite(pattern)
+    }
+  } catch {}
 }
 
 async function toggleSite(tab, u) {
@@ -114,5 +142,11 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   showTabState(tabId, tab.url ?? '')
 })
 
-chrome.runtime.onInstalled.addListener(async () => showGlobalState(await isEnabled()))
-chrome.runtime.onStartup.addListener(async () => showGlobalState(await isEnabled()))
+chrome.runtime.onInstalled.addListener(async () => {
+  showGlobalState(await isEnabled())
+  await syncFrameAgents()
+})
+chrome.runtime.onStartup.addListener(async () => {
+  showGlobalState(await isEnabled())
+  await syncFrameAgents()
+})

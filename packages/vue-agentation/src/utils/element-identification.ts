@@ -2,7 +2,7 @@
 // Element Identification Utilities
 // =============================================================================
 
-import { withFrameSelector } from "./frame-pierce";
+import { getStyleOf, withFrameSelector } from "./frame-pierce";
 
 // =============================================================================
 // Shadow DOM Helpers
@@ -393,7 +393,7 @@ export function getElementClasses(target: HTMLElement): string {
 export function getComputedStylesSnapshot(target: HTMLElement): string {
   if (typeof window === "undefined") return "";
 
-  const styles = window.getComputedStyle(target);
+  const styles = getStyleOf(target);
   const parts: string[] = [];
 
   // Color & text
@@ -453,7 +453,7 @@ const CONTAINER_ELEMENTS = new Set([
 export function getDetailedComputedStyles(target: HTMLElement): Record<string, string> {
   if (typeof window === "undefined") return {};
 
-  const styles = window.getComputedStyle(target);
+  const styles = getStyleOf(target);
   const result: Record<string, string> = {};
   const tag = target.tagName.toLowerCase();
 
@@ -516,7 +516,7 @@ const FORENSIC_PROPERTIES = [
 export function getForensicComputedStyles(target: HTMLElement): string {
   if (typeof window === "undefined") return "";
 
-  const styles = window.getComputedStyle(target);
+  const styles = getStyleOf(target);
   const parts: string[] = [];
 
   for (const prop of FORENSIC_PROPERTIES) {

@@ -16,7 +16,7 @@
 import { reactive, readonly } from 'vue'
 
 import type { AppContext } from '../types'
-import { elementsFromPointDeep, isHtmlElement, toFramePoint } from '../utils/frame-pierce'
+import { elementsFromPointDeep, isHtmlElement, isRemoteElement, toFramePoint } from '../utils/frame-pierce'
 import { captureWithVideoFrames } from '../utils/capture-video-frames'
 
 // ---------------------------------------------------------------------------
@@ -232,6 +232,9 @@ export async function captureAnnotationScreenshot(
     !input.target.closest?.('[data-agentation-root]')
       ? input.target
       : null
+
+  // An element in a sandboxed frame is a mirror the page cannot draw; there is nothing to capture.
+  if (explicit && isRemoteElement(explicit)) return null
 
   const target = explicit ?? pickElementForRegion(rects) ?? document.body
   // Use the target's own bounding box when we have an explicit element so
