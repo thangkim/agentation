@@ -16,7 +16,6 @@ import type { Annotation } from '../types'
 import type { PendingAnnotation } from './use-annotations'
 import type { ToolbarSettings } from './use-toolbar-state'
 import type { AgentationMode } from '../extension-api'
-import type { DrawStroke } from './use-draw-mode'
 import type { DesignPlacement, RearrangeState } from '../utils/design-mode-types'
 import { generateOutput, type OutputDetailLevel } from '../utils/generate-output'
 import { generateDesignOutput, generateRearrangeOutput } from '../utils/design-mode-output'
@@ -25,7 +24,6 @@ import {
   updateAnnotation as updateAnnotationOnServer,
   deleteAnnotation as deleteAnnotationOnServer,
 } from '../utils/sync'
-import { identifyElement, closestCrossingShadow } from '../utils/element-identification'
 import {
   getStorageKey,
   saveToolbarHidden,
@@ -50,8 +48,6 @@ export type OrchestratorDeps = {
   designPlacements: Ref<DesignPlacement[]>
   rearrangeState: Ref<RearrangeState | null>
   wireframePurpose: Ref<string>
-  drawStrokes: Ref<DrawStroke[]>
-  drawCanvasRef: Ref<HTMLCanvasElement | null>
   currentSessionId: Ref<string | null>
 
   // Props
@@ -71,7 +67,6 @@ export type OrchestratorDeps = {
 
   // Cross-composable actions
   closeDesignMode: () => void
-  clearStrokes: () => void
   resetStashes: () => void
   designClearSignal: Ref<number>
   rearrangeClearSignal: Ref<number>
@@ -115,11 +110,11 @@ export function useOrchestratorActions(deps: OrchestratorDeps) {
     annotations, pendingAnnotation, settings,
     isActive, isToolbarHiding, isToolbarHidden,
     isDesignMode, blankCanvas, designPlacements, rearrangeState,
-    wireframePurpose, drawStrokes, drawCanvasRef, currentSessionId,
+    wireframePurpose, currentSessionId,
     endpoint, webhookUrl, copyToClipboard, pathname,
     onAnnotationAdd, onAnnotationDelete, onAnnotationUpdate, onAnnotationsClear,
     onCopy, onSubmit, onCopyRecorded,
-    closeDesignMode, clearStrokes, resetStashes,
+    closeDesignMode, resetStashes,
     designClearSignal, rearrangeClearSignal,
     setMode,
   } = deps
@@ -515,7 +510,7 @@ export function useOrchestratorActions(deps: OrchestratorDeps) {
   function clearAll() {
     const count = annotations.value.length
     const hasDesign = designPlacements.value.length > 0 || !!rearrangeState.value
-    if (count === 0 && drawStrokes.value.length === 0 && !hasDesign) return
+    if (count === 0 && !hasDesign) return
 
     onAnnotationsClear?.(annotations.value)
     fireWebhook('annotations.clear', { annotations: annotations.value })
@@ -533,9 +528,6 @@ export function useOrchestratorActions(deps: OrchestratorDeps) {
 
     isClearing.value = true
     cleared.value = true
-
-    // Clear draw strokes
-    clearStrokes()
 
     // Animate out design placements and rearrange sections, then clear
     if (designPlacements.value.length > 0 || rearrangeState.value) {
@@ -580,108 +572,8 @@ export function useOrchestratorActions(deps: OrchestratorDeps) {
         displayUrl,
         settings.value.outputDetail,
       )
-      if (!output && drawStrokes.value.length === 0 && designPlacements.value.length === 0 && !rearrangeState.value) return
+      if (!output && designPlacements.value.length === 0 && !rearrangeState.value) return
       if (!output) output = `## Page Feedback: ${displayUrl}\n`
-    }
-
-    // Describe draw strokes as text by detecting elements underneath (React lines 2968-3088)
-    if (!wireframeOnly && drawStrokes.value.length > 0) {
-      const linkedDrawingIndices = new Set<number>()
-      for (const a of annotations.value) {
-        if ((a as any).drawingIndex != null) linkedDrawingIndices.add((a as any).drawingIndex)
-      }
-
-      const canvas = drawCanvasRef.value
-      if (canvas) canvas.style.visibility = 'hidden'
-
-      const strokeDescriptions: string[] = []
-      const currentScrollY = typeof window !== 'undefined' ? window.scrollY : 0
-      for (let strokeIdx = 0; strokeIdx < drawStrokes.value.length; strokeIdx++) {
-        if (linkedDrawingIndices.has(strokeIdx)) continue
-        const stroke = drawStrokes.value[strokeIdx]
-        if (stroke.points.length < 2) continue
-
-        const viewportPoints = stroke.fixed
-          ? stroke.points
-          : stroke.points.map(p => ({ x: p.x, y: p.y - currentScrollY }))
-
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-        for (const p of viewportPoints) {
-          minX = Math.min(minX, p.x); minY = Math.min(minY, p.y)
-          maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y)
-        }
-        const bboxW = maxX - minX, bboxH = maxY - minY
-        const bboxDiag = Math.hypot(bboxW, bboxH)
-
-        const start = viewportPoints[0]
-        const end = viewportPoints[viewportPoints.length - 1]
-        const startEndDist = Math.hypot(end.x - start.x, end.y - start.y)
-
-        let gesture: 'circle' | 'box' | 'underline' | 'arrow' | 'drawing'
-        const closedLoop = startEndDist < bboxDiag * 0.35
-        const aspectRatio = bboxW / Math.max(bboxH, 1)
-
-        if (closedLoop && bboxDiag > 20) {
-          const edgeThreshold = Math.max(bboxW, bboxH) * 0.15
-          let edgePoints = 0
-          for (const p of viewportPoints) {
-            const nearLeft = p.x - minX < edgeThreshold
-            const nearRight = maxX - p.x < edgeThreshold
-            const nearTop = p.y - minY < edgeThreshold
-            const nearBottom = maxY - p.y < edgeThreshold
-            if ((nearLeft || nearRight) && (nearTop || nearBottom)) edgePoints++
-          }
-          gesture = edgePoints > viewportPoints.length * 0.15 ? 'box' : 'circle'
-        } else if (aspectRatio > 3 && bboxH < 40) {
-          gesture = 'underline'
-        } else if (startEndDist > bboxDiag * 0.5) {
-          gesture = 'arrow'
-        } else {
-          gesture = 'drawing'
-        }
-
-        const sampleCount = Math.min(10, viewportPoints.length)
-        const step = Math.max(1, Math.floor(viewportPoints.length / sampleCount))
-        const seenElements = new Set<HTMLElement>()
-        const elementNames: string[] = []
-        const samplePoints = [start]
-        for (let i = step; i < viewportPoints.length - 1; i += step) {
-          samplePoints.push(viewportPoints[i])
-        }
-        samplePoints.push(end)
-
-        for (const p of samplePoints) {
-          const el = deepElementFromPoint(p.x, p.y)
-          if (!el || seenElements.has(el)) continue
-          if (closestCrossingShadow(el, '[data-feedback-toolbar]')) continue
-          seenElements.add(el)
-          const { name } = identifyElement(el)
-          if (!elementNames.includes(name)) elementNames.push(name)
-        }
-
-        const region = `${Math.round(minX)},${Math.round(minY)} → ${Math.round(maxX)},${Math.round(maxY)}`
-        let desc: string
-        if ((gesture === 'circle' || gesture === 'box') && elementNames.length > 0) {
-          const verb = gesture === 'box' ? 'Boxed' : 'Circled'
-          desc = `${verb} **${elementNames[0]}**${elementNames.length > 1 ? ` (and ${elementNames.slice(1).join(', ')})` : ''} (region: ${region})`
-        } else if (gesture === 'underline' && elementNames.length > 0) {
-          desc = `Underlined **${elementNames[0]}** (${region})`
-        } else if (gesture === 'arrow' && elementNames.length >= 2) {
-          desc = `Arrow from **${elementNames[0]}** to **${elementNames[elementNames.length - 1]}** (${Math.round(start.x)},${Math.round(start.y)} → ${Math.round(end.x)},${Math.round(end.y)})`
-        } else if (elementNames.length > 0) {
-          desc = `${gesture === 'arrow' ? 'Arrow' : 'Drawing'} near **${elementNames.join('**, **')}** (region: ${region})`
-        } else {
-          desc = `Drawing at ${region}`
-        }
-        strokeDescriptions.push(desc)
-      }
-
-      if (canvas) canvas.style.visibility = ''
-
-      if (strokeDescriptions.length > 0) {
-        output += '\n**Drawings:**\n'
-        strokeDescriptions.forEach((d, i) => { output += `${i + 1}. ${d}\n` })
-      }
     }
 
     // Append design layout section if there are placements

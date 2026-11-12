@@ -8,7 +8,7 @@
  *   - AgentationMarkers       (markers layer)
  *   - AgentationOverlay       (hover/pending/editing overlay + drag-select)
  *   - AgentationDesignLayer   (blank canvas, wireframe, design + rearrange)
- *   - DrawCanvas, MeasurementOverlay (existing)
+ *   - DrawStage + DrawLayersPanel (Draw mode), MeasurementOverlay
  *
  * Originally ported line-by-line from React source: page-toolbar-css/index.tsx.
  */
@@ -19,6 +19,7 @@ import {
   onMounted, onUnmounted, provide, ref, computed, watch,
 } from 'vue'
 import type { Annotation } from '../types'
+import { syncAnnotation } from '../utils/sync'
 import type { AgentationInspector } from '../extension-api'
 import { AGENTATION_KEY } from '../extension-api'
 import type { VueComponentMode } from '../utils/generate-output'
@@ -37,7 +38,10 @@ import { useServerSync } from '../composables/use-server-sync'
 import { useKeyboardShortcuts } from '../composables/use-keyboard-shortcuts'
 import { useHoverPassthrough } from '../composables/use-hover-passthrough'
 import { useDesignMode } from '../composables/use-design-mode'
-import { useDrawMode } from '../composables/use-draw-mode'
+import { useDrawSession, provideDrawSession } from '../composables/draw/use-draw-session'
+import { exportDrawing, type DrawingExport } from '../composables/draw/use-draw-export'
+import { useDrawKeys } from '../composables/draw/use-draw-keys'
+import type { DrawTool, DrawStyle } from '../composables/draw/types'
 import { useScrollTracking } from '../composables/use-scroll-tracking'
 import { useCursorOverride } from '../composables/use-cursor-override'
 import { useOrchestratorActions, isValidUrl } from '../composables/use-orchestrator-actions'
@@ -79,7 +83,8 @@ import { useDesignRearrangeCoordinator } from '../composables/agentation/use-des
 import AgentationToolbar from './AgentationToolbar.vue'
 import AgentationProdToolbar from './AgentationProdToolbar.vue'
 import DesignPalette from './DesignPalette.vue'
-import DrawCanvas from './DrawCanvas.vue'
+import DrawStage from './draw/DrawStage.vue'
+import DrawLayersPanel from './draw/DrawLayersPanel.vue'
 import MeasurementOverlay from '../measurement/components/MeasurementOverlay.vue'
 import AgentationMarkers from './agentation/AgentationMarkers.vue'
 import AgentationOverlay from './agentation/AgentationOverlay.vue'
@@ -224,7 +229,10 @@ const drag = useToolbarDrag({
   },
 })
 const design = useDesignMode({ pathname, isActive })
-const draw = useDrawMode()
+const draw = useDrawSession()
+provideDrawSession(draw)
+/** "Feedback on": hover highlights and click-to-annotate. Off leaves the prototype usable with the toolbar open. */
+const feedbackEnabled = ref(true)
 const annotationHistory = useAnnotationHistory()
 
 const isMeasurementMode = computed(() => mode.value === 'measurement')
@@ -268,7 +276,7 @@ function attempt(action: () => void): boolean {
 useEventIsolation({
   isActive,
   isDesignMode: design.isDesignMode,
-  isDrawMode: draw.isDrawMode,
+  isDrawMode: draw.active,
   isMeasurementMode,
 })
 const measurementMode = useMeasurementMode({
@@ -291,7 +299,7 @@ function toggleInspectMode() {
     // panel popover + composer so the handoff button doesn't stay highlighted
     // and the composer state doesn't reopen on a later mode flip.
     if (design.isDesignMode.value) design.closeDesignMode()
-    if (draw.isDrawMode.value) draw.isDrawMode.value = false
+    draw.exit()
     if (isMeasurementMode.value) { measurementMode.setToolMode('select'); setMode('annotate') }
     if (isHandoffMode.value) { handoff.closeComposer(); popovers.showHandoff.value = false }
     if (actions.showSettings.value) actions.showSettings.value = false
@@ -354,7 +362,7 @@ function toggleHandoffMode() {
   }
   // Exit other exclusive modes before entering handoff
   if (design.isDesignMode.value) design.closeDesignMode()
-  if (draw.isDrawMode.value) draw.isDrawMode.value = false
+  draw.exit()
   if (isMeasurementMode.value) { measurementMode.setToolMode('select') }
   if (isInspectModeActive.value) { resetInspectState() }
   if (actions.showSettings.value) actions.showSettings.value = false
@@ -601,7 +609,7 @@ const serverSync = useServerSync({
   },
 })
 
-useCursorOverride(isActive)
+useCursorOverride(computed(() => isActive.value && feedbackEnabled.value && !draw.active.value))
 
 useRearrangeDomTransforms({
   rearrangeState: design.rearrangeState,
@@ -633,8 +641,6 @@ const actions = useOrchestratorActions({
   designPlacements: design.designPlacements,
   rearrangeState: design.rearrangeState,
   wireframePurpose: design.wireframePurpose,
-  drawStrokes: draw.drawStrokes,
-  drawCanvasRef: draw.drawCanvasRef,
   currentSessionId: serverSync.currentSessionId,
   endpoint: props.endpoint,
   webhookUrl: props.webhookUrl,
@@ -663,7 +669,6 @@ const actions = useOrchestratorActions({
   onSubmit: (output, list) => emit('submit', output, list),
   onCopyRecorded: () => {},
   closeDesignMode: design.closeDesignMode,
-  clearStrokes: draw.clearStrokes,
   resetStashes: design.resetStashes,
   designClearSignal: design.designClearSignal,
   rearrangeClearSignal: design.rearrangeClearSignal,
@@ -712,7 +717,7 @@ function toggleMeasurementMode() {
     setMode('annotate')
   } else {
     if (design.isDesignMode.value) design.closeDesignMode()
-    if (draw.isDrawMode.value) draw.isDrawMode.value = false
+    draw.exit()
     if (isHandoffMode.value) { handoff.closeComposer(); popovers.showHandoff.value = false }
     if (isInspectModeActive.value) { resetInspectState() }
     if (actions.showSettings.value) actions.showSettings.value = false
@@ -759,7 +764,8 @@ watch(measurementOverlayRef, (el) => {
 const popovers = useToolbarPopovers({
   showSettings: actions.showSettings,
   closeDesignMode: () => { if (design.isDesignMode.value) design.closeDesignMode() },
-  closeDrawMode: () => { if (draw.isDrawMode.value) draw.isDrawMode.value = false },
+  // Draw mode is left explicitly (leave confirm), never as a side effect of opening a popover.
+  closeDrawMode: () => {},
   exitMeasurementIfActive,
 })
 
@@ -818,7 +824,10 @@ onMounted(() => {
 
 // Reset state when deactivating
 watch(isActive, (active) => {
+  // Every open starts with Feedback on.
+  if (active) feedbackEnabled.value = true
   if (!active) {
+    drawConfirm.value = null
     pendingAnnotation.value = null
     actions.editingAnnotation.value = null
     actions.editingTargetElement.value = null
@@ -849,7 +858,7 @@ watch(isActive, (active) => {
     // closing design mode hides it. Also clears draw + measurement which
     // share the toolbar's exclusive-mode lane.
     if (design.isDesignMode.value) design.closeDesignMode()
-    if (draw.isDrawMode.value) draw.isDrawMode.value = false
+    draw.exit()
     if (isMeasurementMode.value) measurementMode.setToolMode('select')
   }
 })
@@ -896,13 +905,15 @@ watch(
 // (use-inspect-mode.ts onClick) before they reach the disabled native button.
 const isElementTargetingMode = computed(() => {
   if (mode.value === 'handoff' && props.handoffReadOnly) return false
+  if (!feedbackEnabled.value || draw.active.value) return false
   return mode.value === 'annotate' || mode.value === 'handoff' || mode.value === 'inspect'
 })
 
 // Hover pass-through + hold-P peek — lets hover-only UI (tooltips) open under the shield.
 // Registered before the Esc panel listener below so a frozen hover consumes Esc first.
 const hoverPassthrough = useHoverPassthrough({
-  isActive,
+  // Off in Draw mode: P picks the pen there, and the page is a screenshot.
+  isActive: computed(() => isActive.value && !draw.active.value),
   isTargeting: isElementTargetingMode,
   onTap: toggleFreeze,
 })
@@ -923,6 +934,18 @@ onUnmounted(() => {
     document.body.removeAttribute('data-agentation-theme')
     document.body.removeAttribute('data-agentation-targeting')
   }
+})
+
+// ─── Draw mode keyboard ──────────────────────────────────────────────────────
+// Window capture, registered before the Esc panel listener so Draw mode owns
+// every key while it is on.
+useDrawKeys(draw, {
+  leaveTo: leaveDrawTo,
+  send: () => { void sendDrawing() },
+  toggleToolbar: collapseFromDraw,
+  escapeEmpty: () => leaveDrawTo('feedback'),
+  isToolbarPopoverOpen: isAnyToolbarPopoverOpen,
+  closeToolbarPopover: closeToolbarPopovers,
 })
 
 // ─── Escape closes any open toolbar panel ────────────────────────────────────
@@ -967,7 +990,8 @@ const hasValidWebhookComputed = computed(() =>
 
 useKeyboardShortcuts({
   isActive,
-  isDrawMode: draw.isDrawMode,
+  isDrawActive: draw.active,
+  feedbackEnabled,
   isDesignMode: design.isDesignMode,
   showSettings: actions.showSettings,
   pendingAnnotation,
@@ -985,12 +1009,11 @@ useKeyboardShortcuts({
     if (val) { if (mode.value === 'idle') setMode('annotate') }
     else actions.deactivate()
   },
-  setIsDrawMode: (val: boolean) => { draw.isDrawMode.value = val },
-  // Same functions the toolbar's Layout/Draw buttons call — comprehensive
-  // exclusivity (closes every other mode/popover) instead of the partial
-  // set the "L"/"B" shortcuts used to hand-roll.
+  // Same functions the toolbar buttons call — comprehensive exclusivity
+  // (closes every other mode/popover) instead of hand-rolled subsets.
   toggleDesignMode: handleToolbarToggleDesignMode,
-  toggleDrawMode: handleToolbarToggleDrawMode,
+  enterDraw: (tool: DrawTool) => { void enterDraw(tool) },
+  toggleFeedback,
   closeDesignMode: design.closeDesignMode,
   clearActiveDesignComponent: () => { design.activeDesignComponent.value = null },
   setShowSettings: (val: boolean) => { actions.showSettings.value = val },
@@ -1002,7 +1025,7 @@ useKeyboardShortcuts({
   toggleFreeze,
   toggleMarkers: () => { showMarkers.value = !showMarkers.value },
   copyOutput: actions.copyOutput,
-  clearAll: actions.clearAll,
+  clearAll: () => { if (confirmDestructive('Clear all annotations on this page? This cannot be undone.')) actions.clearAll() },
   sendToWebhook: actions.sendToWebhook,
   cancelAnnotation: actions.cancelAnnotation,
   toggleInspect: guardedToggleInspect,
@@ -1085,7 +1108,8 @@ const {
     // the prod pill intentionally omits from its button row.
     props.toolbarVariant !== 'prod' &&
     !design.isDesignMode.value &&
-    !draw.isDrawMode.value &&
+    feedbackEnabled.value &&
+    !draw.active.value &&
     !isMeasurementMode.value &&
     !isInspectModeActive.value &&
     !(props.handoffReadOnly && isHandoffMode.value) &&
@@ -1278,12 +1302,222 @@ function handleToolbarToggleDesignMode() {
   design.toggleDesignMode()
 }
 
-function handleToolbarToggleDrawMode() {
+// ─── Feedback on/off ─────────────────────────────────────────────────────────
+
+/**
+ * F / 💬. Off leaves the toolbar open with the prototype usable: no hover,
+ * no click-to-annotate, no targeting modes, and the Edit panel closes (Edit
+ * needs Feedback). In Draw mode it leaves Draw mode to Feedback instead.
+ */
+function toggleFeedback() {
+  if (draw.active.value) return leaveDrawTo('feedback')
   if (pendingBlocksAction()) return
+  if (feedbackEnabled.value) {
+    popovers.closeOtherPopovers()
+    exitHandoffAndInspect()
+    clearPendingMultiSelect()
+    pendingMultiSelectCount.value = 0
+    feedbackEnabled.value = false
+    return
+  }
+  feedbackEnabled.value = true
+  if (mode.value === 'idle') setMode('annotate')
+}
+
+// ─── Draw mode ───────────────────────────────────────────────────────────────
+
+/** Leave confirm / discard confirm shown in the toolbar panel (phase 6 UI). */
+type DrawConfirm = { kind: 'leave'; after: () => void } | { kind: 'discard' }
+const drawConfirm = ref<DrawConfirm | null>(null)
+
+/**
+ * Draw, a shape, Text, D/R/O/L/A/T: enter Draw mode with that tool, or just
+ * pick the tool when already in Draw mode. Closes every other mode, popover
+ * and the Edit panel first; the capture happens before the page docks.
+ */
+async function enterDraw(tool: DrawTool) {
+  if (draw.active.value) {
+    draw.tools.commit()
+    draw.setTool(tool)
+    return
+  }
+  if (draw.capturing.value || pendingBlocksAction()) return
   popovers.closeOtherPopovers('draw')
   exitHandoffAndInspect()
-  draw.isDrawMode.value = !draw.isDrawMode.value
+  clearPendingMultiSelect()
+  pendingMultiSelectCount.value = 0
+  hoverInfo.value = null
+  await draw.enter(tool)
 }
+
+/** Leave Draw mode, asking first when the drawing has marks. */
+function requestLeaveDraw(after: () => void) {
+  if (!draw.active.value) return after()
+  if (draw.hasMarks.value) {
+    toolbarRef.value?.closeMenus?.()
+    actions.showSettings.value = false
+    drawConfirm.value = { kind: 'leave', after }
+    return
+  }
+  draw.exit()
+  after()
+}
+
+function leaveDrawTo(target: 'feedback' | 'edit') {
+  requestLeaveDraw(() => {
+    feedbackEnabled.value = true
+    if (mode.value === 'idle') setMode('annotate')
+    if (target === 'edit' && !popovers.showInspect.value) guardedToggleInspect()
+  })
+}
+
+/** Shift+Option+A / ✕ while in Draw mode: confirm if there are marks, then collapse. */
+function collapseFromDraw() {
+  requestLeaveDraw(() => actions.deactivate())
+}
+
+function handleDrawDiscard() {
+  if (!draw.hasMarks.value) return
+  toolbarRef.value?.closeMenus?.()
+  actions.showSettings.value = false
+  drawConfirm.value = { kind: 'discard' }
+}
+
+/** Colour, fill, thickness, font size from the toolbar. Applies to the selection and the next mark. */
+function handleDrawStyle(patch: Partial<DrawStyle>) {
+  draw.scene.applyStyle(patch)
+}
+
+/**
+ * Send or copy the drawing on its own (phase 6). Draw mode stays open; the
+ * drawing is kept or cleared per settings.
+ */
+let drawSending = false
+async function sendDrawing(how: 'send' | 'copy' = drawSendTarget.value, opts: { leaving?: boolean } = {}): Promise<boolean> {
+  if (!draw.active.value || draw.capturing.value || drawSending) return false
+  drawSending = true
+  try {
+    const out = await exportDrawing(draw)
+    const ok = how === 'copy' ? await copyDrawing(out) : await submitDrawing(out)
+    if (ok && !opts.leaving && settings.value.drawAfterSend !== 'keep') await draw.refresh()
+    return ok
+  } catch (error) {
+    console.warn('[Agentation] Drawing export failed:', error)
+    if (how === 'send') flashSendState('failed')
+    return false
+  } finally {
+    drawSending = false
+  }
+}
+
+function flashSendState(state: 'sent' | 'failed') {
+  actions.sendState.value = state
+  setTimeout(() => { actions.sendState.value = 'idle' }, 2500)
+}
+
+/** PNG and the list of marks on the clipboard (text only where images aren't allowed). */
+async function copyDrawing(out: DrawingExport): Promise<boolean> {
+  if (props.copyToClipboard !== false) {
+    try {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          'image/png': out.blob,
+          'text/plain': new Blob([out.markdown], { type: 'text/plain' }),
+        }),
+      ])
+    } catch {
+      try { await navigator.clipboard.writeText(out.markdown) } catch { /* clipboard blocked */ }
+    }
+  }
+  emit('copy', out.markdown)
+  actions.copied.value = true
+  setTimeout(() => { actions.copied.value = false }, 2000)
+  return true
+}
+
+/** Send to the connected MCP server and/or webhook. */
+async function submitDrawing(out: DrawingExport): Promise<boolean> {
+  actions.sendState.value = 'sending'
+  const annotation: Annotation = {
+    id: `drawing-${Date.now()}`,
+    x: 0,
+    y: 0,
+    comment: out.markdown,
+    element: 'Drawing',
+    elementPath: '',
+    timestamp: Date.now(),
+    boundingBox: { x: 0, y: 0, width: out.width, height: out.height },
+    isFixed: true,
+    screenshot: out.png,
+    screenshotMime: 'image/png',
+  }
+  emit('submit', out.markdown, [annotation])
+  const tasks: Promise<boolean>[] = []
+  if (props.endpoint && serverSync.currentSessionId.value) {
+    tasks.push(syncAnnotation(props.endpoint, serverSync.currentSessionId.value, annotation).then(() => true, () => false))
+  }
+  if (hasValidWebhookComputed.value) {
+    tasks.push(actions.fireWebhook('drawing.submit', { output: out.markdown, image: out.png, marks: out.marks }, true))
+  }
+  const results = await Promise.all(tasks)
+  const ok = results.length > 0 && results.some(Boolean)
+  flashSendState(ok ? 'sent' : 'failed')
+  return ok
+}
+
+/** Resolve the leave/discard confirm. */
+async function resolveDrawConfirm(choice: 'keep' | 'discard' | 'send') {
+  const c = drawConfirm.value
+  if (!c) return
+  if (choice === 'keep') { drawConfirm.value = null; return }
+  if (c.kind === 'discard') {
+    drawConfirm.value = null
+    draw.clearDrawing()
+    return
+  }
+  if (choice === 'send') {
+    const ok = await sendDrawing(drawSendTarget.value, { leaving: true })
+    if (!ok) return
+  }
+  drawConfirm.value = null
+  draw.exit()
+  c.after()
+}
+
+/** Main action of the Send/Copy split button: send when a webhook/MCP is connected, otherwise copy. */
+const drawSendTarget = computed<'send' | 'copy'>(() => (hasValidWebhookComputed.value || !!props.endpoint ? 'send' : 'copy'))
+
+/** What the toolbar needs to render the Draw controls. */
+const drawToolbarState = computed(() => ({
+  active: draw.active.value,
+  capturing: draw.capturing.value,
+  tool: draw.tool.value,
+  lastShape: draw.lastShape.value,
+  style: draw.style.value,
+  selectedTypes: [...new Set(draw.scene.selectedLayers.value.map(l => l.type))],
+  canUndo: draw.scene.history.canUndo.value,
+  canRedo: draw.scene.history.canRedo.value,
+  hasMarks: draw.hasMarks.value,
+}))
+
+const toolbarRef = ref<{ hasOpenMenu?: () => boolean; closeMenus?: () => void } | null>(null)
+
+function isAnyToolbarPopoverOpen(): boolean {
+  return !!drawConfirm.value || !!toolbarRef.value?.hasOpenMenu?.() || actions.showSettings.value
+}
+
+function closeToolbarPopovers() {
+  drawConfirm.value = null
+  toolbarRef.value?.closeMenus?.()
+  closeAnyOpenPanel()
+}
+
+/** Toolbar height + 16px stays clear below the fitted screenshot. */
+function measureDrawGutter() {
+  const el = typeof document !== 'undefined' ? document.querySelector('[data-agentation-toolbar]') as HTMLElement | null : null
+  draw.view.bottomGutter.value = (el?.getBoundingClientRect().height ?? 44) + 16
+}
+watch(() => draw.active.value, (on) => { if (on) measureDrawGutter() })
 
 /**
  * Popover toggles routed through the pending guard. Opening any of these
@@ -1294,7 +1528,6 @@ function handleToolbarToggleDrawMode() {
 function guardedToggleSettings() { attempt(popovers.toggleSettings) }
 function guardedToggleHistory()  { attempt(popovers.toggleHistory) }
 function guardedToggleHandoff()  { attempt(popovers.toggleHandoff) }
-function guardedToggleMore()     { attempt(popovers.toggleMore) }
 // Exiting Edit mode (panel already open) is an exit, not a mode switch: close
 // the panel and dismiss the comment popup that came with the selection, the
 // same way Shift+Option+A does — no shake. Entering stays guarded, and is exclusive with
@@ -1472,13 +1705,18 @@ defineExpose({
       <!-- Dev toolbar pill — full feature set -->
       <AgentationToolbar
         v-else
+        ref="toolbarRef"
         :is-active="isActive"
         :annotations="annotations"
         :feedback-mode="props.feedbackMode"
         :is-frozen="isFrozen"
         :show-markers="showMarkers"
         :is-design-mode="design.isDesignMode.value"
-        :is-draw-mode="draw.isDrawMode.value"
+        :feedback-enabled="feedbackEnabled"
+        :draw="drawToolbarState"
+        :send-target="drawSendTarget"
+        :draw-confirm="drawConfirm ? { kind: drawConfirm.kind, layers: draw.markCount.value } : null"
+        @draw-confirm="(choice: 'keep' | 'discard' | 'send') => resolveDrawConfirm(choice)"
         :show-settings="actions.showSettings.value"
         :is-dark-mode="isDarkMode"
         :toolbar-position="drag.toolbarPosition.value"
@@ -1495,15 +1733,21 @@ defineExpose({
         @toggle-freeze="toggleFreeze"
         @toggle-markers="showMarkers = !showMarkers"
         @toggle-design-mode="handleToolbarToggleDesignMode"
-        @toggle-draw-mode="handleToolbarToggleDrawMode"
+        @toggle-feedback="toggleFeedback"
+        @draw-enter="(tool: DrawTool) => enterDraw(tool)"
+        @draw-style="handleDrawStyle"
+        @draw-undo="draw.scene.undo()"
+        @draw-redo="draw.scene.redo()"
+        @draw-discard="handleDrawDiscard"
+        @leave-draw="leaveDrawTo"
         @toggle-settings="guardedToggleSettings"
         :show-inspect="popovers.showInspect.value"
         :inspected-element="inspectedElement"
         @toggle-inspect="guardedToggleInspect"
-        @copy="actions.copyOutput"
-        @send="actions.sendToWebhook"
+        @copy="draw.active.value ? sendDrawing('copy') : actions.copyOutput()"
+        @send="draw.active.value ? sendDrawing('send') : actions.sendToWebhook()"
         @clear="() => { if (confirmDestructive('Clear all annotations on this page? This cannot be undone.')) actions.clearAll() }"
-        @close="actions.deactivate"
+        @close="draw.active.value ? collapseFromDraw() : actions.deactivate()"
         @drag-start="(e: MouseEvent | TouchEvent) => drag.handleToolbarMouseDown(e as MouseEvent)"
         @settings-change="updateSettings"
         @toggle-theme="isDarkMode = !isDarkMode"
@@ -1513,7 +1757,6 @@ defineExpose({
         :design-placement-count="design.designPlacements.value.length"
         :rearrange-section-count="design.rearrangeState.value?.sections?.length ?? 0"
         :blank-canvas="design.blankCanvas.value"
-        :draw-stroke-count="draw.drawStrokes.value.length"
         :version="VERSION"
         :needs-copy-attention="needsCopyAttention"
         :is-measurement-mode="isMeasurementMode"
@@ -1527,11 +1770,9 @@ defineExpose({
         @toggle-handoff-mode="toggleHandoffMode"
         @toggle-handoff="guardedToggleHandoff"
         :show-history="popovers.showHistory.value"
-        :show-more="popovers.showMore.value"
         :show-measure-shortcuts="popovers.showMeasureShortcuts.value"
         :show-palette="design.isDesignMode.value && isActive"
         @toggle-history="guardedToggleHistory"
-        @toggle-more="guardedToggleMore"
         @toggle-measure-shortcuts="guardedToggleMeasureShortcuts"
         :annotation-history="annotationHistory.history.value"
         :annotation-count="annotations.length"
@@ -1726,17 +1967,9 @@ defineExpose({
         @guide-pointerup="measurementMode.handleGuidePointerUp"
       />
 
-      <!-- Draw canvas -->
-      <DrawCanvas
-        v-if="isActive"
-        :is-draw-mode="draw.isDrawMode.value"
-        :stroke-color="accentColor.srgb"
-        :canvas-ref="draw.drawCanvasRef"
-        :on-stroke-start="draw.startStroke"
-        :on-stroke-continue="draw.continueStroke"
-        :on-stroke-end="draw.endStroke"
-        :on-redraw="draw.redrawCanvas"
-      />
+      <!-- Draw mode: frozen screenshot stage + layers panel -->
+      <DrawStage v-if="draw.active.value" />
+      <DrawLayersPanel />
 
       <!-- Dev context menu for source actions — hidden in feedback mode -->
       <AgentationContextMenu
