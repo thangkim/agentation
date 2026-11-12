@@ -113,7 +113,17 @@ async function toggleSite(tab, u) {
   await chrome.storage.local.set({ [ENABLED_KEY]: true })
   await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['site-bridge.js'] })
   await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['page.js'], world: 'MAIN' })
+  await injectFrameAgents(tab.id)
   await showTabState(tab.id, tab.url)
+}
+
+// A registered content script only reaches frames created after registration, so the sandboxed iframes already on
+// the page the user just enabled would stay a single opaque element until a reload. frame-agent.js is a no-op in the
+// top frame and guards against running twice, so injecting it into every existing frame is safe.
+async function injectFrameAgents(tabId) {
+  try {
+    await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ['frame-agent.js'] })
+  } catch {}
 }
 
 chrome.action.onClicked.addListener(async (tab) => {
