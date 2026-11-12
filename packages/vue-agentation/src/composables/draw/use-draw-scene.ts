@@ -24,8 +24,12 @@ export type DrawScene = ReturnType<typeof useDrawScene>
 type RecordOpt = { record?: boolean }
 
 /** Fields a caller supplies to create a layer; the rest get defaults. */
-export type NewLayer = Omit<DrawLayer, 'id' | 'name' | 'rotation' | 'visible' | 'locked' | 'style'> &
-  Partial<Pick<DrawLayer, 'name' | 'rotation' | 'visible' | 'locked' | 'style'>>
+type Defaulted = 'id' | 'name' | 'rotation' | 'visible' | 'locked' | 'style'
+export type NewLayer = DrawLayer extends infer L
+  ? L extends DrawLayer
+    ? Omit<L, Defaulted> & Partial<Pick<L, 'name' | 'rotation' | 'visible' | 'locked' | 'style'>>
+    : never
+  : never
 
 let idCounter = 0
 function newId(): string {
