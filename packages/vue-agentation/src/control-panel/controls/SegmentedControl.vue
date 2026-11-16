@@ -6,13 +6,8 @@
 import { ref, watch, onMounted, nextTick } from 'vue'
 import { Motion } from 'motion-v'
 
-interface SegmentedOption<V extends string> {
-  value: V
-  label: string
-}
-
 const props = defineProps<{
-  options: SegmentedOption<T>[]
+  options: { value: T; label: string }[]
   modelValue: T
 }>()
 
