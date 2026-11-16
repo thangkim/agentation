@@ -14,6 +14,12 @@
 // containers keep their offsets through modern-screenshot's
 // restoreScrollPosition feature.
 //
+// Cost grows with the number of elements cloned (style copy plus the SVG
+// layout), and it all runs on the main thread: a 16k-element page blocks the
+// page for seconds. Big pages are therefore captured with their off-screen
+// parts emptied (see cullOffscreen); localStorage 'agentation-draw-cull' = 'off'
+// turns that off.
+//
 // modern-screenshot is an optional dependency. If it is missing or throws,
 // Draw mode still opens on a plain light-grey canvas.
 //
@@ -88,6 +94,56 @@ async function fetchExternal(url: string): Promise<string | false> {
   }
 }
 
+/** Pages with fewer elements than this are captured whole. */
+const CULL_MIN_ELEMENTS = 2500
+/** An element this far outside the viewport (px) still counts as on screen: shadows, outlines, offset pseudo-elements. */
+const CULL_MARGIN = 200
+/** Boxes that keep their size once their children are dropped (the clone inlines the used width and height). */
+const CULLABLE_DISPLAY = new Set([
+  'block', 'flex', 'grid', 'flow-root', 'list-item', 'inline-block', 'inline-flex', 'inline-grid',
+  'table', 'table-row', 'table-row-group', 'table-cell',
+])
+
+/**
+ * Elements whose whole subtree lies outside the viewport. The capture keeps each
+ * as an empty box (its size is inlined with the rest of its style) and skips
+ * everything inside, so the layout around it does not move. Null for small pages.
+ */
+export function cullOffscreen(root: Element, vw: number, vh: number): Set<Element> | null {
+  try {
+    if (localStorage.getItem('agentation-draw-cull') === 'off') return null
+  } catch {
+    // storage disabled: cull as usual
+  }
+  const all = root.querySelectorAll('*')
+  if (all.length < CULL_MIN_ELEMENTS) return null
+
+  // Reverse document order visits every descendant before its ancestor, so an
+  // element on screen marks its whole ancestor chain.
+  const onScreen = new Set<Element>()
+  for (let i = all.length - 1; i >= 0; i--) {
+    const el = all[i]
+    if (!onScreen.has(el)) {
+      const r = el.getBoundingClientRect()
+      const outside = r.bottom < -CULL_MARGIN || r.top > vh + CULL_MARGIN || r.right < -CULL_MARGIN || r.left > vw + CULL_MARGIN
+      if (!outside || el.shadowRoot) onScreen.add(el)
+    }
+    if (onScreen.has(el) && el.parentElement) onScreen.add(el.parentElement)
+  }
+
+  const hollow = new Set<Element>()
+  const stack: Element[] = [root]
+  while (stack.length) {
+    const parent = stack.pop()!
+    for (const child of Array.from(parent.children)) {
+      if (onScreen.has(child)) stack.push(child)
+      else if (child.firstChild && CULLABLE_DISPLAY.has(getComputedStyle(child).display)) hollow.add(child)
+      else stack.push(child)
+    }
+  }
+  return hollow.size ? hollow : null
+}
+
 async function renderViewport(mod: { domToCanvas: DomToCanvas }, width: number, height: number, dpr: number): Promise<HTMLCanvasElement> {
   const root = document.documentElement
   const scrollX = window.scrollX
@@ -99,6 +155,8 @@ async function renderViewport(mod: { domToCanvas: DomToCanvas }, width: number, 
     await Promise.race([document.fonts.ready, new Promise<void>(resolve => setTimeout(resolve, 1500))])
   }
 
+  const hollow = cullOffscreen(root, width, height)
+
   return captureWithVideoFrames(root, {
     width,
     height,
@@ -106,7 +164,9 @@ async function renderViewport(mod: { domToCanvas: DomToCanvas }, width: number, 
     timeout: 8000,
     fetchFn: fetchExternal,
     features: { restoreScrollPosition: true },
-    filter: (node: Node) => !(node instanceof Element && node.hasAttribute('data-agentation-root')),
+    filter: (node: Node) =>
+      !(node instanceof Element && node.hasAttribute('data-agentation-root')) &&
+      !(hollow && node.parentNode && hollow.has(node.parentNode as Element)),
     onCloneNode: (clone: Node) => {
       if (!(clone instanceof HTMLElement)) return
       // restoreScrollPosition translated <body> by the window scroll; undo that and shift with margins instead.
