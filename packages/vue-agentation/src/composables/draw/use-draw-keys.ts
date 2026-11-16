@@ -22,7 +22,7 @@ import { useShortcutBindings, type ShortcutId } from '../use-shortcut-bindings'
 export type DrawKeyCallbacks = {
   /** F or E: leave Draw mode to Feedback or Edit (confirm first when there are marks). */
   leaveTo: (target: 'feedback' | 'edit') => void
-  /** S: copy the drawing. */
+  /** C: copy the drawing. */
   copy: () => void
   /** Shift+Option+A: collapse the toolbar (confirm first when there are marks). */
   toggleToolbar: () => void
@@ -38,7 +38,6 @@ const TOOL_ACTIONS: Partial<Record<ShortcutId, DrawTool>> = {
   select: 'select',
   marquee: 'marquee',
   pen: 'pen',
-  draw: 'pen',
   rect: 'rect',
   ellipse: 'ellipse',
   line: 'line',

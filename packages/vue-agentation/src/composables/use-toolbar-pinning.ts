@@ -49,7 +49,7 @@ export const TOOLBAR_ITEMS: readonly ToolbarItemDef[] = [
   { id: 'draw',            label: 'Draw',             shortcut: 'D',       defaultShown: true },
   { id: 'shapes',          label: 'Shapes',           shortcut: 'R O L A', defaultShown: true, split: true },
   { id: 'text',            label: 'Text',             shortcut: 'T',       defaultShown: true },
-  { id: 'send',            label: 'Copy',             shortcut: 'S',       defaultShown: true },
+  { id: 'send',            label: 'Copy',             shortcut: 'C',       defaultShown: true },
   { id: 'markers',         label: 'Hide markers',     shortcut: 'H',       defaultShown: true },
   { id: 'clear',           label: 'Clear all',        shortcut: 'X',       defaultShown: true },
   { id: 'layout',          label: 'Layout',           shortcut: '⇧L',      defaultShown: false },

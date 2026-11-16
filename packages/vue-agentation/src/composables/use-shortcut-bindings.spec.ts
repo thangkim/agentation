@@ -159,12 +159,12 @@ describe('default bindings', () => {
     }
   })
 
-  it('C draws with the pen and S copies, in the toolbar and in Draw mode', () => {
+  it('C copies and D draws with the pen; S is unbound, in the toolbar and in Draw mode', () => {
     const sc = useShortcutBindings()
     for (const scope of ['toolbar', 'draw'] as const) {
-      expect(sc.actionFor(key('KeyC') as KeyboardEvent, scope)).toBe('draw')
+      expect(sc.actionFor(key('KeyC') as KeyboardEvent, scope)).toBe('copy')
       expect(sc.actionFor(key('KeyD') as KeyboardEvent, scope)).toBe('pen')
-      expect(sc.actionFor(key('KeyS') as KeyboardEvent, scope)).toBe('copy')
+      expect(sc.actionFor(key('KeyS') as KeyboardEvent, scope)).toBeNull()
     }
   })
 })

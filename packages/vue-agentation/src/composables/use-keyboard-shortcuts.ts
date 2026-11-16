@@ -133,7 +133,6 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
   /** Draw actions that enter Draw mode with that tool. */
   const DRAW_ACTIONS: Partial<Record<ShortcutId, DrawTool | DrawShape>> = {
     pen: 'pen',
-    draw: 'pen',
     rect: 'rect',
     ellipse: 'ellipse',
     line: 'line',
