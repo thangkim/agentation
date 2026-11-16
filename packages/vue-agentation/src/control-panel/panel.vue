@@ -5,7 +5,7 @@
 // Output handled by Agentation toolbar
 // =============================================================================
 
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Motion, AnimatePresence } from 'motion-v'
 import CssPropertyEditor from './CssPropertyEditor.vue'
 import { useCssManipulation } from './composables/use-css-manipulation'
@@ -46,8 +46,65 @@ function handlePanelMouseDown(e: MouseEvent) {
 // While the panel is open the page's root gets a left margin the width of the
 // panel, so every part of the page stays visible beside it.
 
-const PANEL_WIDTH = 360
-const { dock, undock } = useDockPage(PANEL_WIDTH)
+const DEFAULT_WIDTH = 360
+const MIN_WIDTH = 280
+const MAX_WIDTH = 640
+const WIDTH_KEY = 'agentation-edit-panel-width'
+
+function clampWidth(value: number): number {
+  const max = Math.min(MAX_WIDTH, Math.round(window.innerWidth * 0.6))
+  return Math.min(Math.max(Math.round(value), MIN_WIDTH), Math.max(MIN_WIDTH, max))
+}
+
+function readStoredWidth(): number {
+  if (typeof window === 'undefined') return DEFAULT_WIDTH
+  try {
+    const stored = Number(window.localStorage.getItem(WIDTH_KEY))
+    return Number.isFinite(stored) && stored > 0 ? clampWidth(stored) : DEFAULT_WIDTH
+  } catch {
+    return DEFAULT_WIDTH
+  }
+}
+
+const panelWidth = ref(readStoredWidth())
+const resizing = ref(false)
+const { dock, undock, setWidth } = useDockPage(panelWidth.value)
+
+function onResizeStart(e: PointerEvent) {
+  if (e.button !== 0) return
+  const handle = e.currentTarget as HTMLElement
+  handle.setPointerCapture(e.pointerId)
+  resizing.value = true
+  e.preventDefault()
+}
+
+function onResizeMove(e: PointerEvent) {
+  if (!resizing.value) return
+  panelWidth.value = clampWidth(e.clientX)
+  setWidth(panelWidth.value)
+}
+
+function onResizeEnd(e: PointerEvent) {
+  if (!resizing.value) return
+  resizing.value = false
+  const handle = e.currentTarget as HTMLElement
+  if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId)
+  try {
+    window.localStorage.setItem(WIDTH_KEY, String(panelWidth.value))
+  } catch {
+    // Storage unavailable: the width still holds for this session.
+  }
+}
+
+function onResizeReset() {
+  panelWidth.value = DEFAULT_WIDTH
+  setWidth(DEFAULT_WIDTH)
+  try {
+    window.localStorage.removeItem(WIDTH_KEY)
+  } catch {
+    // Nothing stored to clear.
+  }
+}
 
 watch(() => props.isOpen, (open) => { open ? dock() : undock() }, { immediate: true })
 
@@ -105,7 +162,8 @@ function handleChange(property: string, value: string) {
     <Motion
       v-if="isOpen"
       tag="div"
-      class="control-panel-root panel"
+      :class="['control-panel-root', 'panel', { 'is-resizing': resizing }]"
+      :style="{ width: `${panelWidth}px` }"
       data-control-panel
       :initial="{ x: -24, opacity: 0 }"
       :animate="{ x: 0, opacity: 1 }"
@@ -182,6 +240,20 @@ function handleChange(property: string, value: string) {
           {{ isMultiSelect ? 'Edit only supports single element selection' : 'Click an element on the page to edit' }}
         </p>
       </div>
+
+      <div
+        class="panel-resize-handle"
+        data-ag-pointer-gestures
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize Edit panel"
+        title="Drag to resize, double-click to reset"
+        @pointerdown="onResizeStart"
+        @pointermove="onResizeMove"
+        @pointerup="onResizeEnd"
+        @pointercancel="onResizeEnd"
+        @dblclick="onResizeReset"
+      />
     </Motion>
   </AnimatePresence>
 </template>
@@ -219,6 +291,39 @@ function handleChange(property: string, value: string) {
   left: 0;
   width: 360px;
   z-index: 2147483000;
+}
+
+.panel.is-resizing {
+  user-select: none;
+}
+
+/* Grab strip on the panel's right edge; straddles the border so it is easy to hit */
+.panel-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -3px;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 1;
+}
+
+.panel-resize-handle::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 1px;
+  background: var(--cp-accent);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.panel-resize-handle:hover::after,
+.is-resizing .panel-resize-handle::after {
+  opacity: 1;
 }
 
 .panel-inner {

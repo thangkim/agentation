@@ -1131,7 +1131,7 @@ const {
   // Note on inspect mode: isInteractive returns false, so handleMouseMove +
   // handleCaptureClick in useOverlayInteraction skip entirely. The dedicated
   // hover preview and click-to-select behaviour is owned by useInspectMode.
-  isBlockingInteractions: () => isActive.value && settings.value.blockInteractions,
+  isBlockingInteractions: () => isActive.value && feedbackEnabled.value && settings.value.blockInteractions,
   hasPopup: () =>
     !isMeasurementMode.value &&
     (!!pendingAnnotation.value || !!actions.editingAnnotation.value || handoff.composerOpen.value),
@@ -1322,19 +1322,41 @@ function toggleFeedback() {
   if (drawOn.value) return leaveDrawTo('feedback')
   // Edit and Feedback are exclusive: F while Edit is open switches to Feedback.
   // Feedback stays on underneath (Edit needs its targeting), so only Edit closes.
-  if (popovers.showInspect.value) return guardedToggleInspect()
+  if (popovers.showInspect.value) {
+    feedbackOffBeforeEdit = false
+    return guardedToggleInspect()
+  }
   if (pendingBlocksAction()) return
   if (feedbackEnabled.value) {
-    popovers.closeOtherPopovers()
-    exitHandoffAndInspect()
-    clearPendingMultiSelect()
-    pendingMultiSelectCount.value = 0
-    feedbackEnabled.value = false
+    turnFeedbackOff()
     return
   }
   feedbackEnabled.value = true
   if (mode.value === 'idle') setMode('annotate')
 }
+
+/** Feedback off hands the page back: no targeting, no click blocking, no freeze. */
+function turnFeedbackOff() {
+  popovers.closeOtherPopovers()
+  exitHandoffAndInspect()
+  clearPendingMultiSelect()
+  pendingMultiSelectCount.value = 0
+  if (isFrozen.value) setFrozen(false)
+  feedbackEnabled.value = false
+}
+
+// Edit switches Feedback on to select elements. When Feedback was off before
+// Edit opened, closing Edit (button, E, Esc) puts it back off; otherwise the
+// click-shield stays and the page is still unusable.
+let feedbackOffBeforeEdit = false
+watch(() => popovers.showInspect.value, (open, wasOpen) => {
+  if (open && !wasOpen) return
+  if (!open && wasOpen && feedbackOffBeforeEdit && isActive.value && feedbackEnabled.value && !drawOn.value) {
+    if (pendingAnnotation.value) actions.cancelAnnotation()
+    turnFeedbackOff()
+  }
+  if (!open) feedbackOffBeforeEdit = false
+})
 
 // ─── Draw mode ───────────────────────────────────────────────────────────────
 
@@ -1594,6 +1616,7 @@ function guardedToggleInspect() {
   // so opening it switches Feedback on instead of leaving the page unselectable.
   attempt(() => {
     exitHandoffAndInspect()
+    feedbackOffBeforeEdit = !feedbackEnabled.value
     feedbackEnabled.value = true
     if (mode.value === 'idle') setMode('annotate')
     popovers.toggleInspect()

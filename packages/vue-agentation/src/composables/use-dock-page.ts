@@ -17,8 +17,9 @@ const DOCK_TRANSITION = 'margin-left 200ms cubic-bezier(0.4, 0, 0.2, 1)'
 
 export type DockPage = ReturnType<typeof useDockPage>
 
-export function useDockPage(width: number) {
+export function useDockPage(initialWidth: number) {
   const docked = ref(false)
+  let width = initialWidth
   let saved: Record<string, string> | null = null
 
   /** Push the page over. `instant` skips the margin transition. */
@@ -29,6 +30,16 @@ export function useDockPage(width: number) {
     root.style.setProperty('transition', opts.instant ? 'none' : DOCK_TRANSITION)
     root.style.setProperty('margin-left', `${width}px`)
     docked.value = true
+  }
+
+  /** Change the docked width. While docked the margin follows at once, so a
+   *  drag-resize never lags behind the panel edge. */
+  function setWidth(next: number): void {
+    width = next
+    if (!docked.value || typeof document === 'undefined') return
+    const root = document.documentElement
+    root.style.setProperty('transition', 'none')
+    root.style.setProperty('margin-left', `${width}px`)
   }
 
   /** Restore the page's own margin and transition. */
@@ -60,5 +71,5 @@ export function useDockPage(width: number) {
 
   onBeforeUnmount(undock)
 
-  return { docked, dock, undock, withPageUndocked }
+  return { docked, dock, undock, setWidth, withPageUndocked }
 }
