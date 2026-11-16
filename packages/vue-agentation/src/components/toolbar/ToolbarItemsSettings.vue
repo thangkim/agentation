@@ -7,6 +7,7 @@
 
 import { ref } from 'vue'
 import { useToolbarPinning, type ToolbarItemId } from '../../composables/use-toolbar-pinning'
+import { useShortcutBindings, type ShortcutId } from '../../composables/use-shortcut-bindings'
 import CheckboxField from '../CheckboxField.vue'
 import { IconGrip } from '../icons/draw-icons'
 
@@ -15,6 +16,30 @@ const emit = defineEmits<{
 }>()
 
 const { orderedItems, isShown, setShown, move } = useToolbarPinning()
+const shortcuts = useShortcutBindings()
+
+// The keys shown beside each item follow Settings → Shortcuts.
+const ITEM_SHORTCUTS: Partial<Record<ToolbarItemId, { ids: ShortcutId[]; joiner: string }>> = {
+  feedback: { ids: ['feedback'], joiner: '' },
+  edit: { ids: ['edit'], joiner: '' },
+  draw: { ids: ['pen'], joiner: '' },
+  shapes: { ids: ['rect', 'ellipse', 'line', 'arrow'], joiner: ' ' },
+  text: { ids: ['text'], joiner: '' },
+  send: { ids: ['send', 'copy'], joiner: ' / ' },
+  markers: { ids: ['markers'], joiner: '' },
+  clear: { ids: ['clear'], joiner: '' },
+  layout: { ids: ['layout'], joiner: '' },
+  freeze: { ids: ['pause'], joiner: '' },
+  measure: { ids: ['measure'], joiner: '' },
+  handoff: { ids: ['handoff'], joiner: '' },
+  'inspect-element': { ids: ['inspect-element'], joiner: '' },
+}
+
+function itemShortcut(id: ToolbarItemId): string {
+  const entry = ITEM_SHORTCUTS[id]
+  if (!entry) return ''
+  return entry.ids.map((s) => shortcuts.label(s)).filter(Boolean).join(entry.joiner)
+}
 
 // Reorder by pointer: the grip captures the pointer and the row moves to the
 // slot under it as it travels. Rows share one height, so the slot is a division.
@@ -89,7 +114,7 @@ function onGripKey(e: KeyboardEvent, id: ToolbarItemId, index: number) {
           :checked="isShown(item.id)"
           @change="(checked: boolean) => setShown(item.id, checked)"
         />
-        <span v-if="item.shortcut" class="toolbar-items-key">{{ item.shortcut }}</span>
+        <span v-if="itemShortcut(item.id)" class="toolbar-items-key">{{ itemShortcut(item.id) }}</span>
       </li>
     </ul>
 

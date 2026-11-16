@@ -51,6 +51,12 @@ export const IconText = icon('IconText', () => [
   h('path', { d: 'M9.75 18H14.25', ...stroke }),
 ])
 
+export const IconLayers = icon('IconLayers', () => [
+  h('path', { d: 'M12 5L19 8.75L12 12.5L5 8.75L12 5Z', ...stroke }),
+  h('path', { d: 'M5 12.25L12 16L19 12.25', ...stroke }),
+  h('path', { d: 'M5 15.75L12 19.5L19 15.75', ...stroke }),
+])
+
 export const IconUndo = icon('IconUndo', () => [
   h('path', { d: 'M9.25 6.5L5.5 10.25L9.25 14', ...stroke }),
   h('path', { d: 'M5.5 10.25H14.25C16.6 10.25 18.5 12.15 18.5 14.5C18.5 16.85 16.6 18.75 14.25 18.75H11.5', ...stroke }),

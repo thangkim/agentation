@@ -78,6 +78,7 @@ export function useEventIsolation(_options: {
     if (!el) return false
     return !!(
       closestCrossingShadow(el, '[data-agentation-draw-stage]') ||
+      closestCrossingShadow(el, '[data-agentation-draw-arm]') ||
       closestCrossingShadow(el, '[data-agentation-draw-panel]')
     )
   }

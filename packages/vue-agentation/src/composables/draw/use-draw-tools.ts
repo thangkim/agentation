@@ -96,7 +96,6 @@ type Gesture =
   | { kind: 'resize'; handle: ResizeHandle; layer0: DrawLayer; recorded: boolean }
   | { kind: 'rotate'; layer0: DrawLayer; startAngle: number; recorded: boolean }
   | { kind: 'band'; start: Point; base: string[]; additive: boolean }
-  | { kind: 'area' }
   | { kind: 'lift'; start: Point; down: PointerEvent; started: boolean; latest: Point; latestEvent: PointerEvent; cancelled: boolean }
   | { kind: 'shape'; type: DrawShape; start: Point; layerId: string | null }
   | { kind: 'pen'; raw: Point[]; layerId: string | null }
@@ -159,25 +158,17 @@ export function useDrawTools(core: DrawCore) {
     }
   })
 
-  /** Topmost selectable layer under `p`. */
+  /**
+   * Topmost selectable mark under `p`. Image layers (the screenshot, pasted or
+   * lifted pixels) are never picked from the stage: Select reaches an image
+   * only through a pixel selection (the Marquee tool), via the lift below, or
+   * through the layers panel.
+   */
   function layerAt(p: Point): DrawLayer | null {
     const layers = scene.layers.value
     for (let i = layers.length - 1; i >= 1; i--) {
       const layer = layers[i]
-      if (scene.isEditable(layer) && hitLayer(layer, p, tol())) return layer
-    }
-    return null
-  }
-
-  /**
-   * Topmost visible, unrotated image layer under `p`, the screenshot included.
-   * Dragging over it with Select selects an area of its pixels (the marquee).
-   */
-  function imageAt(p: Point): DrawLayer | null {
-    const layers = scene.layers.value
-    for (let i = layers.length - 1; i >= 0; i--) {
-      const l = layers[i]
-      if (l.type === 'image' && l.visible && !l.rotation && pointInRotatedBox(p, l, 0, 0)) return l
+      if (layer.type !== 'image' && scene.isEditable(layer) && hitLayer(layer, p, tol())) return layer
     }
     return null
   }
@@ -344,15 +335,6 @@ export function useDrawTools(core: DrawCore) {
       startMove(p, null)
       return
     }
-    // Plain drag on an image (the screenshot, or a pasted one): select an area of its
-    // pixels, like the Marquee tool. Shift+drag still band-selects layers.
-    const area = core.handlerFor('marquee')
-    if (!e.shiftKey && area && imageAt(p)) {
-      scene.clearSelection()
-      area.onPointerDown?.(e, p)
-      setGesture({ kind: 'area' })
-      return
-    }
     const base = e.shiftKey ? scene.selection.value.slice() : []
     if (!e.shiftKey) {
       scene.clearSelection()
@@ -384,11 +366,6 @@ export function useDrawTools(core: DrawCore) {
         else dx = 0
       }
       for (const [id, o] of g.origins) scene.updateLayer(id, { x: o.x + dx, y: o.y + dy })
-      return
-    }
-
-    if (g.kind === 'area') {
-      core.handlerFor('marquee')?.onPointerMove?.(e, p)
       return
     }
 
@@ -440,7 +417,7 @@ export function useDrawTools(core: DrawCore) {
       band.value = box
       const hits = scene.layers.value
         .slice(1)
-        .filter(l => scene.isEditable(l) && boxesIntersect(rotatedBounds(l, l.rotation), box))
+        .filter(l => l.type !== 'image' && scene.isEditable(l) && boxesIntersect(rotatedBounds(l, l.rotation), box))
         .map(l => l.id)
       scene.select(g.additive ? [...new Set([...g.base, ...hits])] : hits)
     }
@@ -460,9 +437,7 @@ export function useDrawTools(core: DrawCore) {
     }
     const hit = layerAt(p)
     hoverId.value = hit && !scene.selection.value.includes(hit.id) ? hit.id : null
-    hoverCursor = hit
-      ? scene.selection.value.includes(hit.id) ? 'move' : 'default'
-      : imageAt(p) && !inSelectionFrame(p) ? 'crosshair' : 'default'
+    hoverCursor = hit && scene.selection.value.includes(hit.id) ? 'move' : 'default'
   }
 
   /**
@@ -499,10 +474,6 @@ export function useDrawTools(core: DrawCore) {
     setGesture(null)
     band.value = null
     if (!g) return
-    if (g.kind === 'area') {
-      if (e && p) core.handlerFor('marquee')?.onPointerUp?.(e, p)
-      return
-    }
     if (g.kind === 'lift') {
       if (g.started) return
       // Never dragged: an ordinary click. It picks a layer or clears the selection.
@@ -613,7 +584,6 @@ export function useDrawTools(core: DrawCore) {
     onDoubleClick: selectDoubleClick,
     cursor: () => {
       const g = gesture
-      if (g?.kind === 'area') return 'crosshair'
       if (g?.kind === 'move' && g.moved) return 'move'
       if (g?.kind === 'lift' && g.started) return 'move'
       if (g?.kind === 'rotate') return ROTATE_CURSOR
@@ -699,9 +669,6 @@ export function useDrawTools(core: DrawCore) {
       switch (g.kind) {
         case 'band':
           scene.select(g.base)
-          break
-        case 'area':
-          core.handlerFor('marquee')?.onCancel?.()
           break
         case 'lift':
           // Before the lift lands there is nothing to undo; once it has, finishLift undoes it.

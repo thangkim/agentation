@@ -9,13 +9,15 @@
 // Text fields (the in-place text editor, the layer rename input, settings
 // inputs) keep their keys. Esc in the text editor leaves text editing.
 //
-// Keys that leave Draw mode or act on the toolbar (F, E, S, Shift+Option+A)
-// call back into Agentation.vue, which owns the leave confirm.
+// Keys that leave Draw mode or act on the toolbar (Feedback, Edit, Send, toggle
+// toolbar) call back into Agentation.vue, which owns the leave confirm.
+// Tool and action keys are rebindable (Settings → Shortcuts); the rest are fixed.
 //
 
 import { onBeforeUnmount, onMounted } from 'vue'
 import type { DrawShape, DrawTool } from './types'
 import type { DrawSession } from './use-draw-session'
+import { useShortcutBindings, type ShortcutId } from '../use-shortcut-bindings'
 
 export type DrawKeyCallbacks = {
   /** F or E: leave Draw mode to Feedback or Edit (confirm first when there are marks). */
@@ -32,16 +34,15 @@ export type DrawKeyCallbacks = {
   closeToolbarPopover: () => void
 }
 
-const TOOL_KEYS: Record<string, DrawTool> = {
-  KeyV: 'select',
-  KeyM: 'marquee',
-  KeyD: 'pen',
-  KeyP: 'pen',
-  KeyR: 'rect',
-  KeyO: 'ellipse',
-  KeyL: 'line',
-  KeyA: 'arrow',
-  KeyT: 'text',
+const TOOL_ACTIONS: Partial<Record<ShortcutId, DrawTool>> = {
+  select: 'select',
+  marquee: 'marquee',
+  pen: 'pen',
+  rect: 'rect',
+  ellipse: 'ellipse',
+  line: 'line',
+  arrow: 'arrow',
+  text: 'text',
 }
 
 /** Wait this long for a paste event after Cmd+V before pasting the internal clipboard. */
@@ -58,6 +59,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 
 export function useDrawKeys(session: DrawSession, cb: DrawKeyCallbacks) {
   const { scene, view, tools, clipboard } = session
+  const bindings = useShortcutBindings()
   let zoomDownAt = 0
   let toolBeforeZoom: DrawTool | null = null
   let pasteFallback: ReturnType<typeof setTimeout> | null = null
@@ -91,7 +93,7 @@ export function useDrawKeys(session: DrawSession, cb: DrawKeyCallbacks) {
   }
 
   function onKeyDown(e: KeyboardEvent): void {
-    if (!session.active.value) return
+    if (!session.active.value || bindings.recording.value) return
     const mod = e.metaKey || e.ctrlKey
 
     if (e.key === 'Escape') {
@@ -105,7 +107,9 @@ export function useDrawKeys(session: DrawSession, cb: DrawKeyCallbacks) {
 
     if (isTypingTarget(e.target)) return
 
-    if (e.code === 'KeyA' && e.shiftKey && e.altKey && !mod) {
+    const action = bindings.actionFor(e, 'draw')
+
+    if (action === 'toggle-toolbar') {
       swallow(e)
       cb.toggleToolbar()
       return
@@ -187,20 +191,20 @@ export function useDrawKeys(session: DrawSession, cb: DrawKeyCallbacks) {
       case 'ArrowDown': return tools.nudge(0, step)
     }
 
-    if (e.altKey || e.shiftKey) return
-
-    if (e.code === 'KeyZ') {
+    if (e.code === 'KeyZ' && !e.altKey && !e.shiftKey) {
       if (e.repeat) return
       zoomDownAt = performance.now()
       if (session.tool.value !== 'zoom') toolBeforeZoom = session.tool.value
       session.setTool('zoom')
       return
     }
-    if (e.code === 'KeyF') return cb.leaveTo('feedback')
-    if (e.code === 'KeyE') return cb.leaveTo('edit')
-    if (e.code === 'KeyS') return cb.send()
+    if (action === 'feedback') return cb.leaveTo('feedback')
+    if (action === 'edit') return cb.leaveTo('edit')
+    if (action === 'send') return cb.send()
 
-    const next = TOOL_KEYS[e.code]
+    // P stays a pen alias while nothing in Draw mode is bound to it.
+    const plainP = !action && e.code === 'KeyP' && !e.altKey && !e.shiftKey
+    const next = action ? TOOL_ACTIONS[action] : plainP ? 'pen' : undefined
     if (next) {
       // V and M keep the layer selection: M acts on the selected layer, and V moves it.
       if (next === 'select' || next === 'marquee') tools.finishEditing()

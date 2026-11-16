@@ -37,6 +37,7 @@ import { useMarkerAnimations } from '../composables/use-marker-animations'
 import { useToolbarDrag } from '../composables/use-toolbar-drag'
 import { useServerSync } from '../composables/use-server-sync'
 import { useKeyboardShortcuts } from '../composables/use-keyboard-shortcuts'
+import { useShortcutBindings } from '../composables/use-shortcut-bindings'
 import { useHoverPassthrough } from '../composables/use-hover-passthrough'
 import { useDesignMode } from '../composables/use-design-mode'
 import { useDrawSession, provideDrawSession } from '../composables/draw/use-draw-session'
@@ -230,8 +231,10 @@ const drag = useToolbarDrag({
   },
 })
 const design = useDesignMode({ pathname, isActive })
-const draw = useDrawSession()
+const draw = useDrawSession({ layersPanelDefault: () => settings.value.drawLayersPanel })
 provideDrawSession(draw)
+/** Draw is armed (page still live, first press opens the stage) or on. */
+const drawOn = computed(() => draw.active.value || draw.armed.value)
 /** "Feedback on": hover highlights and click-to-annotate. Off leaves the prototype usable with the toolbar open. */
 const feedbackEnabled = ref(true)
 const annotationHistory = useAnnotationHistory()
@@ -610,7 +613,7 @@ const serverSync = useServerSync({
   },
 })
 
-useCursorOverride(computed(() => isActive.value && feedbackEnabled.value && !draw.active.value))
+useCursorOverride(computed(() => isActive.value && feedbackEnabled.value && !drawOn.value))
 
 useRearrangeDomTransforms({
   rearrangeState: design.rearrangeState,
@@ -735,7 +738,7 @@ const isToolbarNearBottom = computed(() => {
 
 // Unified marker visibility
 const shouldShowMarkers = computed(() =>
-  isActive.value && showMarkers.value && !design.isDesignMode.value && !draw.active.value,
+  isActive.value && showMarkers.value && !design.isDesignMode.value && !drawOn.value,
 )
 watch(shouldShowMarkers, (show) => {
   if (show) markers.showMarkers(annotations.value.map(a => a.id))
@@ -909,7 +912,7 @@ watch(
 // (use-inspect-mode.ts onClick) before they reach the disabled native button.
 const isElementTargetingMode = computed(() => {
   if (mode.value === 'handoff' && props.handoffReadOnly) return false
-  if (!feedbackEnabled.value || draw.active.value) return false
+  if (!feedbackEnabled.value || drawOn.value) return false
   return mode.value === 'annotate' || mode.value === 'handoff' || mode.value === 'inspect'
 })
 
@@ -917,7 +920,7 @@ const isElementTargetingMode = computed(() => {
 // Registered before the Esc panel listener below so a frozen hover consumes Esc first.
 const hoverPassthrough = useHoverPassthrough({
   // Off in Draw mode: P picks the pen there, and the page is a screenshot.
-  isActive: computed(() => isActive.value && !draw.active.value),
+  isActive: computed(() => isActive.value && !drawOn.value),
   isTargeting: isElementTargetingMode,
   onTap: toggleFreeze,
 })
@@ -973,9 +976,11 @@ function closeAnyOpenPanel(): boolean {
   return closed
 }
 
+const shortcutBindings = useShortcutBindings()
+
 onMounted(() => {
   const onKeydown = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape') return
+    if (e.key !== 'Escape' || shortcutBindings.recording.value) return
     if (closeAnyOpenPanel()) {
       e.preventDefault()
       e.stopPropagation()
@@ -995,6 +1000,8 @@ const hasValidWebhookComputed = computed(() =>
 useKeyboardShortcuts({
   isActive,
   isDrawActive: draw.active,
+  isDrawArmed: draw.armed,
+  cancelDrawArm,
   feedbackEnabled,
   isDesignMode: design.isDesignMode,
   showSettings: actions.showSettings,
@@ -1032,7 +1039,8 @@ useKeyboardShortcuts({
   clearAll: () => { if (confirmDestructive('Clear all annotations on this page? This cannot be undone.')) actions.clearAll() },
   sendToWebhook: actions.sendToWebhook,
   cancelAnnotation: actions.cancelAnnotation,
-  toggleInspect: guardedToggleInspect,
+  // E while Draw is armed leaves Draw for Edit, like the toolbar's Edit button.
+  toggleInspect: () => (drawOn.value ? leaveDrawTo('edit') : guardedToggleInspect()),
   showInspect: popovers.showInspect,
   closeExtraPanels: closeAnyOpenPanel,
   toggleInspectMode,
@@ -1116,7 +1124,7 @@ const {
     props.toolbarVariant !== 'prod' &&
     !design.isDesignMode.value &&
     feedbackEnabled.value &&
-    !draw.active.value &&
+    !drawOn.value &&
     !isMeasurementMode.value &&
     !isInspectModeActive.value &&
     !(props.handoffReadOnly && isHandoffMode.value) &&
@@ -1318,7 +1326,7 @@ function handleToolbarToggleDesignMode() {
  * Edit is open it switches to Feedback rather than turning Feedback off.
  */
 function toggleFeedback() {
-  if (draw.active.value) return leaveDrawTo('feedback')
+  if (drawOn.value) return leaveDrawTo('feedback')
   // Edit and Feedback are exclusive: F while Edit is open switches to Feedback.
   // Feedback stays on underneath (Edit needs its targeting), so only Edit closes.
   if (popovers.showInspect.value) return guardedToggleInspect()
@@ -1352,8 +1360,8 @@ async function enterDraw(tool: DrawTool) {
     draw.setTool(tool)
     return
   }
-  // Still taking the screenshot: the last tool pressed wins when the stage opens.
-  if (draw.capturing.value) {
+  // Already armed: the last tool pressed wins when the stage opens.
+  if (draw.armed.value) {
     draw.setTool(tool)
     return
   }
@@ -1367,7 +1375,20 @@ async function enterDraw(tool: DrawTool) {
   clearPendingMultiSelect()
   pendingMultiSelectCount.value = 0
   hoverInfo.value = null
-  await draw.enter(tool)
+  draw.enter(tool)
+}
+
+/** Esc while Draw is armed: close an open toolbar popover first, otherwise disarm. */
+function cancelDrawArm() {
+  if (isAnyToolbarPopoverOpen()) return closeToolbarPopovers()
+  draw.exit()
+}
+
+/** First press on the live page while armed: freeze it and open the stage. */
+function onDrawArmPointerDown(e: PointerEvent) {
+  if (e.button !== 0) return
+  e.preventDefault()
+  void draw.commit(e)
 }
 
 // Draw mode turns Feedback off. A Feedback popup that is open when Draw starts
@@ -1418,13 +1439,13 @@ function restoreFeedback() {
 }
 
 const feedbackOpen = computed(() =>
-  isActive.value && feedbackEnabled.value && mode.value === 'annotate' && !draw.active.value && !draw.capturing.value,
+  isActive.value && feedbackEnabled.value && mode.value === 'annotate' && !drawOn.value && !draw.capturing.value,
 )
 watch(feedbackOpen, (open) => { if (open) restoreFeedback() })
 
 /** Leave Draw mode, asking first when the drawing has marks. */
 function requestLeaveDraw(after: () => void) {
-  if (!draw.active.value) return after()
+  if (!drawOn.value) return after()
   if (draw.hasMarks.value) {
     toolbarRef.value?.closeMenus?.()
     actions.showSettings.value = false
@@ -1564,11 +1585,14 @@ const drawSendTarget = computed<'send' | 'copy'>(() => (hasValidWebhookComputed.
 /** What the toolbar needs to render the Draw controls. */
 const drawToolbarState = computed(() => ({
   active: draw.active.value,
-  capturing: draw.capturing.value,
+  armed: draw.armed.value,
+  // Armed, the screenshot is taken quietly; only pulse once the first press is waiting on it.
+  capturing: draw.armed.value ? draw.committing.value : draw.capturing.value,
   tool: draw.tool.value,
   lastShape: draw.lastShape.value,
   style: draw.style.value,
   selectedTypes: [...new Set(draw.scene.selectedLayers.value.map(l => l.type))],
+  panelShown: draw.panelShown.value,
   canUndo: draw.scene.history.canUndo.value,
   canRedo: draw.scene.history.canRedo.value,
   hasMarks: draw.hasMarks.value,
@@ -1817,6 +1841,7 @@ defineExpose({
         @toggle-feedback="toggleFeedback"
         @draw-enter="(tool: DrawTool) => enterDraw(tool)"
         @draw-style="handleDrawStyle"
+        @draw-layers="draw.togglePanel()"
         @draw-undo="draw.scene.undo()"
         @draw-redo="draw.scene.redo()"
         @draw-discard="handleDrawDiscard"
@@ -2122,6 +2147,16 @@ defineExpose({
       :class="['ag-targeting-shield', { 'is-peeking': hoverPassthrough.isPeeking.value }]"
       data-agentation-shield
     />
+
+    <!-- Draw is armed: same shield, but the first press freezes the page and
+         opens the Draw stage instead of picking an element. -->
+    <div
+      v-if="draw.armed.value"
+      :class="['ag-targeting-shield', 'ag-draw-arm-shield', { 'is-committing': draw.committing.value }]"
+      data-agentation-shield
+      data-agentation-draw-arm
+      @pointerdown="onDrawArmPointerDown"
+    />
   </Teleport>
 </template>
 
@@ -2142,6 +2177,11 @@ defineExpose({
 /* Hold P to peek — the page receives real events until P is released. */
 .ag-targeting-shield.is-peeking {
   pointer-events: none;
+}
+
+/* Draw armed, first press waiting on the screenshot. */
+.ag-draw-arm-shield.is-committing {
+  cursor: progress;
 }
 
 .ag-toast {

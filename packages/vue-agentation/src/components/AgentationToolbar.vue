@@ -20,9 +20,12 @@ import {
   computeToolbarWidth,
   BUTTON_WIDTH,
   SPLIT_WIDTH,
+  SEND_CTA_WIDTH,
+  COPY_CTA_WIDTH,
   TRAILING_WIDTHS,
   type ToolbarItemId,
 } from '../composables/use-toolbar-pinning'
+import { useShortcutBindings } from '../composables/use-shortcut-bindings'
 import SettingsPanel from './SettingsPanel.vue'
 import AnnotationHistoryDropdown from './AnnotationHistoryDropdown.vue'
 import AgentationPanel from './AgentationPanel.vue'
@@ -46,6 +49,7 @@ import {
   IconText,
   IconThickness,
   IconUndo,
+  IconLayers,
 } from './icons/draw-icons'
 
 // ─── Icon components — exact port from React icons.tsx with CSS module classes ─
@@ -119,53 +123,6 @@ const IconEyeAnimated = defineComponent({
         h('path', { d: 'M5 19L19 5', stroke: 'currentColor', ...sw15NoJoin }),
       ]),
     ])
-  },
-})
-
-const IconCopyAnimated = defineComponent({
-  props: { size: { type: Number, default: 24 }, copied: { type: Boolean, default: false }, tint: { type: String, default: undefined } },
-  setup(props) {
-    return () => h('svg', { width: props.size, height: props.size, viewBox: '0 0 24 24', fill: 'none', style: props.tint ? { color: props.tint, transition: 'color 0.3s ease' } : undefined }, [
-      // Copy icon
-      h('g', { class: `${iconStyles.iconState} ${props.copied ? iconStyles.hiddenScaled : iconStyles.visibleScaled}` }, [
-        h('path', { d: 'M4.75 11.25C4.75 10.4216 5.42157 9.75 6.25 9.75H12.75C13.5784 9.75 14.25 10.4216 14.25 11.25V17.75C14.25 18.5784 13.5784 19.25 12.75 19.25H6.25C5.42157 19.25 4.75 18.5784 4.75 17.75V11.25Z', stroke: 'currentColor', 'stroke-width': '1.5' }),
-        h('path', { d: 'M17.25 14.25H17.75C18.5784 14.25 19.25 13.5784 19.25 12.75V6.25C19.25 5.42157 18.5784 4.75 17.75 4.75H11.25C10.4216 4.75 9.75 5.42157 9.75 6.25V6.75', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round' }),
-      ]),
-      // Checkmark circle
-      h('g', { class: `${iconStyles.iconState} ${props.copied ? iconStyles.visibleScaled : iconStyles.hiddenScaled}` }, [
-        h('path', { d: 'M12 20C7.58172 20 4 16.4182 4 12C4 7.58172 7.58172 4 12 4C16.4182 4 20 7.58172 20 12C20 16.4182 16.4182 20 12 20Z', stroke: 'var(--agentation-color-green)', ...sw15 }),
-        h('path', { d: 'M15 10L11 14.25L9.25 12.25', stroke: 'var(--agentation-color-green)', ...sw15 }),
-      ]),
-    ])
-  },
-})
-
-const IconSendArrow = defineComponent({
-  props: { size: { type: Number, default: 24 }, state: { type: String, default: 'idle' } },
-  setup(props) {
-    return () => {
-      const showArrow = props.state === 'idle'
-      const showCheck = props.state === 'sent'
-      const showError = props.state === 'failed'
-      const isSending = props.state === 'sending'
-      return h('svg', { width: props.size, height: props.size, viewBox: '0 0 24 24', fill: 'none' }, [
-        // Send arrow
-        h('g', { class: `${iconStyles.iconStateFast} ${showArrow ? iconStyles.visibleScaled : isSending ? iconStyles.sending : iconStyles.hiddenScaled}` }, [
-          h('path', { d: 'M9.875 14.125L12.3506 19.6951C12.7184 20.5227 13.9091 20.4741 14.2083 19.6193L18.8139 6.46032C19.0907 5.6695 18.3305 4.90933 17.5397 5.18611L4.38072 9.79174C3.52589 10.0909 3.47731 11.2816 4.30494 11.6494L9.875 14.125ZM9.875 14.125L13.375 10.625', stroke: 'currentColor', ...sw15 }),
-        ]),
-        // Green checkmark circle
-        h('g', { class: `${iconStyles.iconStateFast} ${showCheck ? iconStyles.visibleScaled : iconStyles.hiddenScaled}` }, [
-          h('path', { d: 'M12 20C7.58172 20 4 16.4182 4 12C4 7.58172 7.58172 4 12 4C16.4182 4 20 7.58172 20 12C20 16.4182 16.4182 20 12 20Z', stroke: 'var(--agentation-color-green)', ...sw15 }),
-          h('path', { d: 'M15 10L11 14.25L9.25 12.25', stroke: 'var(--agentation-color-green)', ...sw15 }),
-        ]),
-        // Red error circle
-        h('g', { class: `${iconStyles.iconStateFast} ${showError ? iconStyles.visibleScaled : iconStyles.hiddenScaled}` }, [
-          h('path', { d: 'M12 20C7.58172 20 4 16.4182 4 12C4 7.58172 7.58172 4 12 4C16.4182 4 20 7.58172 20 12C20 16.4182 16.4182 20 12 20Z', stroke: 'var(--agentation-color-red)', ...sw15 }),
-          h('path', { d: 'M12 8V12', stroke: 'var(--agentation-color-red)', ...sw15NoJoin }),
-          h('circle', { cx: 12, cy: 15, r: 0.5, fill: 'var(--agentation-color-red)', stroke: 'var(--agentation-color-red)', 'stroke-width': '1' }),
-        ]),
-      ])
-    }
   },
 })
 
@@ -252,6 +209,8 @@ const IconRuler = defineComponent({
 /** What the toolbar needs from Draw mode to render its controls. */
 export type DrawToolbarState = {
   active: boolean
+  /** Draw is picked but the page is still live: the first press on it freezes it. */
+  armed: boolean
   /** A screenshot is being taken (entering Draw, or capturing for send/copy). */
   capturing: boolean
   tool: DrawTool
@@ -263,6 +222,8 @@ export type DrawToolbarState = {
   canUndo: boolean
   canRedo: boolean
   hasMarks: boolean
+  /** The layers panel is open. */
+  panelShown: boolean
 }
 
 export type DrawConfirmState = { kind: 'leave' | 'discard'; layers: number }
@@ -332,6 +293,7 @@ const emit = defineEmits<{
   'toggle-feedback': []
   'draw-enter': [tool: DrawTool]
   'draw-style': [patch: Partial<DrawStyle>]
+  'draw-layers': []
   'draw-undo': []
   'draw-redo': []
   'draw-discard': []
@@ -390,6 +352,7 @@ const tip = computed(() => ({
   content: '',
 }))
 
+const sc = useShortcutBindings()
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent)
 const modKey = isMac ? '⌘' : 'Ctrl+'
 const shiftKey = isMac ? '⇧' : 'Shift+'
@@ -398,7 +361,7 @@ const altKey = isMac ? '⌥' : 'Alt'
 // ─── Items: which buttons render, in what order ──────────────────────────────
 
 /** A toolbar item, or a control that only exists in the Draw mode toolbar. */
-type SlotId = ToolbarItemId | 'draw-color' | 'draw-thickness' | 'undo' | 'redo' | 'discard'
+type SlotId = ToolbarItemId | 'draw-color' | 'draw-thickness' | 'layers' | 'undo' | 'redo' | 'discard'
 
 const { orderedItems, isShown } = useToolbarPinning()
 
@@ -408,7 +371,7 @@ const FEEDBACK_HIDDEN = new Set<SlotId>(['edit', 'layout', 'measure', 'inspect-e
 /** Draw mode toolbar, fixed order; ignores the Toolbar items settings. */
 const DRAW_SLOTS: readonly SlotId[] = [
   'feedback', 'edit', 'draw', 'shapes', 'text', 'draw-color', 'draw-thickness',
-  'send', 'undo', 'redo', 'discard',
+  'send', 'layers', 'undo', 'redo', 'discard',
 ]
 
 /** Wider than one button: split buttons and the colour button (dot + ▾). */
@@ -422,34 +385,45 @@ const visibleSlots = computed<SlotId[]>(() => {
   return props.feedbackMode ? shown.filter((id) => !FEEDBACK_HIDDEN.has(id)) : shown
 })
 
+function slotWidth(id: SlotId): number {
+  if (id === 'send') return mainTarget.value === 'send' ? SEND_CTA_WIDTH : COPY_CTA_WIDTH
+  return WIDE_SLOTS.has(id) ? SPLIT_WIDTH : BUTTON_WIDTH
+}
+
 const expandedWidth = computed(() =>
   computeToolbarWidth([
-    ...visibleSlots.value.map((id) => (WIDE_SLOTS.has(id) ? SPLIT_WIDTH : BUTTON_WIDTH)),
+    ...visibleSlots.value.map(slotWidth),
     ...TRAILING_WIDTHS,
   ]),
 )
 
 // ─── Draw state helpers ──────────────────────────────────────────────────────
 
-const SHAPES: ReadonlyArray<{ key: DrawShape; label: string; shortcut: string; icon: Component }> = [
-  { key: 'rect', label: 'Rectangle', shortcut: 'R', icon: IconRectangle },
-  { key: 'ellipse', label: 'Ellipse', shortcut: 'O', icon: IconEllipse },
-  { key: 'line', label: 'Line', shortcut: 'L', icon: IconLine },
-  { key: 'arrow', label: 'Arrow', shortcut: 'A', icon: IconArrow },
+const SHAPES: ReadonlyArray<{ key: DrawShape; label: string; icon: Component }> = [
+  { key: 'rect', label: 'Rectangle', icon: IconRectangle },
+  { key: 'ellipse', label: 'Ellipse', icon: IconEllipse },
+  { key: 'line', label: 'Line', icon: IconLine },
+  { key: 'arrow', label: 'Arrow', icon: IconArrow },
 ]
 
 function isShape(tool: DrawTool): tool is DrawShape {
   return tool === 'rect' || tool === 'ellipse' || tool === 'line' || tool === 'arrow'
 }
 
+/** The Draw stage is open: the toolbar shows the Draw layout and Send/Copy act on the drawing. */
 const inDraw = computed(() => props.draw.active)
+/**
+ * A Draw tool is picked, on the stage or armed on the live page. Armed keeps the
+ * default toolbar (and its Send/Copy) until the first press opens the stage.
+ */
+const drawEngaged = computed(() => props.draw.active || props.draw.armed)
 const busy = computed(() => props.draw.active && props.draw.capturing)
 const currentShape = computed<DrawShape>(() => (isShape(props.draw.tool) ? props.draw.tool : props.draw.lastShape))
 const currentShapeDef = computed(() => SHAPES.find((s) => s.key === currentShape.value) ?? SHAPES[0])
 
 /** Select, marquee and zoom are keyboard-only; they light up the Draw button. */
 const drawButtonActive = computed(() =>
-  inDraw.value && ['pen', 'select', 'marquee', 'zoom'].includes(props.draw.tool),
+  drawEngaged.value && ['pen', 'select', 'marquee', 'zoom'].includes(props.draw.tool),
 )
 
 const selected = computed(() => props.draw.selectedTypes)
@@ -491,23 +465,34 @@ const sendDisabled = computed(() => {
  * Elsewhere it follows `sendTarget`.
  */
 const mainTarget = computed<'send' | 'copy'>(() => (inDraw.value ? 'send' : props.sendTarget))
+const mainTargetShortcut = computed(() => sc.label(mainTarget.value))
 
 const mainDisabled = computed(() => {
   if (inDraw.value) return busy.value || props.sendState === 'sending'
   return mainTarget.value === 'send' ? sendDisabled.value : copyDisabled.value
 })
 
-/** Draw's Send shows its result on the send icon, even when it fell back to copying. */
-const sendIconState = computed(() => (inDraw.value && props.copied ? 'sent' : props.sendState))
 const sendStatusShowing = computed(() =>
   mainTarget.value === 'send'
     ? props.sendState === 'sent' || props.sendState === 'failed' || (inDraw.value && props.copied)
     : props.copied,
 )
 
+/** Text on the CTA: "Add to chat" or "Copy"; it reports the result in place for a moment. */
+const ctaLabel = computed(() => {
+  if (mainTarget.value === 'copy') return props.copied ? 'Copied' : 'Copy'
+  if (inDraw.value && props.copied) return 'Copied'
+  switch (props.sendState) {
+    case 'sending': return 'Adding…'
+    case 'sent': return 'Added'
+    case 'failed': return 'Failed'
+    default: return 'Add to chat'
+  }
+})
+
 function sendLabel(target: 'send' | 'copy'): string {
-  if (inDraw.value) return target === 'send' ? 'Send drawing' : 'Copy drawing'
-  if (target === 'send') return 'Send annotations'
+  if (inDraw.value) return target === 'send' ? 'Add drawing to chat' : 'Copy drawing'
+  if (target === 'send') return 'Add annotations to chat'
   return isLayoutCopy.value ? 'Copy layout' : 'Copy feedback'
 }
 
@@ -556,7 +541,7 @@ watch(
   () => [props.showSettings, props.showHistory, props.showHandoff, props.showMeasureShortcuts],
   (open) => { if (open.some(Boolean)) openMenu.value = null },
 )
-watch(() => [props.isActive, props.draw.active, !!props.drawConfirm], closeMenus)
+watch(() => [props.isActive, props.draw.active, props.draw.armed, !!props.drawConfirm], closeMenus)
 
 function onDocPointerDown(e: PointerEvent) {
   if (!openMenu.value) return
@@ -568,7 +553,7 @@ function onDocPointerDown(e: PointerEvent) {
 // Draw mode's own key handler closes menus (via closeMenus) on Esc; outside
 // Draw mode Esc closes the menu here and stops, so it doesn't also close a panel.
 function onDocKeyDown(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || !openMenu.value || props.draw.active) return
+  if (e.key !== 'Escape' || !openMenu.value || props.draw.active || props.draw.armed) return
   e.preventDefault()
   e.stopImmediatePropagation()
   openMenu.value = null
@@ -589,7 +574,7 @@ defineExpose({
 })
 
 const shapeMenuItems = computed<ToolbarMenuItem[]>(() =>
-  SHAPES.map((s) => ({ key: s.key, label: s.label, shortcut: s.shortcut, icon: s.icon, active: inDraw.value && props.draw.tool === s.key })),
+  SHAPES.map((s) => ({ key: s.key, label: s.label, shortcut: sc.label(s.key) || undefined, icon: s.icon, active: drawEngaged.value && props.draw.tool === s.key })),
 )
 
 const sendMenuItems = computed<ToolbarMenuItem[]>(() => {
@@ -603,12 +588,12 @@ const sendMenuItems = computed<ToolbarMenuItem[]>(() => {
   }
   const other = props.sendTarget === 'send' ? 'copy' : 'send'
   if (other === 'copy') {
-    return [{ key: 'copy', label: sendLabel('copy'), shortcut: inDraw.value ? undefined : 'C', disabled: copyDisabled.value }]
+    return [{ key: 'copy', label: sendLabel('copy'), shortcut: inDraw.value ? undefined : sc.label('copy') || undefined, disabled: copyDisabled.value }]
   }
   return [{
     key: 'send',
     label: sendLabel('send'),
-    shortcut: inDraw.value ? undefined : 'S',
+    shortcut: inDraw.value ? undefined : sc.label('send') || undefined,
     disabled: !hasConnection.value || sendDisabled.value,
     hint: hasConnection.value ? undefined : 'Connect MCP or a webhook in Settings',
   }]
@@ -667,13 +652,12 @@ const MEASURE_SHORTCUTS = [
   { label: 'Redo', shortcut: `${modKey}${shiftKey}Z` },
 ] as const
 
-// "S" toggles the shortcuts popover in measurement mode (instead of Send)
+// The Send key toggles the shortcuts popover in measurement mode (instead of Send)
 function handleMeasureShortcutKey(e: KeyboardEvent) {
   if (!props.isMeasurementMode || props.draw.active) return
   const target = e.target as HTMLElement
   if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return
-  if (e.metaKey || e.ctrlKey || e.altKey) return
-  if (e.code === 'KeyS') {
+  if (sc.actionFor(e, 'toolbar') === 'send') {
     e.preventDefault()
     e.stopImmediatePropagation()
     emit('toggle-measure-shortcuts')
@@ -738,11 +722,11 @@ function handleButton(action: () => void) {
 }
 
 function onFeedbackClick() {
-  handleButton(() => (inDraw.value ? emit('leave-draw', 'feedback') : emit('toggle-feedback')))
+  handleButton(() => (drawEngaged.value ? emit('leave-draw', 'feedback') : emit('toggle-feedback')))
 }
 
 function onEditClick() {
-  handleButton(() => (inDraw.value ? emit('leave-draw', 'edit') : emit('toggle-inspect')))
+  handleButton(() => (drawEngaged.value ? emit('leave-draw', 'edit') : emit('toggle-inspect')))
 }
 
 function onSendMain() {
@@ -803,7 +787,7 @@ function onSendMain() {
             <button
               class="control-button"
               data-toolbar-item="feedback"
-              :data-active="feedbackEnabled && !showInspect && !inDraw"
+              :data-active="feedbackEnabled && !showInspect && !drawEngaged"
               :disabled="!isActive || busy"
               @click.stop="onFeedbackClick"
             >
@@ -811,7 +795,7 @@ function onSendMain() {
             </button>
             <template #content>
               Feedback
-              <span class="shortcut">F</span>
+              <span v-if="sc.label('feedback')" class="shortcut">{{ sc.label('feedback') }}</span>
             </template>
           </AgentationTooltip>
 
@@ -820,7 +804,7 @@ function onSendMain() {
             <button
               class="control-button"
               data-toolbar-item="edit"
-              :data-active="!!showInspect && !inDraw"
+              :data-active="!!showInspect && !drawEngaged"
               :disabled="!isActive || busy"
               @click.stop="onEditClick"
             >
@@ -828,7 +812,7 @@ function onSendMain() {
             </button>
             <template #content>
               Edit
-              <span class="shortcut">E</span>
+              <span v-if="sc.label('edit')" class="shortcut">{{ sc.label('edit') }}</span>
             </template>
           </AgentationTooltip>
 
@@ -845,7 +829,7 @@ function onSendMain() {
             </button>
             <template #content>
               Draw
-              <span class="shortcut">D</span>
+              <span v-if="sc.label('pen')" class="shortcut">{{ sc.label('pen') }}</span>
             </template>
           </AgentationTooltip>
 
@@ -859,7 +843,7 @@ function onSendMain() {
               <button
                 class="control-button split-main"
                 data-toolbar-item="shapes"
-                :data-active="inDraw && isShape(draw.tool)"
+                :data-active="drawEngaged && isShape(draw.tool)"
                 :disabled="!isActive || busy"
                 @click.stop="handleButton(() => emit('draw-enter', currentShape))"
               >
@@ -867,7 +851,7 @@ function onSendMain() {
               </button>
               <template #content>
                 {{ currentShapeDef.label }}
-                <span class="shortcut">{{ currentShapeDef.shortcut }}</span>
+                <span v-if="sc.label(currentShape)" class="shortcut">{{ sc.label(currentShape) }}</span>
               </template>
             </AgentationTooltip>
             <button
@@ -885,7 +869,7 @@ function onSendMain() {
             <button
               class="control-button"
               data-toolbar-item="text"
-              :data-active="inDraw && draw.tool === 'text'"
+              :data-active="drawEngaged && draw.tool === 'text'"
               :disabled="!isActive || busy"
               @click.stop="handleButton(() => emit('draw-enter', 'text'))"
             >
@@ -893,7 +877,7 @@ function onSendMain() {
             </button>
             <template #content>
               Text
-              <span class="shortcut">T</span>
+              <span v-if="sc.label('text')" class="shortcut">{{ sc.label('text') }}</span>
             </template>
           </AgentationTooltip>
 
@@ -950,24 +934,20 @@ function onSendMain() {
           <!-- Send / Copy: main runs Send (Draw) or sendTarget, ▾ offers the other -->
           <div
             v-else-if="id === 'send'"
-            class="split-button"
+            :class="['split-button', 'send-cta']"
+            :data-target="mainTarget"
             :data-open="openMenu === 'send-menu' || undefined"
+            :data-attention="mainTarget === 'copy' && needsCopyAttention && !copied && !inDraw"
           >
             <AgentationTooltip v-bind="tip" class="button-wrapper">
               <button
-                :class="['control-button', 'split-main', sendStatusShowing ? 'status-showing' : '']"
+                :class="['control-button', 'split-main', 'send-cta-main', sendStatusShowing ? 'status-showing' : '']"
                 data-toolbar-item="send"
+                data-no-hover="true"
                 :disabled="mainDisabled"
-                :data-attention="mainTarget === 'copy' && needsCopyAttention && !copied && !inDraw"
                 @click.stop="onSendMain"
               >
-                <IconSendArrow v-if="mainTarget === 'send'" :size="24" :state="sendIconState" />
-                <IconCopyAnimated
-                  v-else
-                  :size="24"
-                  :copied="copied"
-                  :tint="isLayoutCopy && designCounts > 0 ? '#f97316' : undefined"
-                />
+                <span class="send-cta-label">{{ ctaLabel }}</span>
                 <span
                   v-if="mainTarget === 'send' && !inDraw && hasAnnotations && sendState === 'idle'"
                   class="button-badge"
@@ -977,13 +957,12 @@ function onSendMain() {
               </button>
               <template #content>
                 {{ sendLabel(mainTarget) }}
-                <span v-if="inDraw" class="shortcut">S</span>
-                <span v-else class="shortcut">{{ mainTarget === 'send' ? 'S' : 'C' }}</span>
+                <span v-if="mainTargetShortcut" class="shortcut">{{ mainTargetShortcut }}</span>
                 <span v-if="inDraw && !hasConnection" class="tooltip-note">No chat connected, copies instead</span>
               </template>
             </AgentationTooltip>
             <button
-              class="split-chevron"
+              :class="['split-chevron', 'send-cta-chevron']"
               :aria-label="mainTarget === 'send' ? 'More send options' : 'More copy options'"
               :disabled="!isActive || busy"
               @click.stop="toggleMenu('send-menu')"
@@ -1004,7 +983,7 @@ function onSendMain() {
             </button>
             <template #content>
               {{ showMarkers ? 'Hide markers' : 'Show markers' }}
-              <span class="shortcut">H</span>
+              <span v-if="sc.label('markers')" class="shortcut">{{ sc.label('markers') }}</span>
             </template>
           </AgentationTooltip>
 
@@ -1021,7 +1000,7 @@ function onSendMain() {
             </button>
             <template #content>
               Clear all
-              <span class="shortcut">X</span>
+              <span v-if="sc.label('clear')" class="shortcut">{{ sc.label('clear') }}</span>
             </template>
           </AgentationTooltip>
 
@@ -1037,7 +1016,7 @@ function onSendMain() {
             </button>
             <template #content>
               {{ isDesignMode ? 'Exit layout mode' : 'Layout mode' }}
-              <span class="shortcut">{{ shiftKey }}L</span>
+              <span v-if="sc.label('layout')" class="shortcut">{{ sc.label('layout') }}</span>
             </template>
           </AgentationTooltip>
 
@@ -1053,7 +1032,7 @@ function onSendMain() {
             </button>
             <template #content>
               {{ isFrozen ? 'Resume animations' : 'Pause animations' }}
-              <span class="shortcut">P</span>
+              <span v-if="sc.label('pause')" class="shortcut">{{ sc.label('pause') }}</span>
             </template>
           </AgentationTooltip>
 
@@ -1073,9 +1052,9 @@ function onSendMain() {
             </button>
             <template #content>
               {{ isMeasurementMode
-                ? (measurementGuideSubMode ? 'Guide mode (G to switch)' : 'Measure (S for shortcuts)')
+                ? (measurementGuideSubMode ? 'Guide mode (G to switch)' : `Measure (${sc.label('send') || 'send key'} for shortcuts)`)
                 : 'Measure' }}
-              <span class="shortcut">M</span>
+              <span v-if="sc.label('measure')" class="shortcut">{{ sc.label('measure') }}</span>
             </template>
           </AgentationTooltip>
 
@@ -1091,7 +1070,7 @@ function onSendMain() {
           >
             <template #tooltip>
               Inspect element
-              <span class="shortcut">I</span>
+              <span v-if="sc.label('inspect-element')" class="shortcut">{{ sc.label('inspect-element') }}</span>
             </template>
           </ToolbarItemInspect>
 
@@ -1113,7 +1092,7 @@ function onSendMain() {
               {{ isHandoffMode
                 ? (showHandoff ? 'Hide handoff notes' : 'Show handoff notes')
                 : 'Handoff notes' }}
-              <span class="shortcut">N</span>
+              <span v-if="sc.label('handoff')" class="shortcut">{{ sc.label('handoff') }}</span>
             </template>
           </ToolbarItemHandoff>
 
@@ -1132,7 +1111,21 @@ function onSendMain() {
             <template #content>Annotation history</template>
           </AgentationTooltip>
 
-          <!-- Undo / Redo / Discard (Draw mode) -->
+          <!-- Layers / Undo / Redo / Discard (Draw mode) -->
+          <AgentationTooltip v-else-if="id === 'layers'" v-bind="tip" class="button-wrapper">
+            <button
+              class="control-button"
+              data-toolbar-item="layers"
+              :data-active="draw.panelShown"
+              :aria-pressed="draw.panelShown"
+              :disabled="busy"
+              @click.stop="handleButton(() => emit('draw-layers'))"
+            >
+              <IconLayers :size="22" />
+            </button>
+            <template #content>{{ draw.panelShown ? 'Hide layers' : 'Show layers' }}</template>
+          </AgentationTooltip>
+
           <AgentationTooltip v-else-if="id === 'undo'" v-bind="tip" class="button-wrapper">
             <button
               class="control-button"
@@ -1211,7 +1204,7 @@ function onSendMain() {
           </button>
           <template #content>
             Close
-            <span class="shortcut">{{ shiftKey }}{{ altKey }}A</span>
+            <span v-if="sc.label('toggle-toolbar')" class="shortcut">{{ sc.label('toggle-toolbar') }}</span>
           </template>
         </AgentationTooltip>
       </div>
@@ -1285,7 +1278,7 @@ function onSendMain() {
 
         <template #send-menu>
           <ToolbarMenuList
-            :title="mainTarget === 'send' ? 'Instead of sending' : 'Instead of copying'"
+            :title="mainTarget === 'send' ? 'Instead of adding to chat' : 'Instead of copying'"
             :items="sendMenuItems"
             @select="onSendPick"
           />
@@ -1978,4 +1971,77 @@ function onSendMain() {
   font-family: system-ui, sans-serif;
 }
 
+
+/* =============================================================================
+   Add to chat: the primary call to action, a labelled pill with ▾ for Copy.
+   Last in the sheet so it wins over the light-mode button rules above.
+   Widths must match SEND_CTA_WIDTH in use-toolbar-pinning.ts.
+   ============================================================================= */
+
+.split-button.send-cta {
+  width: 112px;
+  border-radius: 4px;
+  background: var(--agentation-color-blue);
+  transition: filter 0.15s ease;
+
+  &[data-target="copy"] {
+    width: 86px;
+  }
+
+  &[data-attention="true"] {
+    animation: pulseAttention 1.5s ease-in-out infinite;
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+      outline: 2px solid var(--agentation-color-accent, var(--agentation-color-blue));
+      outline-offset: 2px;
+    }
+  }
+
+  &:hover:not(:has(:disabled)),
+  &[data-open] {
+    background: var(--agentation-color-blue);
+    filter: brightness(1.1);
+  }
+
+  &:has(.send-cta-main:disabled) {
+    opacity: 0.45;
+  }
+}
+
+.split-button.send-cta .send-cta-main {
+  width: 90px;
+  height: 34px;
+  border-radius: 4px 0 0 4px;
+  background: transparent;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  opacity: 1;
+}
+
+.split-button.send-cta[data-target="copy"] .send-cta-main {
+  width: 64px;
+}
+
+.split-button.send-cta .send-cta-label {
+  display: block;
+}
+
+.split-button.send-cta .split-chevron.send-cta-chevron {
+  width: 22px;
+  border-radius: 0 4px 4px 0;
+  border-left: 1px solid rgb(255 255 255 / 0.35);
+  color: #fff;
+  opacity: 1;
+
+  & svg {
+    margin-left: 0;
+  }
+}
+
+.split-button.send-cta .split-chevron.send-cta-chevron:disabled {
+  opacity: 0.6;
+}
 </style>

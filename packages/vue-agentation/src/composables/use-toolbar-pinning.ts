@@ -70,6 +70,10 @@ const ITEM_BY_ID = new Map(TOOLBAR_ITEMS.map((i) => [i.id, i]))
 export const BUTTON_WIDTH = 34
 /** .split-button: 34px main part + 14px chevron */
 export const SPLIT_WIDTH = 48
+/** .split-button.send-cta: the labelled "Add to chat" button, 90px main part + 22px chevron */
+export const SEND_CTA_WIDTH = 112
+/** .split-button.send-cta[data-target="copy"]: the labelled "Copy" button, 64px main part + 22px chevron */
+export const COPY_CTA_WIDTH = 86
 /** .ag-toolbar-controls gap (0.375rem) */
 const GAP = 6
 /** .expanded padding (0.375rem × 2) */

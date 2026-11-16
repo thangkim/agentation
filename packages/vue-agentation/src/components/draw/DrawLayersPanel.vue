@@ -167,7 +167,7 @@ function endDrag() {
 <template>
   <AnimatePresence>
     <Motion
-      v-if="session.active.value"
+      v-if="session.active.value && session.panelShown.value"
       tag="aside"
       class="draw-layers-panel"
       data-agentation-draw-panel
@@ -186,6 +186,17 @@ function endDrag() {
       <header class="dlp-header">
         <h2 class="dlp-title">Layers</h2>
         <span class="dlp-count">{{ scene.markCount.value }}</span>
+        <button
+          type="button"
+          class="dlp-toggle dlp-collapse"
+          aria-label="Hide layers"
+          title="Hide layers"
+          @click.stop="session.hidePanel()"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M14.5 7L9.5 12L14.5 17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
       </header>
 
       <ul ref="listEl" class="dlp-list">
@@ -333,6 +344,12 @@ function endDrag() {
   font-size: 13px;
   font-weight: 600;
   color: #fff;
+}
+
+/* Pushes the collapse button to the header's right edge. */
+.dlp-toggle.dlp-collapse {
+  margin-left: auto;
+  opacity: 1;
 }
 
 .dlp-count {

@@ -11,6 +11,7 @@ import { OUTPUT_DETAIL_OPTIONS } from '../utils/generate-output'
 import SettingsPanelMain from './settings-panel/SettingsPanelMain.vue'
 import SettingsPanelAutomations from './settings-panel/SettingsPanelAutomations.vue'
 import ToolbarItemsSettings from './toolbar/ToolbarItemsSettings.vue'
+import ShortcutsSettings from './settings-panel/ShortcutsSettings.vue'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -26,6 +27,7 @@ export type ToolbarSettings = {
   webhookUrl: string
   webhooksEnabled: boolean
   drawAfterSend: 'keep' | 'clear'
+  drawLayersPanel: boolean
 }
 
 type ConnectionStatus = 'disconnected' | 'connecting' | 'connected'
@@ -56,9 +58,11 @@ const emit = defineEmits<{
   'hide-toolbar': []
 }>()
 
-// The Toolbar items page is local state, so the settingsPage contract with
-// the parent stays 'main' | 'automations'. It resets when the panel closes.
+// The Toolbar items and Shortcuts pages are local state, so the settingsPage
+// contract with the parent stays 'main' | 'automations'. They reset when the
+// panel closes.
 const itemsOpen = ref(false)
+const shortcutsOpen = ref(false)
 
 // ---------------------------------------------------------------------------
 // Handlers
@@ -92,8 +96,9 @@ function cycleOutputDetail() {
 <template>
   <div class="settings-panel-container" data-agentation-settings-panel>
     <ToolbarItemsSettings v-if="itemsOpen" @back="itemsOpen = false" />
+    <ShortcutsSettings v-if="shortcutsOpen" @back="shortcutsOpen = false" />
     <SettingsPanelMain
-      v-if="!itemsOpen"
+      v-if="!itemsOpen && !shortcutsOpen"
       :settings="settings"
       :is-dark-mode="isDarkMode"
       :is-dev-mode="isDevMode"
@@ -107,9 +112,10 @@ function cycleOutputDetail() {
       @hide-toolbar="onHideToolbar"
       @cycle-output-detail="cycleOutputDetail"
       @open-toolbar-items="itemsOpen = true"
+      @open-shortcuts="shortcutsOpen = true"
     />
     <SettingsPanelAutomations
-      v-if="!itemsOpen"
+      v-if="!itemsOpen && !shortcutsOpen"
       :settings="settings"
       :settings-page="settingsPage"
       :connection-status="connectionStatus"
