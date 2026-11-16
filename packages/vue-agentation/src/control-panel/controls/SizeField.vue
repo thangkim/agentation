@@ -4,7 +4,7 @@
 // on the right. Typing a number pins the size (Fixed).
 // =============================================================================
 
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import PillToggle from './PillToggle.vue'
 
 export type SizeMode = 'hug' | 'fixed' | 'fill'
@@ -34,11 +34,20 @@ const focused = ref(false)
 const inputRef = ref<HTMLInputElement | null>(null)
 watch(shown, (v) => { if (!focused.value) draft.value = v })
 
+// Hug and Fill show the measured size too, so typing that same number is still
+// a request to pin it. Only a Fixed size that already matches has nothing to do.
 function commit() {
   focused.value = false
   const n = parseFloat(draft.value)
-  if (Number.isFinite(n) && n >= 0 && String(Math.round(n)) !== shown.value) emit('update:size', n)
-  else draft.value = shown.value
+  const changes = String(Math.round(n)) !== shown.value || props.mode !== 'fixed'
+  if (Number.isFinite(n) && n >= 0 && changes) {
+    emit('update:size', n)
+    // A size the page refuses to honour leaves the measurement as it was, so
+    // `shown` never changes and the typed text would stay on screen
+    nextTick(() => { if (!focused.value) draft.value = shown.value })
+  } else {
+    draft.value = shown.value
+  }
 }
 
 function handleKeydown(e: KeyboardEvent) {

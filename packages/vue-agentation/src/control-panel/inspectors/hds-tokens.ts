@@ -14,6 +14,7 @@
 // probe and the real class swap always have CSS to resolve against.
 //
 
+import { getStyleOf } from '../../utils/frame-pierce'
 import { textColors, borderColors } from '@holistics/configs/tokens/tailwind.tokens.mjs'
 
 export interface TokenSpec {
@@ -197,6 +198,39 @@ function getProbeHost(): HTMLElement {
   return probeHost
 }
 
+// -----------------------------------------------------------------------------
+// Fallback — Tailwind's default scale, for pages that don't ship the class
+// -----------------------------------------------------------------------------
+//
+// The probe only sees a token when the page's own CSS defines the class. On a
+// site that isn't built with these utilities (any live website) the probe reads
+// 0px, so a swap would pin nothing and the edit would not show. The scale is
+// fixed in Tailwind, so the value can be derived from the class name instead.
+
+const SPACING_CLASS = /^(-?)(?:p|px|py|pt|pr|pb|pl|m|mx|my|mt|mr|mb|ml|gap|top|right|bottom|left)-(\d+(?:\.\d+)?)$/
+const RADIUS_VALUES: Record<string, string> = {
+  'none': '0px', 'sm': '2px', '': '4px', 'md': '6px', 'lg': '8px', 'full': '9999px',
+}
+const RADIUS_CLASS = /^rounded(?:-(?:tl|tr|br|bl))?(?:-(none|sm|md|lg|full))?$/
+const BORDER_WIDTH_CLASS = /^border(?:-[xytrbl])?(?:-(\d+))?$/
+
+function fallbackValue(className: string): string | null {
+  const spacing = className.match(SPACING_CLASS)
+  if (spacing) return `${spacing[1]}${parseFloat(spacing[2]) * 4}px`
+  const radius = className.match(RADIUS_CLASS)
+  if (radius) return RADIUS_VALUES[radius[1] ?? '']
+  const border = className.match(BORDER_WIDTH_CLASS)
+  if (border) return `${border[1] ?? 1}px`
+  return null
+}
+
+function isMissing(prop: string, probed: string | undefined, expected: string): boolean {
+  if (!probed) return true
+  // A solid border with no width class renders the browser's `medium` (3px)
+  if (prop.startsWith('border') && prop.endsWith('width') && (probed === '3px' || probed === 'medium')) return true
+  return parseFloat(probed) === 0 && parseFloat(expected) !== 0
+}
+
 export function resolveToken(className: string, cssProps: string[]): Record<string, string> {
   const key = `${className}|${cssProps.join(',')}`
   const cached = probeCache.get(key)
@@ -212,6 +246,13 @@ export function resolveToken(className: string, cssProps: string[]): Record<stri
   for (const prop of cssProps) values[prop] = computed.getPropertyValue(prop)
   probe.remove()
 
+  const expected = fallbackValue(className)
+  if (expected !== null) {
+    for (const prop of cssProps) {
+      if (isMissing(prop, values[prop], expected)) values[prop] = expected
+    }
+  }
+
   probeCache.set(key, values)
   return values
 }
@@ -219,7 +260,7 @@ export function resolveToken(className: string, cssProps: string[]): Record<stri
 /** The token the element currently renders, preferring a token class it already carries. */
 export function findMatchingToken(element: HTMLElement, spec: TokenSpec): string | null {
   const props = spec.matchProps ?? spec.cssProps
-  const computed = getComputedStyle(element)
+  const computed = getStyleOf(element)
   const matches = (token: string) => {
     const values = resolveToken(token, props)
     return props.every(p => normalizeForMatch(p, values[p]) === normalizeForMatch(p, computed.getPropertyValue(p)))

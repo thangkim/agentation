@@ -9,7 +9,8 @@ import { getControlPanelStore } from './use-control-panel-store'
 import { findEditableTextNode } from '../inspectors/find-editable-text-node'
 import { resolveToken, type TokenSpec } from '../inspectors/hds-tokens'
 import type { TokenChange } from '../types'
-import { isInPage, querySelectorDeep } from '../../utils/frame-pierce'
+import { isInPage, isRemoteElement, querySelectorDeep } from '../../utils/frame-pierce'
+import { setRemoteStyle } from '../../utils/remote-frame'
 
 // Escape special CSS selector characters in class names (e.g. Tailwind's `max-w-[800px]`)
 function escapeCssSelector(className: string): string {
@@ -54,6 +55,18 @@ function getElementPath(element: HTMLElement): string {
   }
 
   return path.join(' > ')
+}
+
+// Inline writes go through these so an element inside a frame the page cannot
+// read (mirrored by the extension's frame agent) changes in the real frame too.
+function writeStyle(el: HTMLElement, prop: string, value: string) {
+  el.style.setProperty(prop, value, 'important')
+  if (isRemoteElement(el)) setRemoteStyle(el, prop, value)
+}
+
+function clearStyle(el: HTMLElement, prop: string) {
+  el.style.removeProperty(prop)
+  if (isRemoteElement(el)) setRemoteStyle(el, prop, '')
 }
 
 // [RT-24] Merge transforms intelligently
@@ -195,12 +208,12 @@ export function useCssManipulation() {
     // Use 'important' priority to override Tailwind's important mode
     if (prop === 'transform') {
       const merged = mergeTransforms(el.style.transform, value)
-      el.style.setProperty('transform', merged, 'important')
+      writeStyle(el, 'transform', merged)
     } else if (prop === 'filter') {
       const merged = mergeFilters(el.style.filter, value)
-      el.style.setProperty('filter', merged, 'important')
+      writeStyle(el, 'filter', merged)
     } else {
-      el.style.setProperty(prop, value, 'important')
+      writeStyle(el, prop, value)
     }
 
     // Track change
@@ -245,8 +258,8 @@ export function useCssManipulation() {
 
   function setInline(el: HTMLElement, values: Record<string, string>) {
     for (const [cssProp, value] of Object.entries(values)) {
-      if (value) el.style.setProperty(cssProp, value, 'important')
-      else el.style.removeProperty(cssProp)
+      if (value) writeStyle(el, cssProp, value)
+      else clearStyle(el, cssProp)
     }
   }
 
@@ -301,9 +314,9 @@ export function useCssManipulation() {
     const originalValue = originals?.get(prop)
 
     if (originalValue !== undefined) {
-      el.style.setProperty(prop, originalValue, 'important')
+      writeStyle(el, prop, originalValue)
     } else {
-      el.style.removeProperty(prop)
+      clearStyle(el, prop)
     }
 
     return true
@@ -318,7 +331,7 @@ export function useCssManipulation() {
     const originals = originalStyles.value.get(path)
 
     // Clear current inline styles
-    el.style.cssText = ''
+    for (const prop of Array.from(el.style)) clearStyle(el, prop)
 
     // Restore token classes swapped by applyToken
     const className = originalClassName.value.get(path)
@@ -327,7 +340,7 @@ export function useCssManipulation() {
     // Restore originals
     if (originals) {
       for (const [prop, value] of originals) {
-        el.style.setProperty(prop, value, 'important')
+        writeStyle(el, prop, value)
       }
     }
 
@@ -365,9 +378,9 @@ export function useCssManipulation() {
         const textNode = findEditableTextNode(el)
         if (textNode) textNode.nodeValue = change.oldValue
       } else if (change.oldValue) {
-        el.style.setProperty(change.property, change.oldValue, 'important')
+        writeStyle(el, change.property, change.oldValue)
       } else {
-        el.style.removeProperty(change.property)
+        clearStyle(el, change.property)
       }
     }
     return true
@@ -385,7 +398,7 @@ export function useCssManipulation() {
         const textNode = findEditableTextNode(el)
         if (textNode) textNode.nodeValue = change.newValue
       } else {
-        el.style.setProperty(change.property, change.newValue, 'important')
+        writeStyle(el, change.property, change.newValue)
       }
     }
     return true

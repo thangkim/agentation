@@ -20,11 +20,15 @@
 // parts emptied (see cullOffscreen); localStorage 'agentation-draw-cull' = 'off'
 // turns that off.
 //
+// Iframes the page cannot read (sandboxed, cross-origin) are painted afterwards
+// from the extension's frame agent; see utils/capture-remote-frames.ts.
+//
 // modern-screenshot is an optional dependency. If it is missing or throws,
 // Draw mode still opens on a plain light-grey canvas.
 //
 
 import { captureWithVideoFrames } from '../../utils/capture-video-frames'
+import { paintRemoteFrames } from '../../utils/capture-remote-frames'
 
 export type ViewportShot = {
   /** PNG data URL, natural size width × dpr by height × dpr. */
@@ -201,6 +205,8 @@ export async function captureViewport(): Promise<ViewportShot> {
       // Composite on the page background at exactly width × dpr by height × dpr.
       const out = blankCanvas(width, height, dpr, pageBackground())
       out.getContext('2d')?.drawImage(shot, 0, 0, out.width, out.height)
+      // Sandboxed and cross-origin iframes render empty above; the extension's frame agent can fill them in.
+      await paintRemoteFrames(out, width, height, dpr).catch(() => 0)
       return { src: out.toDataURL('image/png'), width, height, dpr }
     } catch (err) {
       console.warn('[Agentation] Draw mode capture failed, using a blank canvas:', err)

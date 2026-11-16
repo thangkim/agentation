@@ -2,6 +2,7 @@
 // CSS Inspection — Read computed styles and group by category
 // =============================================================================
 
+import { getStyleOf } from '../../utils/frame-pierce'
 import type { CssPropertyGroup, CssProperty, ElementCategory } from '../types'
 
 // CSS property groups (from Phase 3 plan)
@@ -213,7 +214,7 @@ export function useCssInspection() {
   // Get computed styles for an element grouped by category.
   // When category is provided, tags groups as primary/secondary and sorts primary first.
   function inspectElement(element: HTMLElement, category?: ElementCategory): CssPropertyGroup[] {
-    const computedStyle = window.getComputedStyle(element)
+    const computedStyle = getStyleOf(element)
     const groups: CssPropertyGroup[] = []
 
     for (const group of CSS_PROPERTY_GROUPS) {
@@ -322,7 +323,7 @@ export function useCssInspection() {
 
   // Get a single property value
   function getPropertyValue(element: HTMLElement, propName: string): string {
-    return window.getComputedStyle(element).getPropertyValue(propName)
+    return getStyleOf(element).getPropertyValue(propName)
   }
 
   return {

@@ -104,15 +104,47 @@ export function useEventIsolation(_options: {
     }
   }
 
+  /** The element a key event started on, looking through shadow roots. */
+  function originOf(e: Event): Element | null {
+    const first = e.composedPath()[0]
+    return first instanceof Element ? first : (e.target as Element | null)
+  }
+
+  function isTextField(el: Element | null): boolean {
+    if (!el) return false
+    return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || (el as HTMLElement).isContentEditable
+  }
+
+  // Characters typed into an agentation field belong to that field. A host page
+  // with its own hotkeys (or a modal that swallows keys) would otherwise eat the
+  // digits typed into a size or padding value. Only text-producing keys are
+  // held back, so Escape, Enter, Tab, arrows and shortcuts still reach whoever
+  // listens for them.
+  function onTypingKey(e: KeyboardEvent): void {
+    if (e.isComposing) return
+    const textKey = e.type === 'keypress' || (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) ||
+      e.key === 'Backspace' || e.key === 'Delete'
+    if (!textKey) return
+    const origin = originOf(e)
+    if (isTextField(origin) && isAgentationElement(origin)) e.stopPropagation()
+  }
+
+  // The window sees an event before the document does, so these run ahead of a
+  // focus trap or dismiss layer the page registered on the document at any time.
+  // (Registered on the document they lose to whichever listener was added first.)
+  const KEY_EVENTS = ['keydown', 'keypress', 'keyup'] as const
+
   onMounted(() => {
-    document.addEventListener('pointerdown', onPointerDown, true)
-    document.addEventListener('blur', onBlur, true)
-    document.addEventListener('focusin', onFocusIn, true)
+    window.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('blur', onBlur, true)
+    window.addEventListener('focusin', onFocusIn, true)
+    for (const type of KEY_EVENTS) window.addEventListener(type, onTypingKey, true)
   })
 
   onUnmounted(() => {
-    document.removeEventListener('pointerdown', onPointerDown, true)
-    document.removeEventListener('blur', onBlur, true)
-    document.removeEventListener('focusin', onFocusIn, true)
+    window.removeEventListener('pointerdown', onPointerDown, true)
+    window.removeEventListener('blur', onBlur, true)
+    window.removeEventListener('focusin', onFocusIn, true)
+    for (const type of KEY_EVENTS) window.removeEventListener(type, onTypingKey, true)
   })
 }

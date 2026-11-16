@@ -21,6 +21,7 @@ import { useCssManipulation } from './composables/use-css-manipulation'
 import { useChangeTracker } from './composables/use-change-tracker'
 import { getControlPanelStore } from './composables/use-control-panel-store'
 import { useInspectPanel } from '../composables/use-inspect-panel'
+import { ensureStylesLoaded, getStyleOf, isRemoteElement } from '../utils/frame-pierce'
 import { classifyElement } from './inspectors/element-classifier'
 import { findEditableTextNode } from './inspectors/find-editable-text-node'
 import { getTokenSpec, findMatchingToken, describeToken, type TokenSpec } from './inspectors/hds-tokens'
@@ -96,7 +97,7 @@ const LONGHANDS: Record<string, string[]> = {
 function read(prop: string): string {
   void revision.value
   if (!props.element) return ''
-  const value = getComputedStyle(props.element).getPropertyValue(READ_AS[prop] ?? prop)
+  const value = getStyleOf(props.element).getPropertyValue(READ_AS[prop] ?? prop)
   return NORMALIZE[prop]?.[value] ?? value
 }
 
@@ -141,10 +142,19 @@ function ensureBorderStyle(prop: string, widths: string[]) {
   if (read('border-style') === 'none') manipulation.applyStyle('border-style', 'solid')
 }
 
+// A frame the page cannot read answers computed styles asynchronously, so the
+// fields re-read once the frame has taken the edit and reported back.
+function refreshRemote() {
+  const el = props.element
+  if (!el || !isRemoteElement(el)) return
+  void ensureStylesLoaded(el).then(() => { revision.value++ })
+}
+
 function apply(prop: string, value: string) {
   for (const cssProp of AXIS_SIDES[prop] ?? [prop]) manipulation.applyStyle(cssProp, value)
   ensureBorderStyle(prop, [value])
   didChange(prop, value)
+  refreshRemote()
 }
 
 function applyToken(prop: string, className: string) {
@@ -155,6 +165,7 @@ function applyToken(prop: string, className: string) {
   if (!inline) return
   ensureBorderStyle(prop, Object.values(inline))
   didChange(prop, className)
+  refreshRemote()
 }
 
 const context: EditorContext = {
@@ -226,7 +237,7 @@ const EMPTY_SHADOW = /^(?:rgba\(0, 0, 0, 0\) 0px 0px 0px 0px(?:, )?)+$/
 function parentFlex(el: HTMLElement): { column: boolean } | null {
   const parent = el.parentElement
   if (!parent) return null
-  const style = getComputedStyle(parent)
+  const style = getStyleOf(parent)
   return style.display.includes('flex') ? { column: style.flexDirection.startsWith('column') } : null
 }
 
@@ -237,7 +248,7 @@ function detectSizeMode(el: HTMLElement, axis: 'width' | 'height'): SizeMode {
 
   if (/^(fit-content|max-content)$/.test(inline)) return 'hug'
   if (/^100(\.0+)?%$/.test(inline)) return 'fill'
-  if (flex && (flex.column ? axis === 'height' : axis === 'width') && parseFloat(getComputedStyle(el).flexGrow) > 0) return 'fill'
+  if (flex && (flex.column ? axis === 'height' : axis === 'width') && parseFloat(getStyleOf(el).flexGrow) > 0) return 'fill'
 
   const actual = measure()
   // Briefly size to content to see what the element would hug to, then put everything back
@@ -259,7 +270,7 @@ function detectSizeMode(el: HTMLElement, axis: 'width' | 'height'): SizeMode {
 
   const parent = el.parentElement
   if (parent) {
-    const style = getComputedStyle(parent)
+    const style = getStyleOf(parent)
     const inner = axis === 'width'
       ? parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
       : parent.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
@@ -269,7 +280,7 @@ function detectSizeMode(el: HTMLElement, axis: 'width' | 'height'): SizeMode {
 }
 
 function detectBoxMode(el: HTMLElement, kind: 'padding' | 'margin'): BoxMode {
-  const style = getComputedStyle(el)
+  const style = getStyleOf(el)
   const [top, right, bottom, left] = SIDES.map(side => style.getPropertyValue(`${kind}-${side}`))
   if ([top, right, bottom, left].every(value => parseFloat(value) === 0)) return 'none'
   if (top === right && right === bottom && bottom === left) return 'all'
@@ -278,7 +289,7 @@ function detectBoxMode(el: HTMLElement, kind: 'padding' | 'margin'): BoxMode {
 }
 
 function seedRevealed(el: HTMLElement) {
-  const style = getComputedStyle(el)
+  const style = getStyleOf(el)
   const get = (prop: string) => style.getPropertyValue(prop)
   revealed.clear()
 
@@ -312,6 +323,7 @@ watch(() => props.element, (el) => {
   tokenOptions = new Map()
   elementKey.value++
   if (!el) return
+  if (isRemoteElement(el)) void ensureStylesLoaded(el).then(() => { revision.value++ })
   sizeMode.width = detectSizeMode(el, 'width')
   sizeMode.height = detectSizeMode(el, 'height')
   boxMode.padding = detectBoxMode(el, 'padding')
@@ -334,7 +346,10 @@ const flexParent = computed(() => {
 
 function sizeOf(axis: 'width' | 'height'): number {
   void revision.value
-  return axis === 'width' ? props.element.offsetWidth : props.element.offsetHeight
+  const el = props.element
+  // A mirror element has no layout of its own; its rect carries the frame's real geometry
+  if (isRemoteElement(el)) return el.getBoundingClientRect()[axis]
+  return axis === 'width' ? el.offsetWidth : el.offsetHeight
 }
 
 function isMainAxis(axis: 'width' | 'height'): boolean {
@@ -347,6 +362,37 @@ function leaveFill(axis: 'width' | 'height') {
   if (!isMainAxis(axis) && props.element.style.alignSelf === 'stretch') apply('align-self', 'auto')
 }
 
+// `width`/`height` size the content box unless the page sets border-box, so the
+// field's outer measurement has to give up the padding and border to land right.
+function cssSizeFor(axis: 'width' | 'height', outer: number): number {
+  const style = getStyleOf(props.element)
+  if (style.boxSizing === 'border-box') return outer
+  const sides = axis === 'width' ? ['left', 'right'] : ['top', 'bottom']
+  const edge = sides.reduce((sum, side) =>
+    sum + (parseFloat(style.getPropertyValue(`padding-${side}`)) || 0) + (parseFloat(style.getPropertyValue(`border-${side}-width`)) || 0), 0)
+  return Math.max(0, outer - edge)
+}
+
+// A fixed size the page quietly overrides (a flex item that shrinks, a min or
+// max bound) looks like an input that does nothing, so lift whatever is in the way.
+function makeSizeStick(axis: 'width' | 'height', outer: number) {
+  const el = props.element
+  if (isRemoteElement(el)) return
+  const missed = () => Math.abs((axis === 'width' ? el.offsetWidth : el.offsetHeight) - outer) > 1
+  if (!missed()) return
+
+  if (isMainAxis(axis) && parseFloat(read('flex-shrink')) > 0) {
+    apply('flex-shrink', '0')
+    if (!missed()) return
+  }
+  const style = getStyleOf(el)
+  const target = cssSizeFor(axis, outer)
+  const min = parseFloat(style.getPropertyValue(`min-${axis}`))
+  if (Number.isFinite(min) && min > target) apply(`min-${axis}`, `${target}px`)
+  const max = parseFloat(style.getPropertyValue(`max-${axis}`))
+  if (Number.isFinite(max) && max < target) apply(`max-${axis}`, `${target}px`)
+}
+
 function setSizeMode(axis: 'width' | 'height', mode: SizeMode) {
   sizeMode[axis] = mode
   if (mode !== 'fill') leaveFill(axis)
@@ -354,7 +400,9 @@ function setSizeMode(axis: 'width' | 'height', mode: SizeMode) {
   if (mode === 'hug') {
     apply(axis, axis === 'width' ? 'fit-content' : 'auto')
   } else if (mode === 'fixed') {
-    apply(axis, `${sizeOf(axis)}px`)
+    const outer = sizeOf(axis)
+    apply(axis, `${cssSizeFor(axis, outer)}px`)
+    makeSizeStick(axis, outer)
   } else if (flexParent.value && isMainAxis(axis)) {
     apply('flex-grow', '1')
     apply(axis, 'auto')
@@ -369,7 +417,8 @@ function setSizeMode(axis: 'width' | 'height', mode: SizeMode) {
 function setSize(axis: 'width' | 'height', px: number) {
   sizeMode[axis] = 'fixed'
   leaveFill(axis)
-  apply(axis, `${px}px`)
+  apply(axis, `${cssSizeFor(axis, px)}px`)
+  makeSizeStick(axis, px)
 }
 
 // -----------------------------------------------------------------------------

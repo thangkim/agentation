@@ -4,6 +4,8 @@
 // components (buttons, badges, chips, etc.) can have their text edited.
 // =============================================================================
 
+import { getStyleOf } from '../../utils/frame-pierce'
+
 /**
  * Tags whose text content should never be offered for editing.
  * These are either invisible (script/style) or have dedicated controls (input).
@@ -53,7 +55,7 @@ export function findEditableTextNode(element: HTMLElement): Text | null {
       if (parent && !parent.offsetParent && parent !== document.body) {
         // Check for common visibility patterns — aria-hidden, display:none ancestors
         if (parent.getAttribute('aria-hidden') === 'true') return NodeFilter.FILTER_REJECT
-        const style = getComputedStyle(parent)
+        const style = getStyleOf(parent)
         if (style.display === 'none' || style.visibility === 'hidden') return NodeFilter.FILTER_REJECT
       }
 

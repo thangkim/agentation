@@ -22,6 +22,8 @@
 //     deactivate              stop tracking
 //     pull { ver }            send what changed since snapshot `ver`
 //     details { rid, id }     computed styles of the element with stable id `id`
+//     style { id, ops }       inline style edits for the element with stable id `id`
+//     capture { rid }         render the visible part of the frame (works without `activate`)
 //
 //   agent -> toolbar
 //     ready                   this frame has an agent (sent on load)
@@ -30,6 +32,7 @@
 //     geometry { ver, rects, viewport }   same structure, new rects
 //     clean { ver }           nothing changed
 //     details { rid, id, styles }
+//     capture { rid, html, width, height, background }   XHTML with inlined styles, or html: null
 //
 // `rects` is a Float32Array [left, top, width, height] per element, in the
 // frame's own viewport, in depth-first order of `tree`.
@@ -68,6 +71,13 @@
     'letter-spacing', 'text-align', 'width', 'height', 'padding', 'margin', 'border', 'border-radius',
     'display', 'position', 'top', 'right', 'bottom', 'left', 'z-index', 'flex-direction', 'justify-content',
     'align-items', 'gap', 'opacity', 'visibility', 'overflow', 'box-shadow', 'transform', 'object-fit',
+    // Longhands and layout flags the Edit panel reads and writes
+    'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+    'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+    'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width', 'border-style',
+    'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius',
+    'min-width', 'min-height', 'max-width', 'max-height', 'box-sizing',
+    'flex-grow', 'flex-shrink', 'align-self', 'font-variant-numeric', 'text-shadow', 'background-image',
   ]
 
   const parentOrigin = (() => {
@@ -209,6 +219,206 @@
     post({ type: 'details', rid: message.rid, id: message.id, styles })
   }
 
+  // Inline style edits from the toolbar's Edit panel. Only plain property names
+  // and string values are accepted; the toolbar is the one asking, and the frame
+  // is the one being edited, so this never evaluates anything.
+  const PROP_RE = /^-{0,2}[a-z][a-z0-9-]*$/
+
+  function applyStyle(message) {
+    const el = elById.get(message.id)
+    if (!el || !el.isConnected || !el.style || !Array.isArray(message.ops)) return
+    for (const op of message.ops) {
+      if (!Array.isArray(op)) continue
+      const [prop, value, priority] = op
+      if (typeof prop !== 'string' || !PROP_RE.test(prop)) continue
+      if (typeof value === 'string' && value) {
+        el.style.setProperty(prop, value, priority === 'important' ? 'important' : '')
+      } else {
+        el.style.removeProperty(prop)
+      }
+    }
+    markDirty(false)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Capture for Draw mode
+  // ---------------------------------------------------------------------------
+  //
+  // The toolbar cannot screenshot a frame it cannot read, so the frame describes
+  // itself: a copy of <body> with the computed style of every element written
+  // inline, serialized as XHTML. The toolbar draws it through an SVG
+  // <foreignObject> image, which runs no script and loads nothing, so nothing in
+  // this string can act on the embedding page.
+
+  const CAPTURE_MAX_NODES = 5000
+  const CAPTURE_MAX_CHARS = 6000000
+  const CAPTURE_SKIP = new Set([
+    'script', 'style', 'link', 'meta', 'title', 'base', 'noscript', 'template', 'head',
+    'iframe', 'object', 'embed', 'video', 'audio', 'source', 'track', 'param', 'dialog',
+  ])
+  const XML_BAD_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f￾￿]/g
+
+  const CAPTURE_PROPS = [
+    'display', 'position', 'top', 'right', 'bottom', 'left', 'float', 'clear', 'z-index',
+    'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 'box-sizing',
+    'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+    'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+    'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
+    'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',
+    'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
+    'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius',
+    'outline-width', 'outline-style', 'outline-color', 'outline-offset',
+    'background-color', 'background-image', 'background-size', 'background-position', 'background-repeat', 'background-clip',
+    'color', 'font-family', 'font-size', 'font-weight', 'font-style', 'font-variant-numeric', 'line-height',
+    'letter-spacing', 'word-spacing', 'text-align', 'text-decoration-line', 'text-decoration-color', 'text-decoration-style',
+    'text-transform', 'text-indent', 'text-shadow', 'text-overflow', 'white-space', 'word-break', 'overflow-wrap',
+    'overflow-x', 'overflow-y', 'opacity', 'visibility', 'box-shadow', 'transform', 'transform-origin',
+    'filter', 'mix-blend-mode', 'clip-path',
+    'flex-direction', 'flex-wrap', 'flex-grow', 'flex-shrink', 'flex-basis', 'order',
+    'align-items', 'align-self', 'align-content', 'justify-content', 'justify-items', 'justify-self',
+    'row-gap', 'column-gap', 'grid-template-columns', 'grid-template-rows', 'grid-auto-flow',
+    'grid-column-start', 'grid-column-end', 'grid-row-start', 'grid-row-end',
+    'object-fit', 'object-position', 'vertical-align', 'list-style-type', 'table-layout', 'border-collapse',
+    'fill', 'stroke', 'stroke-width',
+  ]
+
+  function isVisibleBox(s) {
+    return s.display !== 'none'
+  }
+
+  function copyStyle(src, dst, s) {
+    let text = ''
+    for (const prop of CAPTURE_PROPS) {
+      const value = s.getPropertyValue(prop)
+      if (value) text += prop + ':' + value + ';'
+    }
+    dst.setAttribute('style', text)
+  }
+
+  function imageData(img) {
+    try {
+      if (!img.complete || !img.naturalWidth) return ''
+      const canvas = document.createElement('canvas')
+      canvas.width = img.naturalWidth
+      canvas.height = img.naturalHeight
+      canvas.getContext('2d').drawImage(img, 0, 0)
+      return canvas.toDataURL('image/png')
+    } catch {
+      return ''
+    }
+  }
+
+  function cloneForCapture(src, state) {
+    if (state.count >= CAPTURE_MAX_NODES) return null
+    const tag = src.localName
+    if (CAPTURE_SKIP.has(tag)) return null
+    const s = getComputedStyle(src)
+    if (!isVisibleBox(s)) return null
+    state.count++
+
+    if (tag === 'svg') {
+      const svg = src.cloneNode(true)
+      copyStyle(src, svg, s)
+      return svg
+    }
+
+    const name = tag === 'body' ? 'div' : tag
+    const out = document.createElement(name)
+    for (const attr of src.attributes) {
+      const n = attr.name
+      if (n === 'style' || n === 'class' || n === 'id' || n.startsWith('on') || n === 'srcdoc' || n === 'srcset') continue
+      if (n === 'src' || n === 'href' || n === 'poster' || n === 'action' || n === 'formaction') continue
+      try {
+        out.setAttribute(n, attr.value)
+      } catch {}
+    }
+    copyStyle(src, out, s)
+
+    if (tag === 'img') {
+      const data = imageData(src)
+      if (data) out.setAttribute('src', data)
+      return out
+    }
+    if (tag === 'canvas') {
+      let data = ''
+      try {
+        data = src.toDataURL('image/png')
+      } catch {}
+      const img = document.createElement('img')
+      img.setAttribute('style', out.getAttribute('style') || '')
+      if (data) img.setAttribute('src', data)
+      return img
+    }
+    if (tag === 'input') {
+      if (src.type !== 'checkbox' && src.type !== 'radio') out.setAttribute('value', src.value)
+      else if (src.checked) out.setAttribute('checked', 'checked')
+      return out
+    }
+    if (tag === 'textarea') {
+      out.appendChild(document.createTextNode(src.value))
+      return out
+    }
+    if (tag === 'select') {
+      for (const option of src.options) {
+        const o = document.createElement('option')
+        o.textContent = option.textContent
+        if (option.selected) o.setAttribute('selected', 'selected')
+        out.appendChild(o)
+      }
+      return out
+    }
+
+    for (let node = src.firstChild; node; node = node.nextSibling) {
+      if (node.nodeType === 1) {
+        const child = cloneForCapture(node, state)
+        if (child) out.appendChild(child)
+      } else if (node.nodeType === 3) {
+        out.appendChild(document.createTextNode(node.nodeValue))
+      }
+    }
+    return out
+  }
+
+  function paintedBackground() {
+    for (const el of [document.documentElement, document.body]) {
+      if (!el) continue
+      const color = getComputedStyle(el).backgroundColor
+      if (color && color !== 'transparent' && !/rgba\([^)]*,\s*0\)$/.test(color)) return color
+    }
+    return '#ffffff'
+  }
+
+  function captureFrame(message) {
+    let html = null
+    const width = window.innerWidth
+    const height = window.innerHeight
+    try {
+      const body = document.body
+      if (body && width > 0 && height > 0) {
+        const clone = cloneForCapture(body, { count: 0 })
+        if (clone) {
+          const bs = getComputedStyle(body)
+          const top = (parseFloat(bs.marginTop) || 0) - window.scrollY
+          const left = (parseFloat(bs.marginLeft) || 0) - window.scrollX
+          clone.style.setProperty('margin-top', top + 'px', 'important')
+          clone.style.setProperty('margin-left', left + 'px', 'important')
+          clone.style.setProperty('overflow', 'visible', 'important')
+          const root = document.createElement('div')
+          root.setAttribute(
+            'style',
+            'position:relative;overflow:hidden;width:' + width + 'px;height:' + height + 'px;background:' + paintedBackground(),
+          )
+          root.appendChild(clone)
+          const text = new XMLSerializer().serializeToString(root).replace(XML_BAD_CHARS, '')
+          if (text.length <= CAPTURE_MAX_CHARS) html = text
+        }
+      }
+    } catch {
+      html = null
+    }
+    post({ type: 'capture', rid: message.rid, html, width, height })
+  }
+
   // ---------------------------------------------------------------------------
   // Change tracking
   // ---------------------------------------------------------------------------
@@ -299,6 +509,12 @@
           break
         case 'details':
           if (active) sendDetails(data)
+          break
+        case 'style':
+          if (active) applyStyle(data)
+          break
+        case 'capture':
+          captureFrame(data)
           break
       }
     },

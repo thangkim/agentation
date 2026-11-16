@@ -32,6 +32,7 @@ const ACTIVATE_RETRY_MS = 5000
 const POLL_MS = 400
 const INTEREST_MS = 3000
 const DETAILS_TIMEOUT_MS = 1500
+const CAPTURE_TIMEOUT_MS = 3000
 
 const TAG_RE = /^[a-z][a-z0-9-]*$/
 
@@ -108,6 +109,7 @@ const remotesByFrame = new WeakMap<Element, RemoteFrame>()
 const remotesByDoc = new WeakMap<Document, RemoteFrame>()
 let listening = false
 let requestSeq = 0
+const captures = new Map<number, (shot: RemoteFrameShot | null) => void>()
 
 const NO_RECT = new Float32Array(0)
 
@@ -173,6 +175,48 @@ export function ensureRemoteElementDetails(el: Element): Promise<void> {
     const timer = setTimeout(done, DETAILS_TIMEOUT_MS)
     remote.pending.set(rid, { el, done })
     send(remote, { type: 'details', rid, id })
+  })
+}
+
+/**
+ * Writes an inline style onto the real element a mirror element stands for, so
+ * an edit made in the panel shows up inside the frame. An empty `value` removes
+ * the property. Does nothing for an element that is not a mirror.
+ */
+export function setRemoteStyle(el: Element, prop: string, value: string, important = true): void {
+  const remote = remotesByDoc.get(el.ownerDocument)
+  const id = remote?.idOf.get(el)
+  if (!remote || id === undefined) return
+  send(remote, { type: 'style', id, ops: [[prop, value, important ? 'important' : '']] })
+}
+
+export type RemoteFrameShot = {
+  /** XHTML (inline styles) of the frame's visible part, sized `width` × `height` CSS px. */
+  html: string
+  width: number
+  height: number
+}
+
+/**
+ * Asks the frame agent in a frame the page cannot read to describe what the frame
+ * shows right now. Null when there is no agent, it does not answer in time, or the
+ * frame is empty. Works whether or not the frame is being mirrored.
+ */
+export function captureRemoteFrame(frame: HTMLIFrameElement): Promise<RemoteFrameShot | null> {
+  if (typeof window === 'undefined') return Promise.resolve(null)
+  const win = safeContentWindow(frame)
+  if (!win) return Promise.resolve(null)
+  const remote = remotesByFrame.get(frame) ?? createRemote(frame, win)
+  return new Promise((resolve) => {
+    const rid = ++requestSeq
+    const finish = (shot: RemoteFrameShot | null) => {
+      clearTimeout(timer)
+      captures.delete(rid)
+      resolve(shot)
+    }
+    const timer = setTimeout(() => finish(null), CAPTURE_TIMEOUT_MS)
+    captures.set(rid, finish)
+    send(remote, { type: 'capture', rid })
   })
 }
 
@@ -308,12 +352,23 @@ function onMessage(event: MessageEvent) {
     case 'details':
       applyDetails(remote, data)
       break
+    case 'capture':
+      applyCapture(data)
+      break
   }
 }
 
 // ---------------------------------------------------------------------------
 // Mirror
 // ---------------------------------------------------------------------------
+
+function applyCapture(data: Record<string, unknown>) {
+  const finish = captures.get(num(data.rid, -1))
+  if (!finish) return
+  const width = num(data.width)
+  const height = num(data.height)
+  finish(typeof data.html === 'string' && data.html && width > 0 && height > 0 ? { html: data.html, width, height } : null)
+}
 
 function resetMirror(remote: RemoteFrame) {
   remote.hasSnapshot = false
