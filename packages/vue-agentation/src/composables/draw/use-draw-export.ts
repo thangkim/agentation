@@ -16,6 +16,7 @@ import { nextTick } from 'vue'
 import type { DrawLayer, Point } from './types'
 import type { DrawSession } from './use-draw-session'
 import { layerDisplayName } from './use-draw-scene'
+import { sampleCurve } from './geometry'
 import {
   classifyStroke,
   describeGesture,
@@ -122,8 +123,12 @@ function describeLayer(layer: DrawLayer): string {
     }
     case 'line':
     case 'arrow': {
-      const [a, b] = layer.points.map(p => toScene(layer, p))
-      const line: DescribePoint[] = Array.from({ length: 11 }, (_, i) => ({ x: a.x + ((b.x - a.x) * i) / 10, y: a.y + ((b.y - a.y) * i) / 10 }))
+      const pts = layer.points.map(p => toScene(layer, p))
+      const a = pts[0]
+      const b = pts[pts.length - 1]
+      // Eleven points along the line, following its curve when it has been bent.
+      const along = sampleCurve(pts, 20)
+      const line: DescribePoint[] = Array.from({ length: 11 }, (_, i) => along[Math.round((i * (along.length - 1)) / 10)])
       const names = namesAtPoints(samplePoints(line), nameAt)
       const gesture = layer.type === 'arrow' ? 'arrow' : classifyStroke(line) === 'underline' ? 'underline' : 'drawing'
       if (layer.type === 'arrow') {

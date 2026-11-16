@@ -28,10 +28,12 @@ import {
   angleDeg,
   boxCenter,
   boxFromPoints,
+  fromLocal,
   ROTATE_CURSOR,
   boxesIntersect,
   chaikin,
   cornerScale,
+  curveMidpoints,
   dragBox,
   handleCursor,
   hitHandle,
@@ -40,6 +42,7 @@ import {
   localizePoints,
   normalizeDeg,
   pointInRotatedBox,
+  refitLinePoints,
   resizeAnchored,
   resizeBox,
   rotatedBounds,
@@ -48,6 +51,7 @@ import {
   snapAngle,
   snapLineEnd,
   thinPoints,
+  toLocal,
   unionBounds,
   visibleHandles,
   type ResizeHandle,
@@ -62,6 +66,10 @@ export type DrawTools = ReturnType<typeof useDrawTools>
 const DRAG_THRESHOLD = 3
 /** Screen px tolerance for hitting strokes. */
 const HIT_TOLERANCE = 4
+/** Screen px around a line's point or middle dot where a press grabs it. */
+const DOT_HIT = 7
+
+const isLineLayer = (l: DrawLayer | null | undefined): l is LineLayer => l?.type === 'line' || l?.type === 'arrow'
 
 // -----------------------------------------------------------------------------
 // Text measuring (DOM): one canvas, cached per font and line
@@ -97,6 +105,7 @@ type Gesture =
   | { kind: 'rotate'; layer0: DrawLayer; startAngle: number; recorded: boolean }
   | { kind: 'band'; start: Point; base: string[]; additive: boolean }
   | { kind: 'lift'; start: Point; down: PointerEvent; started: boolean; latest: Point; latestEvent: PointerEvent; cancelled: boolean }
+  | { kind: 'vertex'; layer0: LineLayer; index: number; start: Point; recorded: boolean; moved: boolean }
   | { kind: 'shape'; type: DrawShape; start: Point; layerId: string | null }
   | { kind: 'pen'; raw: Point[]; layerId: string | null }
 
@@ -110,7 +119,14 @@ export type SelectionFrame = {
   dashed: boolean
   handles: ResizeHandle[]
   rotate: boolean
+  /** Lines and arrows are edited through their points: no outline, no box handles. */
+  bare: boolean
 }
+
+/** The points of a line or arrow on show, and the dots between them, in scene px. */
+export type LineDots = { id: string; points: Point[]; mids: Point[] }
+
+type DotHit = { layer: LineLayer; kind: 'point' | 'mid'; index: number }
 
 export function useDrawTools(core: DrawCore) {
   const { scene, view, editingTextId } = core
@@ -121,6 +137,8 @@ export function useDrawTools(core: DrawCore) {
   const band = ref<Box | null>(null)
   /** Layer under the pointer with the Select tool (for a hover outline). */
   const hoverId = ref<string | null>(null)
+  /** Line or arrow under the pointer, selected or not: its points show. */
+  const hoverLineId = ref<string | null>(null)
 
   let gesture: Gesture | null = null
   let hoverCursor = 'default'
@@ -143,20 +161,82 @@ export function useDrawTools(core: DrawCore) {
     if (selected.length === 0) return null
     if (selected.length > 1) {
       const box = unionBounds(selected.map(l => rotatedBounds(l, l.rotation)))
-      return box ? { box, rotation: 0, dashed: false, handles: [], rotate: false } : null
+      return box ? { box, rotation: 0, dashed: false, handles: [], rotate: false, bare: false } : null
     }
     const layer = selected[0]
     const editing = editingTextId.value === layer.id
     const interactive = core.tool.value === 'select' && !editing
     const isText = layer.type === 'text'
+    const isLine = isLineLayer(layer)
     return {
       box: { x: layer.x, y: layer.y, width: layer.width, height: layer.height },
       rotation: layer.rotation,
       dashed: isText,
-      handles: interactive ? visibleHandles(layer, view.zoom.value, isText) : [],
-      rotate: interactive,
+      handles: interactive && !isLine ? visibleHandles(layer, view.zoom.value, isText) : [],
+      rotate: interactive && !isLine,
+      bare: isLine,
     }
   })
+
+  /** The line or arrow whose points are on show: the one selected alone, else the one under the pointer. */
+  function dotsLayer(): LineLayer | null {
+    if (core.tool.value !== 'select' || editingTextId.value) return null
+    const sel = scene.selectedLayers.value
+    if (sel.length === 1 && isLineLayer(sel[0])) return sel[0]
+    const hovered = hoverLineId.value ? scene.getLayer(hoverLineId.value) : undefined
+    return isLineLayer(hovered) && hovered.visible && scene.isEditable(hovered) ? hovered : null
+  }
+
+  const lineDots = computed<LineDots | null>(() => {
+    const layer = dotsLayer()
+    if (!layer) return null
+    const toScene = (q: Point) => fromLocal(q, layer, layer.rotation)
+    return {
+      id: layer.id,
+      points: layer.points.map(toScene),
+      // The dots between points hide while one is being dragged.
+      mids: gesturing.value ? [] : curveMidpoints(layer.points).map(toScene),
+    }
+  })
+
+  /** A point or middle dot of the line on show under `p`. Points win over dots. */
+  function dotAt(p: Point): DotHit | null {
+    const layer = dotsLayer()
+    if (!layer) return null
+    const r = DOT_HIT / view.zoom.value
+    const q = toLocal(p, layer, layer.rotation)
+    const near = (a: Point) => Math.hypot(q.x - a.x, q.y - a.y) <= r
+    const pi = layer.points.findIndex(near)
+    if (pi >= 0) return { layer, kind: 'point', index: pi }
+    const mi = curveMidpoints(layer.points).findIndex(near)
+    return mi >= 0 ? { layer, kind: 'mid', index: mi } : null
+  }
+
+  /** Grab a point, or insert a new one at a middle dot and grab that. */
+  function startDot(hit: DotHit, p: Point): void {
+    const layer0 = JSON.parse(JSON.stringify(hit.layer)) as LineLayer
+    scene.select([layer0.id])
+    if (hit.kind === 'point') {
+      setGesture({ kind: 'vertex', layer0, index: hit.index, start: p, recorded: false, moved: false })
+      return
+    }
+    const g: Extract<Gesture, { kind: 'vertex' }> = { kind: 'vertex', layer0, index: hit.index + 1, start: p, recorded: false, moved: true }
+    ensureRecorded(g)
+    const points = [...layer0.points]
+    points.splice(g.index, 0, curveMidpoints(layer0.points)[hit.index])
+    const patch = refitLinePoints(layer0, layer0.rotation, points)
+    scene.updateLayer(layer0.id, patch)
+    g.layer0 = { ...layer0, ...patch }
+    setGesture(g)
+  }
+
+  function removePoint(hit: DotHit): void {
+    const { layer } = hit
+    if (hit.kind !== 'point' || hit.index === 0 || hit.index === layer.points.length - 1) return
+    scene.history.record()
+    core.marquee.value = null
+    scene.updateLayer(layer.id, refitLinePoints(layer, layer.rotation, layer.points.filter((_, i) => i !== hit.index)))
+  }
 
   /**
    * Topmost selectable mark under `p`. Image layers (the screenshot, pasted or
@@ -312,6 +392,12 @@ export function useDrawTools(core: DrawCore) {
       return
     }
 
+    const dot = dotAt(p)
+    if (dot) {
+      startDot(dot, p)
+      return
+    }
+
     // With a pixel selection, dragging anywhere lifts its pixels, like Photoshop's Move tool.
     // A click that never drags falls through to the normal click below.
     if (core.marquee.value && !e.shiftKey && !handle) {
@@ -369,6 +455,22 @@ export function useDrawTools(core: DrawCore) {
       return
     }
 
+    if (g.kind === 'vertex') {
+      if (!g.moved) {
+        if (!dragged(g.start, p)) return
+        g.moved = true
+      }
+      ensureRecorded(g)
+      const l0 = g.layer0
+      let q = toLocal(p, l0, l0.rotation)
+      const last = l0.points.length - 1
+      // Shift on an end point snaps it to 45° from its neighbour, as when drawing.
+      const neighbour = g.index === 0 ? l0.points[1] : g.index === last ? l0.points[last - 1] : null
+      if (e.shiftKey && neighbour) q = snapLineEnd(neighbour, q)
+      scene.updateLayer(l0.id, refitLinePoints(l0, l0.rotation, l0.points.map((pt, i) => (i === g.index ? q : pt))))
+      return
+    }
+
     if (g.kind === 'lift') {
       g.latest = p
       g.latestEvent = e
@@ -403,8 +505,7 @@ export function useDrawTools(core: DrawCore) {
       const r = resizeBox(l0, l0.rotation, g.handle, p, e.shiftKey, e.altKey)
       const patch: Partial<DrawLayer> = { ...r.box }
       if (l0.type === 'line' || l0.type === 'arrow') {
-        const [a, b] = scalePoints(l0.points, l0.width, l0.height, r)
-        ;(patch as Partial<LineLayer>).points = [a, b]
+        ;(patch as Partial<LineLayer>).points = scalePoints(l0.points, l0.width, l0.height, r)
       } else if (l0.type === 'pen') {
         ;(patch as Partial<PenLayer>).points = scalePoints(l0.points, l0.width, l0.height, r)
       }
@@ -424,18 +525,26 @@ export function useDrawTools(core: DrawCore) {
   }
 
   function selectHover(p: Point): void {
+    if (dotAt(p)) {
+      hoverId.value = null
+      hoverCursor = 'move'
+      return
+    }
     const handle = scene.selectedLayers.value.length === 1 ? handleAt(p) : null
     if (handle) {
       hoverId.value = null
+      hoverLineId.value = null
       hoverCursor = handleCursor(handle, frame.value?.rotation ?? 0)
       return
     }
     if (core.marquee.value) {
       hoverId.value = null
+      hoverLineId.value = null
       hoverCursor = 'move'
       return
     }
     const hit = layerAt(p)
+    hoverLineId.value = isLineLayer(hit) ? hit.id : null
     hoverId.value = hit && !scene.selection.value.includes(hit.id) ? hit.id : null
     hoverCursor = hit && scene.selection.value.includes(hit.id) ? 'move' : 'default'
   }
@@ -490,6 +599,8 @@ export function useDrawTools(core: DrawCore) {
   }
 
   function selectDoubleClick(_e: MouseEvent, p: Point): void {
+    const dot = dotAt(p)
+    if (dot) return removePoint(dot)
     const hit = layerAt(p)
     if (hit?.type === 'text') editText(hit.id)
   }
@@ -502,7 +613,7 @@ export function useDrawTools(core: DrawCore) {
     if (type === 'rect' || type === 'ellipse') return dragBox(start, p, e.shiftKey, e.altKey)
     const end = e.shiftKey ? snapLineEnd(start, p) : p
     const loc = localizePoints([start, end])
-    return { ...loc, points: [loc.points[0], loc.points[1]] as [Point, Point] }
+    return loc
   }
 
   function shapeMove(type: DrawShape, e: PointerEvent, p: Point): void {
@@ -513,7 +624,7 @@ export function useDrawTools(core: DrawCore) {
     if (!g.layerId) {
       const layer = type === 'rect' || type === 'ellipse'
         ? scene.addLayer({ type, ...geo })
-        : scene.addLayer({ type, ...(geo as Box & { points: [Point, Point] }) })
+        : scene.addLayer({ type, ...(geo as Box & { points: Point[] }) })
       g.layerId = layer.id
     } else {
       scene.updateLayer(g.layerId, geo)
@@ -586,6 +697,7 @@ export function useDrawTools(core: DrawCore) {
       const g = gesture
       if (g?.kind === 'move' && g.moved) return 'move'
       if (g?.kind === 'lift' && g.started) return 'move'
+      if (g?.kind === 'vertex') return 'move'
       if (g?.kind === 'rotate') return ROTATE_CURSOR
       if (g?.kind === 'resize') return handleCursor(g.handle, g.layer0.rotation)
       return hoverCursor
@@ -701,5 +813,6 @@ export function useDrawTools(core: DrawCore) {
     band,
     hoverId,
     frame,
+    lineDots,
   }
 }

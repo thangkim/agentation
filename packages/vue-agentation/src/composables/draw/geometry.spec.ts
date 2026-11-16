@@ -3,9 +3,13 @@ import type { DrawLayer, Point } from './types'
 import { DEFAULT_DRAW_STYLE } from './types'
 import {
   arrowGeometry,
+  arrowShape,
   boxCorners,
   chaikin,
   cornerScale,
+  curveMidpoints,
+  curvePath,
+  curveSegments,
   dragBox,
   distToSegment,
   fromLocal,
@@ -16,9 +20,11 @@ import {
   localizePoints,
   normalizeDeg,
   pointInRotatedBox,
+  refitLinePoints,
   resizeAnchored,
   resizeBox,
   rotatedBounds,
+  sampleCurve,
   scaleFontSize,
   scalePoints,
   smoothPath,
@@ -120,6 +126,78 @@ describe('arrow head', () => {
   it('handles a zero-length arrow', () => {
     const g = arrowGeometry({ x: 5, y: 5 }, { x: 5, y: 5 }, 4)
     expect(Number.isFinite(g.head[1].x)).toBe(true)
+  })
+})
+
+describe('curved lines', () => {
+  const A = { x: 0, y: 0 }
+  const B = { x: 100, y: 50 }
+  const C = { x: 200, y: 0 }
+
+  it('keeps two points straight', () => {
+    expect(curvePath([A, C])).toBe('M0 0C66.67 0 133.33 0 200 0')
+    expect(curveMidpoints([A, C])).toHaveLength(1)
+    closePt(curveMidpoints([A, C])[0], { x: 100, y: 0 })
+  })
+  it('passes through every point', () => {
+    const segs = curveSegments([A, B, C])
+    expect(segs).toHaveLength(2)
+    expect(segs[0][0]).toEqual(A)
+    expect(segs[0][3]).toEqual(B)
+    expect(segs[1][0]).toEqual(B)
+    expect(segs[1][3]).toEqual(C)
+  })
+  it('bends three points into a symmetric arc', () => {
+    const [m1, m2] = curveMidpoints([A, B, C])
+    close(m1.y, m2.y)
+    close(m1.x + m2.x, 200)
+    expect(m1.y).toBeGreaterThan(0)
+    expect(m1.y).toBeLessThan(50)
+  })
+  it('samples the curve, ends included', () => {
+    const pts = sampleCurve([A, B, C], 8)
+    expect(pts).toHaveLength(17)
+    expect(pts[0]).toEqual(A)
+    expect(pts[16]).toEqual(C)
+  })
+  it('hits a bent arrow on its curve, not on the old chord', () => {
+    const arrow = layer({ type: 'arrow', x: 0, y: 0, width: 200, height: 50, points: [A, B, C] })
+    expect(hitLayer(arrow, B, 3)).toBe(true)
+    expect(hitLayer(arrow, { x: 100, y: 0 }, 3)).toBe(false)
+  })
+  it('points the head along the curve, and the shaft stops inside it', () => {
+    const { d, head } = arrowShape([A, B, C], 4)
+    expect(head[0]).toEqual(C)
+    // Arriving from above on the right half: the head leans back up-left.
+    expect(head[1].y).not.toBeCloseTo(head[2].y, 1)
+    const nums = d.match(/-?\d+(\.\d+)?/g)!.map(Number)
+    expect(nums[nums.length - 2]).toBeLessThan(200)
+    expect(nums[nums.length - 2]).toBeGreaterThan(200 - 14)
+  })
+  it('draws a straight arrow as before', () => {
+    const { head } = arrowShape([A, { x: 100, y: 0 }], 4)
+    expect(head[0]).toEqual({ x: 100, y: 0 })
+    close(head[1].y, -head[2].y)
+  })
+})
+
+describe('refitLinePoints', () => {
+  it('re-bounds the points and keeps them in place on screen', () => {
+    const box = { x: 100, y: 100, width: 200, height: 0 }
+    const rotation = 30
+    const before = [{ x: 0, y: 0 }, { x: 200, y: 0 }]
+    const moved = [{ x: 0, y: 0 }, { x: 100, y: 60 }, { x: 200, y: 0 }]
+    const next = refitLinePoints(box, rotation, moved)
+    // Every point's screen position is the same as if the old box had grown to hold it.
+    moved.forEach((p, i) => {
+      const was = fromLocal(p, box, rotation)
+      const now = fromLocal(next.points[i], next, rotation)
+      close(now.x, was.x)
+      close(now.y, was.y)
+    })
+    expect(before).toHaveLength(2)
+    expect(next.width).toBe(200)
+    expect(next.height).toBe(60)
   })
 })
 

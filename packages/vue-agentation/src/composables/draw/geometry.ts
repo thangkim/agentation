@@ -223,10 +223,120 @@ export function smoothPath(points: Point[]): string {
 }
 
 // -----------------------------------------------------------------------------
+// Curves through line and arrow points
+// -----------------------------------------------------------------------------
+
+/** One cubic Bézier: start, two control points, end. */
+export type Bezier = [Point, Point, Point, Point]
+
+const lerpPoint = (a: Point, b: Point, t: number): Point => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t })
+
+/**
+ * Cubic segments that pass through every point (Catmull-Rom). Two points give
+ * one straight segment; three or more give a smooth curve. The two phantom end
+ * points extrapolate the curvature, so three points make a plain arc.
+ */
+export function curveSegments(points: Point[]): Bezier[] {
+  const n = points.length
+  if (n < 2) return []
+  if (n === 2) return [[points[0], lerpPoint(points[0], points[1], 1 / 3), lerpPoint(points[0], points[1], 2 / 3), points[1]]]
+  const phantom = (a: Point, b: Point, c: Point): Point => ({ x: 3 * a.x - 3 * b.x + c.x, y: 3 * a.y - 3 * b.y + c.y })
+  const ext = [phantom(points[0], points[1], points[2]), ...points, phantom(points[n - 1], points[n - 2], points[n - 3])]
+  const out: Bezier[] = []
+  for (let i = 0; i < n - 1; i++) {
+    const [p0, p1, p2, p3] = [ext[i], ext[i + 1], ext[i + 2], ext[i + 3]]
+    out.push([
+      p1,
+      { x: p1.x + (p2.x - p0.x) / 6, y: p1.y + (p2.y - p0.y) / 6 },
+      { x: p2.x - (p3.x - p1.x) / 6, y: p2.y - (p3.y - p1.y) / 6 },
+      p2,
+    ])
+  }
+  return out
+}
+
+export function bezierAt(b: Bezier, t: number): Point {
+  const u = 1 - t
+  const [w0, w1, w2, w3] = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t]
+  return {
+    x: w0 * b[0].x + w1 * b[1].x + w2 * b[2].x + w3 * b[3].x,
+    y: w0 * b[0].y + w1 * b[1].y + w2 * b[2].y + w3 * b[3].y,
+  }
+}
+
+/** The part of `b` from its start to parameter `t`. */
+function bezierHead(b: Bezier, t: number): Bezier {
+  const p01 = lerpPoint(b[0], b[1], t)
+  const p12 = lerpPoint(b[1], b[2], t)
+  const p23 = lerpPoint(b[2], b[3], t)
+  const p012 = lerpPoint(p01, p12, t)
+  const p123 = lerpPoint(p12, p23, t)
+  return [b[0], p01, p012, lerpPoint(p012, p123, t)]
+}
+
+/** `b` cut short so it ends about `back` before its real end (straight-line distance). */
+function trimBezierEnd(b: Bezier, back: number): Bezier {
+  const end = b[3]
+  if (back <= 0) return b
+  if (Math.hypot(b[0].x - end.x, b[0].y - end.y) <= back) return bezierHead(b, 0)
+  let lo = 0
+  let hi = 1
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2
+    const p = bezierAt(b, mid)
+    if (Math.hypot(p.x - end.x, p.y - end.y) > back) lo = mid
+    else hi = mid
+  }
+  return bezierHead(b, lo)
+}
+
+function bezierPath(segments: Bezier[]): string {
+  if (segments.length === 0) return ''
+  const a = segments[0][0]
+  let d = `M${r2(a.x)} ${r2(a.y)}`
+  for (const [, c1, c2, e] of segments) d += `C${r2(c1.x)} ${r2(c1.y)} ${r2(c2.x)} ${r2(c2.y)} ${r2(e.x)} ${r2(e.y)}`
+  return d
+}
+
+/** SVG path through a line's points. */
+export function curvePath(points: Point[]): string {
+  return bezierPath(curveSegments(points))
+}
+
+/** Points along the curve, for hit testing and for describing it. */
+export function sampleCurve(points: Point[], perSegment = 16): Point[] {
+  const segs = curveSegments(points)
+  if (segs.length === 0) return points.slice()
+  const out: Point[] = [segs[0][0]]
+  for (const seg of segs) for (let i = 1; i <= perSegment; i++) out.push(bezierAt(seg, i / perSegment))
+  return out
+}
+
+/** The point halfway along each segment, on the curve: where the "add a point" dots sit. */
+export function curveMidpoints(points: Point[]): Point[] {
+  return curveSegments(points).map(seg => bezierAt(seg, 0.5))
+}
+
+/**
+ * Local points changed (moved, added or removed) in the frame of a layer's
+ * current box. Returns the new box and points. The points are bounds-fitted
+ * again, and the box is placed so that every point stays where it is on screen
+ * even when the layer is rotated.
+ */
+export function refitLinePoints(box: Box, rotation: number, local: Point[]): Box & { points: Point[] } {
+  const loc = localizePoints(local.map(p => ({ x: box.x + p.x, y: box.y + p.y })))
+  const c = rotatePoint(boxCenter(loc), boxCenter(box), rotation)
+  return { x: c.x - loc.width / 2, y: c.y - loc.height / 2, width: loc.width, height: loc.height, points: loc.points }
+}
+
+// -----------------------------------------------------------------------------
 // Arrow head
 // -----------------------------------------------------------------------------
 
-/** Filled triangle at `end`, sized from the stroke width. The shaft stops inside the head. */
+/**
+ * Filled triangle at `end`, sized from the stroke width. The shaft stops inside
+ * the head. `start` gives the direction and the room the head may take.
+ */
 export function arrowGeometry(start: Point, end: Point, strokeWidth: number): { shaftEnd: Point; head: [Point, Point, Point] } {
   const len = Math.hypot(end.x - start.x, end.y - start.y)
   const headLen = Math.min(Math.max(10, strokeWidth * 3.5), len)
@@ -243,6 +353,25 @@ export function arrowGeometry(start: Point, end: Point, strokeWidth: number): { 
       { x: base.x + uy * halfWidth, y: base.y - ux * halfWidth },
     ],
   }
+}
+
+/**
+ * Shaft path and head of an arrow through `points`. The head points along the
+ * curve's tangent at the end; the shaft is cut short so it stays inside the head.
+ */
+export function arrowShape(points: Point[], strokeWidth: number): { d: string; head: [Point, Point, Point] } {
+  const segs = curveSegments(points)
+  if (segs.length === 0) return { d: '', head: [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }] }
+  const last = segs[segs.length - 1]
+  const end = last[3]
+  const chord = Math.hypot(end.x - last[0].x, end.y - last[0].y)
+  // Tangent at the end: from the last control point, or further back when they coincide.
+  const from = [last[2], last[1], last[0]].find(c => Math.hypot(end.x - c.x, end.y - c.y) > 1e-6) ?? last[0]
+  const tlen = Math.hypot(end.x - from.x, end.y - from.y)
+  const virtualStart = tlen === 0 ? from : { x: end.x - ((end.x - from.x) / tlen) * chord, y: end.y - ((end.y - from.y) / tlen) * chord }
+  const g = arrowGeometry(virtualStart, end, strokeWidth)
+  const back = Math.hypot(end.x - g.shaftEnd.x, end.y - g.shaftEnd.y)
+  return { d: bezierPath([...segs.slice(0, -1), trimBezierEnd(last, back)]), head: g.head }
 }
 
 // -----------------------------------------------------------------------------
@@ -270,7 +399,7 @@ export function hitLayer(layer: DrawLayer, p: Point, tol: number): boolean {
     }
     case 'line':
     case 'arrow':
-      return distToSegment(q, layer.points[0], layer.points[1]) <= Math.max(layer.style.strokeWidth / 2, tol)
+      return distToPolyline(q, sampleCurve(layer.points)) <= Math.max(layer.style.strokeWidth / 2, tol)
     case 'pen':
       return distToPolyline(q, layer.points) <= Math.max(layer.style.strokeWidth / 2, tol)
   }

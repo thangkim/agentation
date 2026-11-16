@@ -12,7 +12,7 @@
 //   - (x, y, width, height) is the UNROTATED box, top-left origin, scene px.
 //   - rotation is in degrees, clockwise, about the box centre.
 //   - Line, arrow and pen points are LOCAL px relative to (x, y). The box is
-//     the bounding box of the points. Resizing scales points with the box.
+//     the bounding box of the points (for a curve, of its through-points). Resizing scales points with the box.
 //   - Text: the box fits the rendered text; style.fontSize is the font size in
 //     scene px. Scaling a text box by a corner scales fontSize with it.
 //
@@ -77,8 +77,12 @@ export type ShapeLayer = LayerBase & { type: 'rect' | 'ellipse' }
 
 export type LineLayer = LayerBase & {
   type: 'line' | 'arrow'
-  /** [start, end] in local px. For arrows the head is at `end`. */
-  points: [Point, Point]
+  /**
+   * Local px, start first, end last; for arrows the head is at the end. Two
+   * points make a straight line. More points make a smooth curve through all
+   * of them (added by dragging the dot at the middle of a segment).
+   */
+  points: Point[]
 }
 
 export type PenLayer = LayerBase & {

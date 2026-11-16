@@ -17,7 +17,7 @@ import { computed, onBeforeUnmount } from 'vue'
 import type { DrawLayer } from '../../composables/draw/types'
 import { useDrawContext } from '../../composables/draw/use-draw-session'
 import { measureTextLayout } from '../../composables/draw/use-draw-tools'
-import { TEXT_FONT_FAMILY, TEXT_LINE_HEIGHT, arrowGeometry, smoothPath } from '../../composables/draw/geometry'
+import { TEXT_FONT_FAMILY, TEXT_LINE_HEIGHT, arrowShape, curvePath, smoothPath } from '../../composables/draw/geometry'
 
 const props = defineProps<{ layer: DrawLayer }>()
 
@@ -46,11 +46,13 @@ const shapePaint = computed(() =>
 
 const penPath = computed(() => (props.layer.type === 'pen' ? smoothPath(props.layer.points) : ''))
 
+const linePath = computed(() => (props.layer.type === 'line' ? curvePath(props.layer.points) : ''))
+
 const arrow = computed(() => {
   const l = props.layer
   if (l.type !== 'arrow') return null
-  const g = arrowGeometry(l.points[0], l.points[1], l.style.strokeWidth)
-  return { shaftEnd: g.shaftEnd, head: g.head.map(p => `${p.x},${p.y}`).join(' ') }
+  const g = arrowShape(l.points, l.style.strokeWidth)
+  return { d: g.d, head: g.head.map(p => `${p.x},${p.y}`).join(' ') }
 })
 
 const editing = computed(() => session.editingTextId.value === props.layer.id)
@@ -138,22 +140,10 @@ function onBlur(): void {
       v-bind="shapePaint"
     />
     <g v-else-if="props.layer.type === 'line'" :transform="`translate(${props.layer.x} ${props.layer.y})`">
-      <line
-        :x1="props.layer.points[0].x"
-        :y1="props.layer.points[0].y"
-        :x2="props.layer.points[1].x"
-        :y2="props.layer.points[1].y"
-        v-bind="strokeAttrs"
-      />
+      <path :d="linePath" v-bind="strokeAttrs" />
     </g>
     <g v-else-if="props.layer.type === 'arrow' && arrow" :transform="`translate(${props.layer.x} ${props.layer.y})`">
-      <line
-        :x1="props.layer.points[0].x"
-        :y1="props.layer.points[0].y"
-        :x2="arrow.shaftEnd.x"
-        :y2="arrow.shaftEnd.y"
-        v-bind="strokeAttrs"
-      />
+      <path :d="arrow.d" v-bind="strokeAttrs" />
       <polygon
         :points="arrow.head"
         :fill="props.layer.style.color"
