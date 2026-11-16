@@ -22,10 +22,10 @@ const shortcuts = useShortcutBindings()
 const ITEM_SHORTCUTS: Partial<Record<ToolbarItemId, { ids: ShortcutId[]; joiner: string }>> = {
   feedback: { ids: ['feedback'], joiner: '' },
   edit: { ids: ['edit'], joiner: '' },
-  draw: { ids: ['pen'], joiner: '' },
+  draw: { ids: ['pen', 'draw'], joiner: ' ' },
   shapes: { ids: ['rect', 'ellipse', 'line', 'arrow'], joiner: ' ' },
   text: { ids: ['text'], joiner: '' },
-  send: { ids: ['send', 'copy'], joiner: ' / ' },
+  send: { ids: ['copy'], joiner: '' },
   markers: { ids: ['markers'], joiner: '' },
   clear: { ids: ['clear'], joiner: '' },
   layout: { ids: ['layout'], joiner: '' },

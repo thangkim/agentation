@@ -79,8 +79,16 @@ export function useDrawHistory(layers: Ref<DrawLayer[]>, marquee: Ref<DrawMarque
     future.value = []
   }
 
+  /** Apply `fn` to the bottom layer of every snapshot (the screenshot, once its pixels arrive). */
+  function patchBottomLayer(fn: (layer: DrawLayer) => void): void {
+    for (const s of [...past.value, ...future.value]) {
+      const bottom = s.layers[0]
+      if (bottom) fn(bottom)
+    }
+  }
+
   const canUndo = computed(() => past.value.length > 0)
   const canRedo = computed(() => future.value.length > 0)
 
-  return { record, undo, redo, cancel, dropLast, reset, canUndo, canRedo }
+  return { record, undo, redo, cancel, dropLast, reset, patchBottomLayer, canUndo, canRedo }
 }

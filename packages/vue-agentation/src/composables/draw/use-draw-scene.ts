@@ -89,8 +89,34 @@ export function useDrawScene(opts: { style: Ref<DrawStyle> }) {
     return layers.value.findIndex(layer => layer.id === id)
   }
 
-  /** Start a fresh scene on a new screenshot. Clears selection, history and numbering. */
-  function reset(shot: { src: string; width: number; height: number; dpr: number }): void {
+  /**
+   * The screenshot layer exists but its pixels are still being captured (the
+   * stage opens before the shot is done, so Draw never waits on a slow page).
+   * Anything that reads pixels waits on `whenShotReady()` first.
+   */
+  const shotPending = ref(false)
+  let shotWaiters: Array<() => void> = []
+
+  function releaseShotWaiters(): void {
+    const waiting = shotWaiters
+    shotWaiters = []
+    for (const resolve of waiting) resolve()
+  }
+
+  /** Resolves at once when the screenshot has its pixels, else when they arrive (or the scene is cleared). */
+  function whenShotReady(): Promise<void> {
+    if (!shotPending.value) return Promise.resolve()
+    return new Promise<void>(resolve => shotWaiters.push(resolve))
+  }
+
+  /**
+   * Start a fresh scene on a new screenshot. Clears selection, history and
+   * numbering. `pending` starts it on an empty placeholder of the right size;
+   * `setScreenshot` fills the pixels in later.
+   */
+  function reset(shot: { src: string; width: number; height: number; dpr: number }, o: { pending?: boolean } = {}): void {
+    shotPending.value = !!o.pending
+    if (!o.pending) releaseShotWaiters()
     counters.clear()
     history.reset()
     selection.value = []
@@ -115,8 +141,28 @@ export function useDrawScene(opts: { style: Ref<DrawStyle> }) {
     ]
   }
 
+  /** The captured pixels arrive: fill the placeholder, in the live layer and in every undo snapshot. */
+  function setScreenshot(shot: { src: string; width: number; height: number; dpr: number }): void {
+    const bottom = layers.value[0]
+    if (bottom && bottom.type === 'image' && bottom.role === 'screenshot') {
+      const patch = (layer: DrawLayer): void => {
+        if (layer.type !== 'image' || layer.id !== bottom.id) return
+        layer.src = shot.src
+        layer.dpr = shot.dpr
+        layer.width = shot.width
+        layer.height = shot.height
+      }
+      patch(bottom)
+      history.patchBottomLayer(patch)
+    }
+    shotPending.value = false
+    releaseShotWaiters()
+  }
+
   /** Remove everything. */
   function clear(): void {
+    shotPending.value = false
+    releaseShotWaiters()
     counters.clear()
     history.reset()
     selection.value = []
@@ -268,6 +314,9 @@ export function useDrawScene(opts: { style: Ref<DrawStyle> }) {
     getLayer,
     indexOf,
     nextName,
+    shotPending,
+    whenShotReady,
+    setScreenshot,
     reset,
     clear,
     addLayer,

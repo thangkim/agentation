@@ -117,18 +117,83 @@ describe('Draw session: armed → commit', () => {
     expect(session.dock.docked.value).toBe(true)
   })
 
-  it('commit waits for a screenshot that is still being taken', async () => {
+  it('commit opens the stage at once on a placeholder and fills the pixels in when the capture lands', async () => {
     const session = createSession()
     session.enter('pen')
     await startCaptures()
     const done = session.commit()
     await vi.advanceTimersByTimeAsync(0)
-    expect(session.committing.value).toBe(true)
-    expect(session.active.value).toBe(false)
+    expect(session.active.value).toBe(true)
+    expect(session.armed.value).toBe(false)
+    expect(session.capturing.value).toBe(false)
+    expect(session.scene.shotPending.value).toBe(true)
+    expect(session.scene.screenshot.value?.src).toBe('')
+    expect(captureViewport).toHaveBeenCalledTimes(1)
     await finishShot(0)
     await done
-    expect(session.active.value).toBe(true)
-    expect(session.committing.value).toBe(false)
+    expect(session.scene.shotPending.value).toBe(false)
+    expect(session.scene.screenshot.value?.src).toBe(SHOT.src)
+  })
+
+  it('whenShotReady holds exports and pixel edits until the pixels land', async () => {
+    const session = createSession()
+    session.enter('pen')
+    await startCaptures()
+    void session.commit()
+    await vi.advanceTimersByTimeAsync(0)
+    let ready = false
+    void session.scene.whenShotReady().then(() => { ready = true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(ready).toBe(false)
+    await finishShot(0)
+    expect(ready).toBe(true)
+  })
+
+  it('undo after the pixels land keeps the screenshot', async () => {
+    const session = createSession()
+    session.enter('pen')
+    await startCaptures()
+    void session.commit()
+    await vi.advanceTimersByTimeAsync(0)
+    session.scene.addLayer({ type: 'rect', x: 1, y: 1, width: 10, height: 10 })
+    await finishShot(0)
+    session.scene.addLayer({ type: 'rect', x: 2, y: 2, width: 10, height: 10 })
+    session.scene.undo()
+    session.scene.undo()
+    expect(session.scene.markCount.value).toBe(0)
+    expect(session.scene.screenshot.value?.src).toBe(SHOT.src)
+    session.scene.redo()
+    session.scene.redo()
+    expect(session.scene.markCount.value).toBe(2)
+    expect(session.scene.screenshot.value?.src).toBe(SHOT.src)
+  })
+
+  it('the layers panel waits for the pixels, then opens', async () => {
+    const session = createSession(true)
+    session.enter('pen')
+    await startCaptures()
+    void session.commit()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(session.panelShown.value).toBe(false)
+    expect(session.dock.docked.value).toBe(false)
+    await finishShot(0)
+    expect(session.panelShown.value).toBe(true)
+    expect(session.dock.docked.value).toBe(true)
+  })
+
+  it('a failed capture is retried once, then Draw closes', async () => {
+    const session = createSession()
+    session.enter('pen')
+    await startCaptures()
+    void session.commit()
+    await vi.advanceTimersByTimeAsync(0)
+    shots[0].resolve(null)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(captureViewport).toHaveBeenCalledTimes(2)
+    shots[1].resolve(null)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(session.active.value).toBe(false)
+    expect(session.scene.screenshot.value).toBeUndefined()
   })
 
   it('retakes the screenshot after a scroll, and commit uses the fresh one', async () => {
@@ -144,13 +209,14 @@ describe('Draw session: armed → commit', () => {
 
     const done = session.commit()
     await vi.advanceTimersByTimeAsync(0)
-    expect(session.active.value).toBe(false)
+    expect(session.active.value).toBe(true)
+    expect(session.scene.screenshot.value?.src).toBe('')
     shots[1].resolve({ ...SHOT, src: 'fresh' })
     await done
     expect(session.scene.screenshot.value?.src).toBe('fresh')
   })
 
-  it('commit retakes inline when the page scrolled and the quiet period has not passed', async () => {
+  it('commit retakes behind the stage when the page scrolled and the quiet period has not passed', async () => {
     const session = createSession()
     session.enter('pen')
     await startCaptures()
@@ -181,7 +247,7 @@ describe('Draw session: armed → commit', () => {
     expect(captureViewport).toHaveBeenCalledTimes(1)
   })
 
-  it('exit while armed disarms, and a late screenshot does not open the stage', async () => {
+  it('exit while the stage waits on its screenshot drops the late pixels', async () => {
     const session = createSession()
     session.enter('pen')
     await startCaptures()
@@ -192,6 +258,7 @@ describe('Draw session: armed → commit', () => {
     await done
     expect(session.armed.value).toBe(false)
     expect(session.active.value).toBe(false)
+    expect(session.scene.screenshot.value).toBeUndefined()
     expect(session.capturing.value).toBe(false)
     expect(session.dock.docked.value).toBe(false)
   })
@@ -227,7 +294,7 @@ describe('Draw session: armed → commit', () => {
     expect(captureViewport).toHaveBeenCalledTimes(2)
   })
 
-  it('a press cancelled by Esc does not open the stage after Draw is armed again', async () => {
+  it('a stage left before its screenshot lands does not take the next arming over', async () => {
     const session = createSession()
     session.enter('pen')
     await startCaptures()
@@ -241,7 +308,6 @@ describe('Draw session: armed → commit', () => {
     await done
     expect(session.armed.value).toBe(true)
     expect(session.active.value).toBe(false)
-    expect(session.committing.value).toBe(false)
     expect(session.dock.docked.value).toBe(false)
   })
 
@@ -271,22 +337,21 @@ describe('Draw session: armed → commit', () => {
     expect(session.capturing.value).toBe(false)
   })
 
-  it('stops retaking when the page keeps scrolling and uses the last screenshot', async () => {
+  it('takes one screenshot behind the stage however much the page scrolls', async () => {
     const session = createSession()
     session.enter('pen')
     await startCaptures()
     await finishShot(0)
     window.dispatchEvent(new Event('scroll'))
     const done = session.commit()
-    for (let i = 1; i <= 3; i++) {
-      await startCaptures()
-      window.dispatchEvent(new Event('scroll'))
-      shots[i].resolve({ ...SHOT, src: `shot-${i}` })
-      await vi.advanceTimersByTimeAsync(0)
-    }
+    await startCaptures()
+    expect(captureViewport).toHaveBeenCalledTimes(2)
+    window.dispatchEvent(new Event('scroll'))
+    await vi.advanceTimersByTimeAsync(600)
+    expect(captureViewport).toHaveBeenCalledTimes(2)
+    shots[1].resolve({ ...SHOT, src: 'only' })
     await done
-    expect(captureViewport).toHaveBeenCalledTimes(4)
-    expect(session.scene.screenshot.value?.src).toBe('shot-3')
+    expect(session.scene.screenshot.value?.src).toBe('only')
     expect(session.active.value).toBe(true)
   })
 })

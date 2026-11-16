@@ -12,6 +12,7 @@
 // one synchronous pass: no paint happens in between.
 //
 
+import { nextTick } from 'vue'
 import type { DrawLayer, Point } from './types'
 import type { DrawSession } from './use-draw-session'
 import { layerDisplayName } from './use-draw-scene'
@@ -183,6 +184,10 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 
 /** Rasterise the scene at the screenshot's size × dpr. */
 export async function rasterizeDrawing(session: DrawSession): Promise<{ blob: Blob; png: string; width: number; height: number }> {
+  if (session.scene.shotPending.value) {
+    await session.scene.whenShotReady()
+    await nextTick()
+  }
   const shot = session.scene.screenshot.value
   const group = sceneGroup()
   if (!shot || !group) throw new Error('Draw mode is not showing')
@@ -210,6 +215,7 @@ export async function exportDrawing(session: DrawSession): Promise<DrawingExport
   session.tools.commit()
   session.editingTextId.value = null
   session.marquee.value = null
+  await session.scene.whenShotReady()
   await new Promise(r => requestAnimationFrame(() => r(null)))
   const marks = describeMarks(session)
   const { blob, png, width, height } = await rasterizeDrawing(session)

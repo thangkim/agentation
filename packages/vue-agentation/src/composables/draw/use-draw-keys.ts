@@ -22,8 +22,8 @@ import { useShortcutBindings, type ShortcutId } from '../use-shortcut-bindings'
 export type DrawKeyCallbacks = {
   /** F or E: leave Draw mode to Feedback or Edit (confirm first when there are marks). */
   leaveTo: (target: 'feedback' | 'edit') => void
-  /** S: send the drawing. */
-  send: () => void
+  /** S: copy the drawing. */
+  copy: () => void
   /** Shift+Option+A: collapse the toolbar (confirm first when there are marks). */
   toggleToolbar: () => void
   /** Esc with nothing to cancel, no selection and no marks: back to Feedback. */
@@ -38,6 +38,7 @@ const TOOL_ACTIONS: Partial<Record<ShortcutId, DrawTool>> = {
   select: 'select',
   marquee: 'marquee',
   pen: 'pen',
+  draw: 'pen',
   rect: 'rect',
   ellipse: 'ellipse',
   line: 'line',
@@ -200,7 +201,7 @@ export function useDrawKeys(session: DrawSession, cb: DrawKeyCallbacks) {
     }
     if (action === 'feedback') return cb.leaveTo('feedback')
     if (action === 'edit') return cb.leaveTo('edit')
-    if (action === 'send') return cb.send()
+    if (action === 'copy') return cb.copy()
 
     // P stays a pen alias while nothing in Draw mode is bound to it.
     const plainP = !action && e.code === 'KeyP' && !e.altKey && !e.shiftKey

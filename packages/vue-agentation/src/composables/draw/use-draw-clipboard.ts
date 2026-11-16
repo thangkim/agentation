@@ -348,6 +348,7 @@ export function useDrawClipboard(core: DrawCore) {
 
   /** Decode the marquee's layer and map the marquee to its pixels. Null if there's nothing to act on. */
   async function readArea(): Promise<Area | null> {
+    await scene.whenShotReady()
     const layer = marqueeLayer(marquee.value)
     const m = marquee.value
     if (!layer || !m) return null

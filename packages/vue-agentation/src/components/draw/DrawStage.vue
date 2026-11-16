@@ -53,14 +53,19 @@ function refit(): void {
   else view.fit(shot.width, shot.height)
 }
 
-watch(() => scene.screenshot.value?.src, (src) => {
-  if (src) void nextTick(refit)
-}, { immediate: true })
-
 /** Window resize, dock changes, toolbar height: re-fit only while the user hasn't zoomed or panned. */
 function refitIfAuto(): void {
   if (view.autoFit.value) refit()
 }
+
+// An empty src is the placeholder the stage opens on while the screenshot is
+// still being taken: fit to it now, and only adjust (never reset the user's
+// zoom) when the pixels arrive.
+watch(() => scene.screenshot.value?.src, (src, previous) => {
+  if (src === undefined) return
+  if (src !== '' && previous === '') void nextTick(refitIfAuto)
+  else void nextTick(refit)
+}, { immediate: true })
 watch(() => view.bottomGutter.value, refitIfAuto)
 watch(() => session.panelShown.value, () => void nextTick(refitIfAuto))
 
@@ -293,6 +298,7 @@ onBeforeUnmount(() => {
   <div
     :ref="setEl"
     class="draw-stage"
+    :class="{ 'is-pending': scene.shotPending.value && !session.panelShown.value }"
     data-agentation-draw-stage
     :style="{ cursor, left: session.panelShown.value ? `${DRAW_PANEL_WIDTH}px` : '0' }"
     @pointerdown="onPointerDown"
@@ -328,6 +334,14 @@ onBeforeUnmount(() => {
   user-select: none;
   -webkit-user-select: none;
   overscroll-behavior: none;
+}
+/* Screenshot still being taken: the live page shows through, so the stage looks the same as armed. */
+.draw-stage.is-pending {
+  background: transparent;
+}
+.draw-stage.is-pending .draw-stage-frame {
+  background: transparent;
+  box-shadow: none;
 }
 .draw-stage-frame {
   position: absolute;

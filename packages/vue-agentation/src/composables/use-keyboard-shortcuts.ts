@@ -43,8 +43,6 @@ export type KeyboardShortcutHandlers = {
   annotationCount: Ref<number>
   designPlacementCount: Ref<number>
   hasRearrangeState: Ref<boolean>
-  sendState: Ref<string>
-  hasValidWebhook: Ref<boolean>
 
   deactivate: () => void
   setIsActive: (val: boolean) => void
@@ -62,7 +60,6 @@ export type KeyboardShortcutHandlers = {
   toggleMarkers: () => void
   copyOutput: () => void
   clearAll: () => void
-  sendToWebhook: () => void
   cancelAnnotation: () => void
   toggleInspect: () => void
   showInspect: Ref<boolean>
@@ -105,8 +102,6 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     annotationCount,
     designPlacementCount,
     hasRearrangeState,
-    sendState,
-    hasValidWebhook,
     setIsActive,
     toggleFeedback,
     enterDraw,
@@ -119,7 +114,6 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     toggleMarkers,
     copyOutput,
     clearAll,
-    sendToWebhook,
     cancelAnnotation,
     toggleInspect,
     showInspect,
@@ -139,6 +133,7 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
   /** Draw actions that enter Draw mode with that tool. */
   const DRAW_ACTIONS: Partial<Record<ShortcutId, DrawTool | DrawShape>> = {
     pen: 'pen',
+    draw: 'pen',
     rect: 'rect',
     ellipse: 'ellipse',
     line: 'line',
@@ -317,14 +312,6 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
         if (annotationCount.value > 0 || designPlacementCount.value > 0 || hasRearrangeState.value) {
           e.preventDefault()
           clearAll()
-        }
-        return
-
-      // Send (measurement mode's key for this is taken by the toolbar's shortcuts popover)
-      case 'send':
-        if (annotationCount.value > 0 && hasValidWebhook.value && sendState.value === 'idle') {
-          e.preventDefault()
-          sendToWebhook()
         }
         return
     }

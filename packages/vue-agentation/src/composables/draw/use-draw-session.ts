@@ -9,11 +9,15 @@
 // Lifecycle:
 //   enter(tool)  arm Draw: pick the tool and screenshot the viewport in the
 //                background. The page stays live and nothing is frozen yet.
-//   commit(e)    the first press while armed: wait for the screenshot, start a
-//                fresh scene and open the stage over the page at 1:1, so the page
-//                looks frozen in place. The press starts the stroke on the stage;
-//                the layers panel and the dock follow once it is released
-//                (showPanel). Without a press it docks straight away.
+//   commit(e)    the first press while armed: start a fresh scene and open the
+//                stage over the page at 1:1, so the page looks frozen in place.
+//                A screenshot that is ready opens it at once. Otherwise the stage
+//                opens on a transparent placeholder and the pixels are filled in
+//                when the capture lands (the scene's whenShotReady gates exports
+//                and pixel edits), so a heavy page never makes the press wait.
+//                The press starts the stroke on the stage; the layers panel and
+//                the dock follow once it is released (showPanel). Without a
+//                press it docks straight away.
 //   exit()       disarm, or undock and drop the scene
 //   clearDrawing() back to the original screenshot, staying in Draw mode
 //   refresh()    take a fresh screenshot and start over, staying in Draw mode
@@ -127,8 +131,6 @@ export function useDrawSession(options: DrawSessionOptions = {}) {
   const armed = ref(false)
   /** A screenshot is being taken (armed, or refreshing). */
   const capturing = ref(false)
-  /** The first press has happened and the stage is waiting for the screenshot. */
-  const committing = ref(false)
   /**
    * The layers panel is showing and the page is docked. Hidden by default, or
    * when collapsed: the stage then covers the viewport at 1:1.
@@ -154,8 +156,6 @@ export function useDrawSession(options: DrawSessionOptions = {}) {
 
   /** Quiet period after the last scroll or resize before the screenshot is retaken. */
   const RECAPTURE_DELAY_MS = 350
-  /** Extra screenshots a press may take when the page keeps moving, then it uses the last one. */
-  const MAX_INLINE_RETAKES = 2
   /** A queued screenshot stops waiting for the one before it after this long. */
   const QUEUE_WAIT_MS = 10000
 
@@ -163,19 +163,25 @@ export function useDrawSession(options: DrawSessionOptions = {}) {
   // patched setTimeout holds its callbacks until unfreeze, so the screenshot
   // would never start and the first press would wait for good.
   let pendingShot: Promise<ViewportShot | null> | null = null
+  /** The screenshot that finished while the page was still unchanged, if any. */
+  let readyShot: ViewportShot | null = null
+  /** Numbers each stage opening that waits on a screenshot, so a late capture can tell it was left. */
+  let installToken = 0
+  /** The layers panel was asked for while the screenshot was pending; it opens once the pixels land. */
+  let panelWanted = false
   /** The page scrolled or resized after the screenshot was started. */
   let shotStale = false
   let recaptureTimer: ReturnType<typeof setTimeout> | null = null
-  /** Bumped on every disarm, so a commit that outlives its arming can tell. */
-  let generation = 0
   /** The last screenshot started, running or queued. */
   let captureTail: Promise<unknown> = Promise.resolve()
   /** Numbers each screenshot; a stale number means it was superseded or Draw was left. */
   let captureSeq = 0
 
-  function startCapture(): void {
+  /** `quiet` captures behind an open stage, which must stay usable meanwhile. */
+  function startCapture(quiet = false): void {
     shotStale = false
-    capturing.value = true
+    readyShot = null
+    capturing.value = !quiet
     const previous = captureTail
     const seq = ++captureSeq
     const run: Promise<ViewportShot | null> = (async () => {
@@ -195,8 +201,10 @@ export function useDrawSession(options: DrawSessionOptions = {}) {
     })()
     pendingShot = run
     captureTail = run
-    void run.then(() => {
-      if (pendingShot === run) capturing.value = false
+    void run.then((shot) => {
+      if (pendingShot !== run) return
+      capturing.value = false
+      if (shot && !shotStale) readyShot = shot
     })
   }
 
@@ -214,7 +222,7 @@ export function useDrawSession(options: DrawSessionOptions = {}) {
     clearRecaptureTimer()
     recaptureTimer = originalSetTimeout(() => {
       recaptureTimer = null
-      if (armed.value && !committing.value) startCapture()
+      if (armed.value) startCapture()
     }, RECAPTURE_DELAY_MS)
   }
 
@@ -225,13 +233,13 @@ export function useDrawSession(options: DrawSessionOptions = {}) {
     window[method]('resize', onViewportChange, { passive: true })
   }
 
-  function disarm(): void {
+  /** `keepCapture`: the stage is opening on the running screenshot, so leave it alone. */
+  function disarm(keepCapture = false): void {
     if (!armed.value) return
     armed.value = false
-    committing.value = false
-    generation++
-    captureSeq++
+    if (!keepCapture) captureSeq++
     pendingShot = null
+    readyShot = null
     shotStale = false
     capturing.value = false
     clearRecaptureTimer()
@@ -253,44 +261,66 @@ export function useDrawSession(options: DrawSessionOptions = {}) {
     startCapture()
   }
 
+  /** Open the stage on `shot`, taken before docking so the page has not reflowed into it. */
+  function openStage(shot: ViewportShot, press: PointerEvent | undefined): void {
+    original = shot
+    scene.reset(shot)
+    resetTransient()
+    disarm()
+    active.value = true
+    if (!press) settleLayersPanel()
+  }
+
   /**
-   * Open the stage: wait for a screenshot that still matches the screen, start
-   * a fresh scene and dock the page. Captured before docking, so the page has
-   * not reflowed into it.
+   * Open the stage. A screenshot that is ready and still matches the screen
+   * opens it at once. Otherwise the stage opens on a placeholder and the
+   * running (or, if the page moved, a fresh) screenshot is installed when it
+   * lands: nothing can change under the stage, so one capture is enough.
    */
   async function commit(press?: PointerEvent): Promise<void> {
-    if (!armed.value || committing.value) return
-    const id = generation
-    committing.value = true
+    if (!armed.value) return
     if (press) watchPress(press)
-    try {
-      let started = 0
-      const stale = () => shotStale && started <= MAX_INLINE_RETAKES
-      let shot: ViewportShot | null
-      for (;;) {
-        if (!pendingShot || stale()) {
-          clearRecaptureTimer()
-          startCapture()
-          started++
-        }
-        const run = pendingShot
-        shot = await run
-        // Left Draw while waiting (and maybe armed again since): not this press any more.
-        if (id !== generation) return
-        if (pendingShot === run && !stale()) break
+    if (readyShot && !shotStale) return openStage(readyShot, press)
+
+    if (!pendingShot || shotStale) {
+      clearRecaptureTimer()
+      startCapture(true)
+    }
+    const run = pendingShot!
+    const token = ++installToken
+    scene.reset(
+      { src: '', width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio || 1 },
+      { pending: true },
+    )
+    resetTransient()
+    original = null
+    disarm(true)
+    active.value = true
+    if (!press) settleLayersPanel()
+    await installShot(token, run)
+  }
+
+  /** Fill the placeholder with the captured pixels, then open the panel if it was asked for meanwhile. */
+  async function installShot(token: number, run: Promise<ViewportShot | null>): Promise<void> {
+    let shot = await run
+    if (token !== installToken || !active.value) return
+    if (!shot) {
+      try {
+        shot = await captureViewport()
+      } catch (err) {
+        console.warn('[Agentation] Draw mode capture failed:', err)
       }
-      if (!shot) {
-        dropPress()
-        return disarm()
-      }
-      original = shot
-      scene.reset(shot)
-      resetTransient()
-      disarm()
-      active.value = true
-      if (!press) settleLayersPanel()
-    } finally {
-      if (id === generation) committing.value = false
+      if (token !== installToken || !active.value) return
+    }
+    if (!shot) {
+      leaveStage()
+      return
+    }
+    original = shot
+    scene.setScreenshot(shot)
+    if (panelWanted) {
+      panelWanted = false
+      showPanel()
     }
   }
 
@@ -329,19 +359,25 @@ export function useDrawSession(options: DrawSessionOptions = {}) {
   /** Show the layers panel and dock the page. */
   function showPanel(opts: { instant?: boolean } = {}): void {
     if (!active.value || panelShown.value) return
+    // Docking reflows the page, which the screenshot must not see.
+    if (scene.shotPending.value) {
+      panelWanted = true
+      return
+    }
     panelShown.value = true
     dock.dock(opts)
   }
 
   /** Collapse the layers panel and give the page back its full width. */
   function hidePanel(): void {
+    panelWanted = false
     if (!panelShown.value) return
     panelShown.value = false
     dock.undock()
   }
 
   function togglePanel(): void {
-    if (panelShown.value) hidePanel()
+    if (panelShown.value || panelWanted) hidePanel()
     else showPanel()
   }
 
@@ -353,7 +389,13 @@ export function useDrawSession(options: DrawSessionOptions = {}) {
   /** Leave Draw mode and drop the drawing. Callers confirm first when there are marks. */
   function exit(): void {
     if (armed.value) return disarm()
+    leaveStage()
+  }
+
+  function leaveStage(): void {
     if (!active.value) return
+    installToken++
+    panelWanted = false
     dropPress()
     active.value = false
     panelShown.value = false
@@ -365,6 +407,13 @@ export function useDrawSession(options: DrawSessionOptions = {}) {
 
   /** Remove every mark and restore the original screenshot. Stays in Draw mode. */
   function clearDrawing(): void {
+    if (scene.shotPending.value) {
+      const shot = scene.screenshot.value
+      if (!shot) return
+      scene.reset({ src: '', width: shot.width, height: shot.height, dpr: shot.dpr }, { pending: true })
+      resetTransient()
+      return
+    }
     if (!original) return
     scene.reset(original)
     resetTransient()
@@ -372,7 +421,7 @@ export function useDrawSession(options: DrawSessionOptions = {}) {
 
   /** Take a fresh screenshot and start over. Stays in Draw mode. */
   async function refresh(): Promise<void> {
-    if (!active.value || capturing.value) return
+    if (!active.value || capturing.value || scene.shotPending.value) return
     capturing.value = true
     try {
       dock.undock()
@@ -393,7 +442,6 @@ export function useDrawSession(options: DrawSessionOptions = {}) {
     active,
     armed,
     capturing,
-    committing,
     panelShown,
     showPanel,
     takePendingPress,

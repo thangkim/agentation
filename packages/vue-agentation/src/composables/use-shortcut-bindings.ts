@@ -24,11 +24,11 @@ export type ShortcutId =
   | 'toggle-toolbar'
   | 'feedback'
   | 'edit'
-  | 'send'
   | 'copy'
   | 'markers'
   | 'clear'
   | 'pen'
+  | 'draw'
   | 'rect'
   | 'ellipse'
   | 'line'
@@ -64,12 +64,12 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'toggle-toolbar', label: 'Open or close toolbar', group: 'General', default: 'Alt+Shift+KeyA', scopes: BOTH },
   { id: 'feedback', label: 'Feedback', group: 'General', default: 'KeyF', scopes: BOTH },
   { id: 'edit', label: 'Edit', group: 'General', default: 'KeyE', scopes: BOTH },
-  { id: 'send', label: 'Send to chat', group: 'General', default: 'KeyS', scopes: BOTH },
-  { id: 'copy', label: 'Copy', group: 'General', default: 'KeyC', scopes: TOOLBAR },
+  { id: 'copy', label: 'Copy', group: 'General', default: 'KeyS', scopes: BOTH },
   { id: 'markers', label: 'Hide or show markers', group: 'General', default: 'KeyH', scopes: TOOLBAR },
   { id: 'clear', label: 'Clear all', group: 'General', default: 'KeyX', scopes: TOOLBAR },
 
   { id: 'pen', label: 'Pen', group: 'Draw', default: 'KeyD', scopes: BOTH },
+  { id: 'draw', label: 'Pen (second key)', group: 'Draw', default: 'KeyC', scopes: BOTH },
   { id: 'rect', label: 'Rectangle', group: 'Draw', default: 'KeyR', scopes: BOTH },
   { id: 'ellipse', label: 'Ellipse', group: 'Draw', default: 'KeyO', scopes: BOTH },
   { id: 'line', label: 'Line', group: 'Draw', default: 'KeyL', scopes: BOTH },

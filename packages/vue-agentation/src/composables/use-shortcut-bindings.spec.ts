@@ -8,6 +8,7 @@ import {
   formatCombo,
   isReservedCombo,
   parseOverrides,
+  SHORTCUTS,
   useShortcutBindings,
 } from './use-shortcut-bindings'
 
@@ -148,5 +149,22 @@ describe('useShortcutBindings', () => {
     expect(sc.actionFor(e, 'toolbar')).toBeNull()
     expect(sc.matches(e, 'feedback')).toBe(false)
     sc.recording.value = false
+  })
+})
+
+describe('default bindings', () => {
+  it('never share a key within a scope', () => {
+    for (const def of SHORTCUTS) {
+      expect(findConflict({}, def.id, def.default), `${def.id} vs ${findConflict({}, def.id, def.default)?.id}`).toBeNull()
+    }
+  })
+
+  it('C draws with the pen and S copies, in the toolbar and in Draw mode', () => {
+    const sc = useShortcutBindings()
+    for (const scope of ['toolbar', 'draw'] as const) {
+      expect(sc.actionFor(key('KeyC') as KeyboardEvent, scope)).toBe('draw')
+      expect(sc.actionFor(key('KeyD') as KeyboardEvent, scope)).toBe('pen')
+      expect(sc.actionFor(key('KeyS') as KeyboardEvent, scope)).toBe('copy')
+    }
   })
 })

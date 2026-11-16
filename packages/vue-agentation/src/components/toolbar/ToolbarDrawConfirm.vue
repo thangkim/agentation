@@ -10,11 +10,10 @@ import { computed } from 'vue'
 const props = defineProps<{
   kind: 'leave' | 'discard'
   layers: number
-  sendTarget: 'send' | 'copy'
 }>()
 
 const emit = defineEmits<{
-  choose: [choice: 'keep' | 'discard' | 'send']
+  choose: [choice: 'keep' | 'discard' | 'copy']
 }>()
 
 const title = computed(() => (props.kind === 'leave' ? 'Leave Draw mode?' : 'Discard this drawing?'))
@@ -32,9 +31,9 @@ const body = computed(() => `The drawing has ${props.layers} ${props.layers === 
         v-if="kind === 'leave'"
         type="button"
         class="draw-confirm-btn primary"
-        @click.stop="emit('choose', 'send')"
+        @click.stop="emit('choose', 'copy')"
       >
-        {{ sendTarget === 'copy' ? 'Copy' : 'Add to chat' }}
+        Copy
       </button>
     </div>
   </div>

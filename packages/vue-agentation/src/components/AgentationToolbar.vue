@@ -13,14 +13,12 @@ import type { ToolbarSettings } from './SettingsPanel.vue'
 import type { AnnotationHistoryItem } from '../utils/storage'
 import type { DrawLayerType, DrawShape, DrawStyle, DrawTool } from '../composables/draw/types'
 import { DRAW_FONT_SIZES, STROKE_WIDTHS } from '../composables/draw/types'
-import { isValidUrl } from '../composables/use-orchestrator-actions'
 import { detectAvailableMethod, resetDetectionCache } from '../utils/vue-detection'
 import {
   useToolbarPinning,
   computeToolbarWidth,
   BUTTON_WIDTH,
   SPLIT_WIDTH,
-  SEND_CTA_WIDTH,
   COPY_CTA_WIDTH,
   TRAILING_WIDTHS,
   type ToolbarItemId,
@@ -237,8 +235,6 @@ export interface AgentationToolbarProps {
   /** Feedback (annotate) tool is on. */
   feedbackEnabled: boolean
   draw: DrawToolbarState
-  /** Main action of the Send/Copy split button. */
-  sendTarget: 'send' | 'copy'
   /** Draw mode confirm shown in the panel shell; takes precedence over every menu. */
   drawConfirm?: DrawConfirmState | null
   showSettings: boolean
@@ -249,7 +245,6 @@ export interface AgentationToolbarProps {
   isDragging: boolean
   settings: ToolbarSettings
   copied: boolean
-  sendState: 'idle' | 'sending' | 'sent' | 'failed'
   showEntranceAnimation: boolean
   isToolbarHidden: boolean
   isToolbarHiding?: boolean
@@ -298,11 +293,10 @@ const emit = defineEmits<{
   'draw-redo': []
   'draw-discard': []
   'leave-draw': [target: 'feedback' | 'edit']
-  'draw-confirm': [choice: 'keep' | 'discard' | 'send']
+  'draw-confirm': [choice: 'keep' | 'discard' | 'copy']
   'toggle-settings': []
   'toggle-inspect': []
   'copy': []
-  'send': []
   'clear': []
   'close': []
   'drag-start': [event: MouseEvent | TouchEvent]
@@ -375,7 +369,7 @@ const DRAW_SLOTS: readonly SlotId[] = [
 ]
 
 /** Wider than one button: split buttons and the colour button (dot + ▾). */
-const WIDE_SLOTS = new Set<SlotId>(['shapes', 'send', 'draw-color', 'draw-thickness'])
+const WIDE_SLOTS = new Set<SlotId>(['shapes', 'draw-color', 'draw-thickness'])
 
 const visibleSlots = computed<SlotId[]>(() => {
   if (props.draw.active) {
@@ -386,7 +380,7 @@ const visibleSlots = computed<SlotId[]>(() => {
 })
 
 function slotWidth(id: SlotId): number {
-  if (id === 'send') return mainTarget.value === 'send' ? SEND_CTA_WIDTH : COPY_CTA_WIDTH
+  if (id === 'send') return COPY_CTA_WIDTH
   return WIDE_SLOTS.has(id) ? SPLIT_WIDTH : BUTTON_WIDTH
 }
 
@@ -445,7 +439,6 @@ const fontSizeMode = computed(() =>
 // ─── Annotation / send helpers ───────────────────────────────────────────────
 
 const hasAnnotations = computed(() => props.annotations.length > 0)
-const hasConnection = computed(() => isValidUrl(props.settings.webhookUrl) || isValidUrl(props.endpoint || ''))
 const designCounts = computed(() => (props.designPlacementCount ?? 0) + (props.rearrangeSectionCount ?? 0))
 const isLayoutCopy = computed(() => props.isDesignMode && !!props.blankCanvas)
 
@@ -454,47 +447,15 @@ const copyDisabled = computed(() => {
   return isLayoutCopy.value ? designCounts.value === 0 : !hasAnnotations.value && designCounts.value === 0
 })
 
-const sendDisabled = computed(() => {
-  if (inDraw.value) return busy.value || props.sendState === 'sending'
-  return !hasAnnotations.value || !hasConnection.value || props.sendState === 'sending'
-})
+const copyShortcut = computed(() => sc.label('copy'))
 
-/**
- * What the main Send/Copy button does. In Draw mode it is always Send (S): the
- * handler copies instead when no chat is connected, and Copy lives in the ▾ menu.
- * Elsewhere it follows `sendTarget`.
- */
-const mainTarget = computed<'send' | 'copy'>(() => (inDraw.value ? 'send' : props.sendTarget))
-const mainTargetShortcut = computed(() => sc.label(mainTarget.value))
+/** Text on the CTA; it reports the result in place for a moment. */
+const ctaLabel = computed(() => (props.copied ? 'Copied' : 'Copy'))
 
-const mainDisabled = computed(() => {
-  if (inDraw.value) return busy.value || props.sendState === 'sending'
-  return mainTarget.value === 'send' ? sendDisabled.value : copyDisabled.value
-})
-
-const sendStatusShowing = computed(() =>
-  mainTarget.value === 'send'
-    ? props.sendState === 'sent' || props.sendState === 'failed' || (inDraw.value && props.copied)
-    : props.copied,
-)
-
-/** Text on the CTA: "Add to chat" or "Copy"; it reports the result in place for a moment. */
-const ctaLabel = computed(() => {
-  if (mainTarget.value === 'copy') return props.copied ? 'Copied' : 'Copy'
-  if (inDraw.value && props.copied) return 'Copied'
-  switch (props.sendState) {
-    case 'sending': return 'Adding…'
-    case 'sent': return 'Added'
-    case 'failed': return 'Failed'
-    default: return 'Add to chat'
-  }
-})
-
-function sendLabel(target: 'send' | 'copy'): string {
-  if (inDraw.value) return target === 'send' ? 'Add drawing to chat' : 'Copy drawing'
-  if (target === 'send') return 'Add annotations to chat'
+const copyTooltip = computed(() => {
+  if (inDraw.value) return 'Copy drawing'
   return isLayoutCopy.value ? 'Copy layout' : 'Copy feedback'
-}
+})
 
 const clearDisabled = computed(() => !hasAnnotations.value && designCounts.value === 0)
 
@@ -504,7 +465,7 @@ const clearDisabled = computed(() => !hasAnnotations.value && designCounts.value
 // menu is local state; opening one closes any parent-owned dropdown, and a
 // parent dropdown opening closes the menu.
 
-type ToolbarMenuKey = 'shapes' | 'send-menu' | 'draw-color' | 'draw-thickness'
+type ToolbarMenuKey = 'shapes' | 'draw-color' | 'draw-thickness'
 
 const openMenu = ref<ToolbarMenuKey | null>(null)
 const rootEl = ref<HTMLElement | null>(null)
@@ -512,7 +473,7 @@ const rootEl = ref<HTMLElement | null>(null)
 /** Panel slot keys in order; the shell slides by index when switching. */
 const SLOT_ORDER = [
   'settings', 'history', 'handoff', 'measure', 'palette',
-  'shapes', 'send-menu', 'draw-color', 'draw-thickness', 'draw-confirm',
+  'shapes', 'draw-color', 'draw-thickness', 'draw-confirm',
 ] as const
 
 function closeParentDropdowns() {
@@ -577,28 +538,6 @@ const shapeMenuItems = computed<ToolbarMenuItem[]>(() =>
   SHAPES.map((s) => ({ key: s.key, label: s.label, shortcut: sc.label(s.key) || undefined, icon: s.icon, active: drawEngaged.value && props.draw.tool === s.key })),
 )
 
-const sendMenuItems = computed<ToolbarMenuItem[]>(() => {
-  if (inDraw.value) {
-    return [{
-      key: 'copy',
-      label: sendLabel('copy'),
-      disabled: copyDisabled.value,
-      hint: hasConnection.value ? undefined : 'No chat connected: Send also copies. Connect MCP or a webhook in Settings.',
-    }]
-  }
-  const other = props.sendTarget === 'send' ? 'copy' : 'send'
-  if (other === 'copy') {
-    return [{ key: 'copy', label: sendLabel('copy'), shortcut: inDraw.value ? undefined : sc.label('copy') || undefined, disabled: copyDisabled.value }]
-  }
-  return [{
-    key: 'send',
-    label: sendLabel('send'),
-    shortcut: inDraw.value ? undefined : sc.label('send') || undefined,
-    disabled: !hasConnection.value || sendDisabled.value,
-    hint: hasConnection.value ? undefined : 'Connect MCP or a webhook in Settings',
-  }]
-})
-
 const thicknessMenuItems = computed<ToolbarMenuItem[]>(() =>
   fontSizeMode.value
     ? DRAW_FONT_SIZES.map((size) => ({ key: String(size), label: `${size} px`, active: props.draw.style.fontSize === size }))
@@ -608,12 +547,6 @@ const thicknessMenuItems = computed<ToolbarMenuItem[]>(() =>
 function onShapePick(key: string) {
   openMenu.value = null
   emit('draw-enter', key as DrawShape)
-}
-
-function onSendPick(key: string) {
-  openMenu.value = null
-  if (key === 'send') emit('send')
-  else emit('copy')
 }
 
 function onThicknessPick(key: string) {
@@ -652,12 +585,12 @@ const MEASURE_SHORTCUTS = [
   { label: 'Redo', shortcut: `${modKey}${shiftKey}Z` },
 ] as const
 
-// The Send key toggles the shortcuts popover in measurement mode (instead of Send)
+// The Copy key toggles the shortcuts popover in measurement mode (instead of Copy)
 function handleMeasureShortcutKey(e: KeyboardEvent) {
   if (!props.isMeasurementMode || props.draw.active) return
   const target = e.target as HTMLElement
   if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return
-  if (sc.actionFor(e, 'toolbar') === 'send') {
+  if (sc.actionFor(e, 'toolbar') === 'copy') {
     e.preventDefault()
     e.stopImmediatePropagation()
     emit('toggle-measure-shortcuts')
@@ -729,8 +662,8 @@ function onEditClick() {
   handleButton(() => (drawEngaged.value ? emit('leave-draw', 'edit') : emit('toggle-inspect')))
 }
 
-function onSendMain() {
-  handleButton(() => (mainTarget.value === 'send' ? emit('send') : emit('copy')))
+function onCopyMain() {
+  handleButton(() => emit('copy'))
 }
 </script>
 
@@ -931,44 +864,27 @@ function onSendMain() {
             </button>
           </div>
 
-          <!-- Send / Copy: main runs Send (Draw) or sendTarget, ▾ offers the other -->
+          <!-- Copy: the primary call to action -->
           <div
             v-else-if="id === 'send'"
-            :class="['split-button', 'send-cta']"
-            :data-target="mainTarget"
-            :data-open="openMenu === 'send-menu' || undefined"
-            :data-attention="mainTarget === 'copy' && needsCopyAttention && !copied && !inDraw"
+            class="split-button send-cta"
+            :data-attention="needsCopyAttention && !copied && !inDraw"
           >
             <AgentationTooltip v-bind="tip" class="button-wrapper">
               <button
-                :class="['control-button', 'split-main', 'send-cta-main', sendStatusShowing ? 'status-showing' : '']"
+                :class="['control-button', 'split-main', 'send-cta-main', copied ? 'status-showing' : '']"
                 data-toolbar-item="send"
                 data-no-hover="true"
-                :disabled="mainDisabled"
-                @click.stop="onSendMain"
+                :disabled="copyDisabled"
+                @click.stop="onCopyMain"
               >
                 <span class="send-cta-label">{{ ctaLabel }}</span>
-                <span
-                  v-if="mainTarget === 'send' && !inDraw && hasAnnotations && sendState === 'idle'"
-                  class="button-badge"
-                >
-                  {{ annotations.length }}
-                </span>
               </button>
               <template #content>
-                {{ sendLabel(mainTarget) }}
-                <span v-if="mainTargetShortcut" class="shortcut">{{ mainTargetShortcut }}</span>
-                <span v-if="inDraw && !hasConnection" class="tooltip-note">No chat connected, copies instead</span>
+                {{ copyTooltip }}
+                <span v-if="copyShortcut" class="shortcut">{{ copyShortcut }}</span>
               </template>
             </AgentationTooltip>
-            <button
-              :class="['split-chevron', 'send-cta-chevron']"
-              :aria-label="mainTarget === 'send' ? 'More send options' : 'More copy options'"
-              :disabled="!isActive || busy"
-              @click.stop="toggleMenu('send-menu')"
-            >
-              <IconChevronDown />
-            </button>
           </div>
 
           <!-- Show/Hide markers -->
@@ -1052,7 +968,7 @@ function onSendMain() {
             </button>
             <template #content>
               {{ isMeasurementMode
-                ? (measurementGuideSubMode ? 'Guide mode (G to switch)' : `Measure (${sc.label('send') || 'send key'} for shortcuts)`)
+                ? (measurementGuideSubMode ? 'Guide mode (G to switch)' : `Measure (${sc.label('copy') || 'copy key'} for shortcuts)`)
                 : 'Measure' }}
               <span v-if="sc.label('measure')" class="shortcut">{{ sc.label('measure') }}</span>
             </template>
@@ -1276,14 +1192,6 @@ function onSendMain() {
           <ToolbarMenuList title="Shapes" :items="shapeMenuItems" @select="onShapePick" />
         </template>
 
-        <template #send-menu>
-          <ToolbarMenuList
-            :title="mainTarget === 'send' ? 'Instead of adding to chat' : 'Instead of copying'"
-            :items="sendMenuItems"
-            @select="onSendPick"
-          />
-        </template>
-
         <template #draw-color>
           <ToolbarDrawColor
             :color="draw.style.color"
@@ -1307,7 +1215,6 @@ function onSendMain() {
             v-if="drawConfirm"
             :kind="drawConfirm.kind"
             :layers="drawConfirm.layers"
-            :send-target="sendTarget"
             @choose="(choice) => emit('draw-confirm', choice)"
           />
         </template>
@@ -1973,20 +1880,16 @@ function onSendMain() {
 
 
 /* =============================================================================
-   Add to chat: the primary call to action, a labelled pill with ▾ for Copy.
+   Copy: the primary call to action, a labelled pill.
    Last in the sheet so it wins over the light-mode button rules above.
-   Widths must match SEND_CTA_WIDTH in use-toolbar-pinning.ts.
+   Width must match COPY_CTA_WIDTH in use-toolbar-pinning.ts.
    ============================================================================= */
 
 .split-button.send-cta {
-  width: 112px;
+  width: 64px;
   border-radius: 4px;
   background: var(--agentation-color-blue);
   transition: filter 0.15s ease;
-
-  &[data-target="copy"] {
-    width: 86px;
-  }
 
   &[data-attention="true"] {
     animation: pulseAttention 1.5s ease-in-out infinite;
@@ -1998,8 +1901,7 @@ function onSendMain() {
     }
   }
 
-  &:hover:not(:has(:disabled)),
-  &[data-open] {
+  &:hover:not(:has(:disabled)) {
     background: var(--agentation-color-blue);
     filter: brightness(1.1);
   }
@@ -2010,9 +1912,9 @@ function onSendMain() {
 }
 
 .split-button.send-cta .send-cta-main {
-  width: 90px;
+  width: 64px;
   height: 34px;
-  border-radius: 4px 0 0 4px;
+  border-radius: 4px;
   background: transparent;
   color: #fff;
   font-size: 12px;
@@ -2021,27 +1923,7 @@ function onSendMain() {
   opacity: 1;
 }
 
-.split-button.send-cta[data-target="copy"] .send-cta-main {
-  width: 64px;
-}
-
 .split-button.send-cta .send-cta-label {
   display: block;
-}
-
-.split-button.send-cta .split-chevron.send-cta-chevron {
-  width: 22px;
-  border-radius: 0 4px 4px 0;
-  border-left: 1px solid rgb(255 255 255 / 0.35);
-  color: #fff;
-  opacity: 1;
-
-  & svg {
-    margin-left: 0;
-  }
-}
-
-.split-button.send-cta .split-chevron.send-cta-chevron:disabled {
-  opacity: 0.6;
 }
 </style>

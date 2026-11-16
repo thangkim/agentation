@@ -19,7 +19,6 @@ import {
   onMounted, onUnmounted, provide, ref, computed, watch,
 } from 'vue'
 import type { Annotation } from '../types'
-import { syncAnnotation } from '../utils/sync'
 import { querySelectorDeep } from '../utils/frame-pierce'
 import type { AgentationInspector } from '../extension-api'
 import { AGENTATION_KEY } from '../extension-api'
@@ -46,7 +45,7 @@ import { useDrawKeys } from '../composables/draw/use-draw-keys'
 import type { DrawTool, DrawStyle } from '../composables/draw/types'
 import { useScrollTracking } from '../composables/use-scroll-tracking'
 import { useCursorOverride } from '../composables/use-cursor-override'
-import { useOrchestratorActions, isValidUrl } from '../composables/use-orchestrator-actions'
+import { useOrchestratorActions } from '../composables/use-orchestrator-actions'
 import { useAnnotationHistory } from '../composables/use-annotation-history'
 import { useEventIsolation } from '../composables/use-event-isolation'
 import { useMeasurementMode } from '../measurement'
@@ -948,7 +947,7 @@ onUnmounted(() => {
 // every key while it is on.
 useDrawKeys(draw, {
   leaveTo: leaveDrawTo,
-  send: () => { void sendDrawing() },
+  copy: () => { void copyCurrentDrawing() },
   toggleToolbar: collapseFromDraw,
   escapeEmpty: () => leaveDrawTo('feedback'),
   isToolbarPopoverOpen: isAnyToolbarPopoverOpen,
@@ -993,9 +992,6 @@ onMounted(() => {
 // ─── Keyboard shortcuts ──────────────────────────────────────────────────────
 
 const pendingMultiSelectCount = ref(0)
-const hasValidWebhookComputed = computed(() =>
-  isValidUrl(settings.value.webhookUrl) || isValidUrl(props.webhookUrl || ''),
-)
 
 useKeyboardShortcuts({
   isActive,
@@ -1012,8 +1008,6 @@ useKeyboardShortcuts({
   annotationCount: computed(() => annotations.value.length),
   designPlacementCount: computed(() => design.designPlacements.value.length),
   hasRearrangeState: computed(() => !!design.rearrangeState.value),
-  sendState: actions.sendState,
-  hasValidWebhook: hasValidWebhookComputed,
   deactivate: actions.deactivate,
   // Same as clicking the toolbar: opening enters annotate mode (isActive alone left mode 'idle')
   setIsActive: (val: boolean) => {
@@ -1037,7 +1031,6 @@ useKeyboardShortcuts({
   toggleMarkers: () => { showMarkers.value = !showMarkers.value },
   copyOutput: actions.copyOutput,
   clearAll: () => { if (confirmDestructive('Clear all annotations on this page? This cannot be undone.')) actions.clearAll() },
-  sendToWebhook: actions.sendToWebhook,
   cancelAnnotation: actions.cancelAnnotation,
   // E while Draw is armed leaves Draw for Edit, like the toolbar's Edit button.
   toggleInspect: () => (drawOn.value ? leaveDrawTo('edit') : guardedToggleInspect()),
@@ -1482,32 +1475,24 @@ function handleDrawStyle(patch: Partial<DrawStyle>) {
 }
 
 /**
- * Send or copy the drawing on its own (phase 6). Draw mode stays open; the
- * drawing is kept or cleared per settings.
+ * Copy the drawing on its own. Draw mode stays open; the drawing is kept or
+ * cleared per settings.
  */
-let drawSending = false
-async function sendDrawing(requested: 'send' | 'copy' = 'send', opts: { leaving?: boolean } = {}): Promise<boolean> {
-  if (!draw.active.value || draw.capturing.value || drawSending) return false
-  // Send (S, the main button) copies instead when no chat is connected.
-  const how = requested === 'send' ? drawSendTarget.value : 'copy'
-  drawSending = true
+let drawCopying = false
+async function copyCurrentDrawing(opts: { leaving?: boolean } = {}): Promise<boolean> {
+  if (!draw.active.value || draw.capturing.value || drawCopying) return false
+  drawCopying = true
   try {
     const out = await exportDrawing(draw)
-    const ok = how === 'copy' ? await copyDrawing(out) : await submitDrawing(out)
+    const ok = await copyDrawing(out)
     if (ok && !opts.leaving && settings.value.drawAfterSend !== 'keep') await draw.refresh()
     return ok
   } catch (error) {
     console.warn('[Agentation] Drawing export failed:', error)
-    if (how === 'send') flashSendState('failed')
     return false
   } finally {
-    drawSending = false
+    drawCopying = false
   }
-}
-
-function flashSendState(state: 'sent' | 'failed') {
-  actions.sendState.value = state
-  setTimeout(() => { actions.sendState.value = 'idle' }, 2500)
 }
 
 /** PNG and the list of marks on the clipboard (text only where images aren't allowed). */
@@ -1530,38 +1515,8 @@ async function copyDrawing(out: DrawingExport): Promise<boolean> {
   return true
 }
 
-/** Send to the connected MCP server and/or webhook. */
-async function submitDrawing(out: DrawingExport): Promise<boolean> {
-  actions.sendState.value = 'sending'
-  const annotation: Annotation = {
-    id: `drawing-${Date.now()}`,
-    x: 0,
-    y: 0,
-    comment: out.markdown,
-    element: 'Drawing',
-    elementPath: '',
-    timestamp: Date.now(),
-    boundingBox: { x: 0, y: 0, width: out.width, height: out.height },
-    isFixed: true,
-    screenshot: out.png,
-    screenshotMime: 'image/png',
-  }
-  emit('submit', out.markdown, [annotation])
-  const tasks: Promise<boolean>[] = []
-  if (props.endpoint && serverSync.currentSessionId.value) {
-    tasks.push(syncAnnotation(props.endpoint, serverSync.currentSessionId.value, annotation).then(() => true, () => false))
-  }
-  if (hasValidWebhookComputed.value) {
-    tasks.push(actions.fireWebhook('drawing.submit', { output: out.markdown, image: out.png, marks: out.marks }, true))
-  }
-  const results = await Promise.all(tasks)
-  const ok = results.length > 0 && results.some(Boolean)
-  flashSendState(ok ? 'sent' : 'failed')
-  return ok
-}
-
 /** Resolve the leave/discard confirm. */
-async function resolveDrawConfirm(choice: 'keep' | 'discard' | 'send') {
+async function resolveDrawConfirm(choice: 'keep' | 'discard' | 'copy') {
   const c = drawConfirm.value
   if (!c) return
   if (choice === 'keep') { drawConfirm.value = null; return }
@@ -1570,8 +1525,8 @@ async function resolveDrawConfirm(choice: 'keep' | 'discard' | 'send') {
     draw.clearDrawing()
     return
   }
-  if (choice === 'send') {
-    const ok = await sendDrawing(drawSendTarget.value, { leaving: true })
+  if (choice === 'copy') {
+    const ok = await copyCurrentDrawing({ leaving: true })
     if (!ok) return
   }
   drawConfirm.value = null
@@ -1579,15 +1534,12 @@ async function resolveDrawConfirm(choice: 'keep' | 'discard' | 'send') {
   c.after()
 }
 
-/** What Send does in Draw mode: send when a webhook/MCP is connected, otherwise copy. */
-const drawSendTarget = computed<'send' | 'copy'>(() => (hasValidWebhookComputed.value || !!props.endpoint ? 'send' : 'copy'))
-
 /** What the toolbar needs to render the Draw controls. */
 const drawToolbarState = computed(() => ({
   active: draw.active.value,
   armed: draw.armed.value,
-  // Armed, the screenshot is taken quietly; only pulse once the first press is waiting on it.
-  capturing: draw.armed.value ? draw.committing.value : draw.capturing.value,
+  // Armed, the screenshot is taken quietly and the press opens the stage without waiting on it.
+  capturing: draw.armed.value ? false : draw.capturing.value,
   tool: draw.tool.value,
   lastShape: draw.lastShape.value,
   style: draw.style.value,
@@ -1819,16 +1771,14 @@ defineExpose({
         :is-design-mode="design.isDesignMode.value"
         :feedback-enabled="feedbackEnabled"
         :draw="drawToolbarState"
-        :send-target="drawSendTarget"
         :draw-confirm="drawConfirm ? { kind: drawConfirm.kind, layers: draw.markCount.value } : null"
-        @draw-confirm="(choice: 'keep' | 'discard' | 'send') => resolveDrawConfirm(choice)"
+        @draw-confirm="(choice: 'keep' | 'discard' | 'copy') => resolveDrawConfirm(choice)"
         :show-settings="actions.showSettings.value"
         :is-dark-mode="isDarkMode"
         :toolbar-position="drag.toolbarPosition.value"
         :is-dragging="drag.isDragging.value"
         :settings="settings"
         :copied="actions.copied.value"
-        :send-state="actions.sendState.value"
         :show-entrance-animation="showEntranceAnimation"
         :is-toolbar-hidden="isToolbarHidden"
         :is-toolbar-hiding="isToolbarHiding"
@@ -1850,8 +1800,7 @@ defineExpose({
         :show-inspect="popovers.showInspect.value"
         :inspected-element="inspectedElement"
         @toggle-inspect="guardedToggleInspect"
-        @copy="draw.active.value ? sendDrawing('copy') : actions.copyOutput()"
-        @send="draw.active.value ? sendDrawing('send') : actions.sendToWebhook()"
+        @copy="draw.active.value ? copyCurrentDrawing() : actions.copyOutput()"
         @clear="() => { if (confirmDestructive('Clear all annotations on this page? This cannot be undone.')) actions.clearAll() }"
         @close="draw.active.value ? collapseFromDraw() : actions.deactivate()"
         @drag-start="(e: MouseEvent | TouchEvent) => drag.handleToolbarMouseDown(e as MouseEvent)"
@@ -2152,7 +2101,7 @@ defineExpose({
          opens the Draw stage instead of picking an element. -->
     <div
       v-if="draw.armed.value"
-      :class="['ag-targeting-shield', 'ag-draw-arm-shield', { 'is-committing': draw.committing.value }]"
+      class="ag-targeting-shield ag-draw-arm-shield"
       data-agentation-shield
       data-agentation-draw-arm
       @pointerdown="onDrawArmPointerDown"
@@ -2177,11 +2126,6 @@ defineExpose({
 /* Hold P to peek — the page receives real events until P is released. */
 .ag-targeting-shield.is-peeking {
   pointer-events: none;
-}
-
-/* Draw armed, first press waiting on the screenshot. */
-.ag-draw-arm-shield.is-committing {
-  cursor: progress;
 }
 
 .ag-toast {
