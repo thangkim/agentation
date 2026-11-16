@@ -98,11 +98,12 @@ async function fetchExternal(url: string): Promise<string | false> {
 const CULL_MIN_ELEMENTS = 2500
 /** An element this far outside the viewport (px) still counts as on screen: shadows, outlines, offset pseudo-elements. */
 const CULL_MARGIN = 200
-/** Boxes that keep their size once their children are dropped (the clone inlines the used width and height). */
-const CULLABLE_DISPLAY = new Set([
-  'block', 'flex', 'grid', 'flow-root', 'list-item', 'inline-block', 'inline-flex', 'inline-grid',
-  'table', 'table-row', 'table-row-group', 'table-cell',
-])
+/**
+ * Boxes that keep their size once their children are dropped (the clone inlines
+ * the used width and height). Table boxes are left out: their sub-pixel row
+ * heights add up to a visible shift once the cells are gone.
+ */
+const CULLABLE_DISPLAY = new Set(['block', 'flex', 'grid', 'flow-root', 'list-item', 'inline-block', 'inline-flex', 'inline-grid'])
 
 /**
  * Elements whose whole subtree lies outside the viewport. The capture keeps each
