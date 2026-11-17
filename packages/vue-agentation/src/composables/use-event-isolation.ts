@@ -26,7 +26,7 @@ import { onMounted, onUnmounted } from 'vue'
 import type { Ref } from 'vue'
 import { closestCrossingShadow } from '../utils/element-identification'
 
-export function useEventIsolation(_options: {
+export function useEventIsolation(options: {
   isActive: Ref<boolean>
   isDesignMode: Ref<boolean>
   isDrawMode: Ref<boolean>
@@ -141,7 +141,30 @@ export function useEventIsolation(_options: {
   // (Registered on the document they lose to whichever listener was added first.)
   const KEY_EVENTS = ['keydown', 'keypress', 'keyup'] as const
 
+  /** A page that mounts its own, older Agentation (the prototype app) runs the
+   *  same document capture pointerdown block without the Draw exception, so a
+   *  press never reached the stage and nothing could be drawn. Window capture
+   *  runs before any document listener: while Draw mode is on, stop calls made
+   *  before a pointer event reaches a Draw surface do nothing. Calls at the
+   *  target and while bubbling still work. */
+  const DRAW_POINTER_EVENTS = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'] as const
+
+  function shieldDrawSurface(e: Event): void {
+    if (!options.isDrawMode.value) return
+    if (!(e.target instanceof Element) || !isDrawSurface(e.target)) return
+    for (const name of ['stopPropagation', 'stopImmediatePropagation'] as const) {
+      const original = e[name]
+      Object.defineProperty(e, name, {
+        configurable: true,
+        value() {
+          if (e.eventPhase !== Event.CAPTURING_PHASE) original.call(e)
+        },
+      })
+    }
+  }
+
   onMounted(() => {
+    for (const type of DRAW_POINTER_EVENTS) window.addEventListener(type, shieldDrawSurface, true)
     window.addEventListener('pointerdown', onPointerDown, true)
     window.addEventListener('blur', onBlur, true)
     window.addEventListener('focusin', onFocusIn, true)
@@ -149,6 +172,7 @@ export function useEventIsolation(_options: {
   })
 
   onUnmounted(() => {
+    for (const type of DRAW_POINTER_EVENTS) window.removeEventListener(type, shieldDrawSurface, true)
     window.removeEventListener('pointerdown', onPointerDown, true)
     window.removeEventListener('blur', onBlur, true)
     window.removeEventListener('focusin', onFocusIn, true)

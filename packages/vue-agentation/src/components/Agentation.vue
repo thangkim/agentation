@@ -69,7 +69,7 @@ import { useHandoffElementTracking } from '../composables/use-handoff-element-tr
 import { useHandoffStaleness } from '../composables/use-handoff-staleness'
 import { useHandoffKeyboard } from '../composables/use-handoff-keyboard'
 import { useHandoffSource } from '../composables/use-handoff-source'
-import { captureElementWithBands } from '../utils/screenshot'
+import { captureElementWithBands, captureRegionPng } from '../utils/screenshot'
 import { writePacketToClipboard, packetContainsTextContent } from '../handoff/clipboard'
 import { handoffDocsHrefForPathname } from '../handoff/prod-paths'
 
@@ -450,6 +450,17 @@ function handleHandoffClearAll(): void {
   popovers.showHandoff.value = false
 }
 
+function downloadBlob(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = fileName
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
+}
+
 /**
  * Export an element as a PNG with its spacing overlay (padding / margin / gap
  * bands) baked in. Uses showSaveFilePicker when available so the user can
@@ -491,14 +502,7 @@ async function exportElementCapture(
     }
 
     // Fallback: anchor-based download (Safari, Firefox, older Chromium).
-    const url = URL.createObjectURL(result.blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = suggestedName
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
+    downloadBlob(result.blob, suggestedName)
   } catch (err) {
     // AbortError = user cancelled the Save-As dialog — not a real error.
     if (err instanceof DOMException && err.name === 'AbortError') return
@@ -551,6 +555,47 @@ function showToast(message: string, durationMs = 2000) {
   if (toastTimer) clearTimeout(toastTimer)
   toastMessage.value = message
   toastTimer = setTimeout(() => { toastMessage.value = null }, durationMs)
+}
+
+// ─── Selection screenshot (Alt+S) ───────────────────────────────────────────
+
+const SELECTION_SCREENSHOT_SCALE = 2
+
+/** Copy the current selection to the clipboard as a 2x PNG and save it to Downloads. */
+async function captureSelection(): Promise<void> {
+  const pending = pendingAnnotation.value
+  const box = pending?.boundingBox
+  if (!pending || !box) {
+    showToast('Select an area first')
+    return
+  }
+
+  const region = {
+    left: box.x,
+    top: pending.isFixed ? box.y : box.y - window.scrollY,
+    width: box.width,
+    height: box.height,
+  }
+
+  try {
+    const elements = pending.multiSelectElements?.length
+      ? pending.multiSelectElements
+      : pending.targetElement ? [pending.targetElement] : []
+    const png = captureRegionPng(region, SELECTION_SCREENSHOT_SCALE, elements)
+    // Hand the clipboard the pending blob right away so the write keeps the
+    // keypress's user activation (Safari requires it).
+    const copied = navigator.clipboard?.write
+      ? navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]).then(() => true, () => false)
+      : Promise.resolve(false)
+
+    const blob = await png
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')
+    downloadBlob(blob, `agentation-selection-${stamp}.png`)
+    showToast((await copied) ? 'Copied and saved screenshot' : 'Saved screenshot')
+  } catch (err) {
+    console.warn('[Agentation] Selection screenshot failed:', err)
+    showToast('Screenshot failed')
+  }
 }
 
 // ─── Phase 8: Copy packet + Export screenshot ───────────────────────────────
@@ -850,16 +895,17 @@ watch(isActive, (active) => {
     pendingMultiSelectCount.value = 0
     if (isFrozen.value) setFrozen(false)
     // Exit inspect (DevMode) — otherwise the crosshair cursor + overlay
-    // listeners persist after the toolbar is gone.
-    if (isInspectModeActive.value) {
-      resetInspectState()
-      setMode('annotate')
-    }
-    // Exit handoff — dismiss composer; markers are mode-gated so they hide.
-    if (isHandoffMode.value) {
-      handoff.closeComposer()
-      setMode('annotate')
-    }
+    // listeners persist after the toolbar is gone. Unconditional: deactivate()
+    // resets mode to 'idle' before this watcher runs, so a mode check here
+    // would always be false.
+    resetInspectState()
+    // Exit handoff — dismiss the composer unconditionally. hasPopup() in the
+    // overlay click handler is not gated on isActive, so a composer left open
+    // here makes every page click preventDefault + shake, freezing the page.
+    handoff.closeComposer()
+    // The toolbar is inactive, so the mode must be 'idle'. setMode('annotate')
+    // here would flip isActive back to true.
+    if (mode.value !== 'idle') setMode('idle')
     // Exit design mode — the palette dropdown is gated by isDesignMode, so
     // closing design mode hides it. Also clears draw + measurement which
     // share the toolbar's exclusive-mode lane.
@@ -1034,6 +1080,7 @@ useKeyboardShortcuts({
   cancelAnnotation: actions.cancelAnnotation,
   // E while Draw is armed leaves Draw for Edit, like the toolbar's Edit button.
   toggleInspect: () => (drawOn.value ? leaveDrawTo('edit') : guardedToggleInspect()),
+  captureSelection,
   showInspect: popovers.showInspect,
   closeExtraPanels: closeAnyOpenPanel,
   toggleInspectMode,
@@ -1133,6 +1180,7 @@ const {
   // hover preview and click-to-select behaviour is owned by useInspectMode.
   isBlockingInteractions: () => isActive.value && feedbackEnabled.value && settings.value.blockInteractions,
   hasPopup: () =>
+    isActive.value &&
     !isMeasurementMode.value &&
     (!!pendingAnnotation.value || !!actions.editingAnnotation.value || handoff.composerOpen.value),
   onShakePopup: () => {

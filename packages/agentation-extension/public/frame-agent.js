@@ -256,7 +256,7 @@
     'script', 'style', 'link', 'meta', 'title', 'base', 'noscript', 'template', 'head',
     'iframe', 'object', 'embed', 'video', 'audio', 'source', 'track', 'param', 'dialog',
   ])
-  const XML_BAD_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f￾￿]/g
+  const XML_BAD_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\uFFFE\uFFFF]/g
 
   const CAPTURE_PROPS = [
     'display', 'position', 'top', 'right', 'bottom', 'left', 'float', 'clear', 'z-index',

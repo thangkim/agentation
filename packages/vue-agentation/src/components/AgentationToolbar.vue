@@ -3,7 +3,7 @@
 // AgentationToolbar — Floating pill-shaped toolbar
 // =============================================================================
 // Collapsed pill ↔ expanded controls. Normal mode renders the items the user
-// shows (Settings → Toolbar items) in their order; Draw mode renders a fixed
+// shows (Settings → Toolbar & shortcuts) in their order; Draw mode renders a fixed
 // set of draw controls. Menus (shapes, send/copy, colour, thickness) and the
 // Draw confirm share one AgentationPanel shell with settings/history/etc.
 
@@ -362,7 +362,7 @@ const { orderedItems, isShown } = useToolbarPinning()
 /** Dev-only items, hidden in feedbackMode whatever the user's settings. */
 const FEEDBACK_HIDDEN = new Set<SlotId>(['edit', 'layout', 'measure', 'inspect-element', 'handoff', 'draw', 'shapes', 'text'])
 
-/** Draw mode toolbar, fixed order; ignores the Toolbar items settings. */
+/** Draw mode toolbar, fixed order; ignores the Toolbar & shortcuts settings. */
 const DRAW_SLOTS: readonly SlotId[] = [
   'feedback', 'edit', 'draw', 'shapes', 'text', 'draw-color', 'draw-thickness',
   'send', 'layers', 'undo', 'redo', 'discard',

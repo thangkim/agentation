@@ -76,6 +76,8 @@ function findCaptureTarget(
     // Skip agentation UI
     if (el.hasAttribute("data-agentation-root")) continue;
     if (el.closest?.("[data-agentation-root]")) continue;
+    // Skip the targeting click-shield — it covers the viewport and renders blank
+    if (el.hasAttribute("data-agentation-shield")) continue;
     if (el.tagName === "CANVAS") continue;
     // Skip html/body — we want something more specific
     if (el === document.documentElement || el === document.body) continue;
@@ -147,6 +149,7 @@ export async function captureDomRegion(
     const domCanvas = await captureWithVideoFrames(target, {
       backgroundColor: "#ffffff",
       timeout: 5000,
+      onCreateForeignObjectSvg: freezeAnimations,
     }, mod.domToCanvas);
 
     // domToCanvas renders the element's full scrollable content.
@@ -251,6 +254,37 @@ export function captureDrawingStrokes(
   }
 }
 
+function textNodeRects(el: HTMLElement): DOMRect[] {
+  const rects: DOMRect[] = []
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  const range = document.createRange()
+  for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+    if ((t.textContent ?? '').trim() === '') continue
+    range.selectNodeContents(t)
+    for (const r of Array.from(range.getClientRects())) if (r.width > 0 && r.height > 0) rects.push(r)
+  }
+  range.detach?.()
+  return rects
+}
+
+// A range over an element that holds child elements also reports those elements' boxes,
+// so counting its rects can't tell one line from two. Compare the text boxes themselves:
+// on a single line their vertical midpoints stay within half a box of each other, even
+// when a label and a smaller value share the line at different font sizes.
+function isSingleLine(rects: DOMRect[]): boolean {
+  if (rects.length === 0) return false
+  let minMid = Infinity
+  let maxMid = -Infinity
+  let minHeight = Infinity
+  for (const r of rects) {
+    const mid = r.top + r.height / 2
+    minMid = Math.min(minMid, mid)
+    maxMid = Math.max(maxMid, mid)
+    minHeight = Math.min(minHeight, r.height)
+  }
+  return maxMid - minMid < minHeight / 2
+}
+
 // ---------------------------------------------------------------------------
 // Pin live wrap decisions
 // ---------------------------------------------------------------------------
@@ -293,20 +327,12 @@ function pinLiveWrapDecisions(root: HTMLElement): () => void {
     // currently-single-line text, but we still want to respect pre/nowrap
     // intent rather than re-asserting it.
     const cs = getComputedStyle(el)
-    if (cs.whiteSpace !== 'nowrap' && cs.whiteSpace !== 'pre') {
-      // Count actual visual lines via Range — line-height math is fragile.
-      const range = document.createRange()
-      range.selectNodeContents(el)
-      const rects = range.getClientRects()
-      range.detach?.()
-
-      if (rects.length === 1) {
-        const prev = el.style.whiteSpace
-        el.style.whiteSpace = 'nowrap'
-        reverts.push(() => {
-          el.style.whiteSpace = prev
-        })
-      }
+    if (cs.whiteSpace !== 'nowrap' && cs.whiteSpace !== 'pre' && isSingleLine(textNodeRects(el))) {
+      const prev = el.style.whiteSpace
+      el.style.whiteSpace = 'nowrap'
+      reverts.push(() => {
+        el.style.whiteSpace = prev
+      })
     }
     node = walker.nextNode() as HTMLElement | null
   }
@@ -314,6 +340,208 @@ function pinLiveWrapDecisions(root: HTMLElement): () => void {
   return () => {
     for (const r of reverts) r()
   }
+}
+
+// ---------------------------------------------------------------------------
+// Shared capture helpers
+// ---------------------------------------------------------------------------
+
+function sameOrigin(url: string): boolean {
+  try { return new URL(url, window.location.href).origin === window.location.origin } catch { return true }
+}
+
+/** modern-screenshot `fetchFn`: routes cross-origin images through /api/img-proxy. */
+async function proxyCrossOriginImage(url: string): Promise<string | false> {
+  if (!url || sameOrigin(url) || url.startsWith('data:') || url.startsWith('blob:')) return false
+  try {
+    const res = await fetch(`/api/img-proxy?url=${encodeURIComponent(url)}`)
+    return res.ok ? await res.text() : false
+  } catch { return false }
+}
+
+// Wait for fonts so the SVG <foreignObject> embedder doesn't fall back to
+// system metrics — that mismatch is what makes short strings like "1d ago"
+// wrap inside the screenshot when they don't on the live page.
+async function settleFonts(): Promise<void> {
+  if (document.fonts && document.fonts.ready) {
+    await Promise.race([
+      document.fonts.ready,
+      new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+    ])
+  }
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+}
+
+// =============================================================================
+// captureRegionPng — selection screenshot
+// =============================================================================
+
+export type ViewportRegion = { left: number; top: number; width: number; height: number }
+
+type OuterShadow = { x: number; y: number; blur: number; spread: number; color: string }
+
+const MAX_SHADOW_BLEED = 96
+
+function parseOuterShadows(value: string): OuterShadow[] {
+  if (!value || value === 'none') return []
+  const parts: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < value.length; i++) {
+    const c = value[i]
+    if (c === '(') depth++
+    else if (c === ')') depth--
+    else if (c === ',' && depth === 0) {
+      parts.push(value.slice(start, i))
+      start = i + 1
+    }
+  }
+  parts.push(value.slice(start))
+
+  const shadows: OuterShadow[] = []
+  for (const raw of parts) {
+    const part = raw.trim()
+    if (!part || /\binset\b/.test(part)) continue
+    const color = part.match(/[a-z-]+\([^)]*\)|#[0-9a-f]{3,8}/i)?.[0] ?? 'rgba(0, 0, 0, 0.25)'
+    const nums = (part.replace(color, '').match(/-?\d*\.?\d+(?=px)/g) ?? []).map(Number)
+    if (nums.length < 2) continue
+    shadows.push({ x: nums[0], y: nums[1], blur: Math.max(0, nums[2] ?? 0), spread: nums[3] ?? 0, color })
+  }
+  return shadows
+}
+
+function shadowBleed(shadows: OuterShadow[]): number {
+  let bleed = 0
+  for (const s of shadows) {
+    bleed = Math.max(bleed, Math.max(Math.abs(s.x), Math.abs(s.y)) + s.blur + Math.max(0, s.spread))
+  }
+  return Math.min(MAX_SHADOW_BLEED, Math.ceil(bleed))
+}
+
+/**
+ * modern-screenshot copies each element's `animation` into the clone, where it restarts
+ * from its first keyframe — a finished `fill-mode: both` fade-in renders invisible.
+ * The live animated values are already inlined, so stopping animations keeps them.
+ */
+function freezeAnimations(svg: SVGElement): void {
+  const style = document.createElementNS('http://www.w3.org/2000/svg', 'style')
+  style.textContent = '*, *::before, *::after { animation: none !important; transition: none !important; }'
+  svg.appendChild(style)
+}
+
+/**
+ * modern-screenshot keeps the root's own offsets, so a fixed, absolute or translated
+ * root renders off its canvas. These pin the root clone at the origin.
+ */
+const ROOT_IN_PLACE = { position: 'relative', inset: 'auto', transform: 'none', translate: 'none' }
+
+function isAgentationNode(el: Element): boolean {
+  return !!el.closest('[data-agentation-root], [data-agentation-shield]')
+}
+
+/**
+ * Nearest element whose box holds the whole region. Starts from the selection and
+ * whatever is painted on top at the region's centre, so overlays are not dropped.
+ */
+function containingTarget(region: ViewportRegion, elements: HTMLElement[]): HTMLElement {
+  const hit = document
+    .elementsFromPoint(region.left + region.width / 2, region.top + region.height / 2)
+    .find((el): el is HTMLElement => el instanceof HTMLElement && el.tagName !== 'CANVAS' && !isAgentationNode(el))
+  const seeds = hit ? [...elements, hit] : elements
+  let el: HTMLElement | null = seeds[0] ?? null
+  for (const seed of seeds.slice(1)) while (el && !el.contains(seed)) el = el.parentElement
+  for (; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+    const r = el.getBoundingClientRect()
+    if (
+      r.left <= region.left + 1 &&
+      r.top <= region.top + 1 &&
+      r.right >= region.left + region.width - 1 &&
+      r.bottom >= region.top + region.height - 1
+    ) return el
+  }
+  return document.body
+}
+
+/**
+ * Capture a viewport region as a lossless, opaque PNG at a fixed pixel scale
+ * (independent of devicePixelRatio). Agentation chrome is left out of the render.
+ *
+ * With `elements`, the crop grows by their box-shadow so rounded corners and
+ * shadows come out as they look on the page.
+ */
+export async function captureRegionPng(
+  region: ViewportRegion,
+  scale = 2,
+  elements: HTMLElement[] = [],
+): Promise<Blob> {
+  const mod = await getDomCapture()
+  if (!mod) throw new Error('modern-screenshot not installed')
+
+  await settleFonts()
+
+  const live = elements.filter((el) => el.isConnected)
+  let bleed = 0
+  for (const el of live) bleed = Math.max(bleed, shadowBleed(parseOuterShadows(getComputedStyle(el).boxShadow)))
+  const crop: ViewportRegion = {
+    left: region.left - bleed,
+    top: region.top - bleed,
+    width: region.width + bleed * 2,
+    height: region.height + bleed * 2,
+  }
+
+  const target = containingTarget(crop, live)
+  const targetRect = target.getBoundingClientRect()
+
+  const revertPins = pinLiveWrapDecisions(target)
+  let domCanvas: HTMLCanvasElement
+  try {
+    domCanvas = await mod.domToCanvas(target, {
+      timeout: 8000,
+      scale,
+      width: targetRect.width,
+      height: targetRect.height,
+      fetchFn: proxyCrossOriginImage,
+      filter: (node: Node) => !(node instanceof Element && isAgentationNode(node)),
+      style: ROOT_IN_PLACE,
+      onCreateForeignObjectSvg: freezeAnimations,
+    })
+  } finally {
+    revertPins()
+  }
+
+  const ratio = domCanvas.width / targetRect.width
+  const out = document.createElement('canvas')
+  out.width = Math.max(1, Math.round(crop.width * scale))
+  out.height = Math.max(1, Math.round(crop.height * scale))
+  const ctx = out.getContext('2d')!
+
+  // The render holds the target and its children only; paint what it sits on first.
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, out.width, out.height)
+  const behind: string[] = []
+  for (let el = target.parentElement; el; el = el.parentElement) {
+    const bg = getComputedStyle(el).backgroundColor
+    if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') behind.unshift(bg)
+  }
+  for (const bg of behind) {
+    ctx.fillStyle = bg
+    ctx.fillRect(0, 0, out.width, out.height)
+  }
+  ctx.drawImage(
+    domCanvas,
+    (crop.left - targetRect.left) * ratio,
+    (crop.top - targetRect.top) * ratio,
+    crop.width * ratio,
+    crop.height * ratio,
+    0,
+    0,
+    out.width,
+    out.height,
+  )
+
+  return new Promise<Blob>((resolve, reject) => {
+    out.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('PNG encode failed'))), 'image/png')
+  })
 }
 
 // =============================================================================
@@ -351,27 +579,9 @@ export async function captureElementWithBands(
   const PADDING = 16
   const DPR = Math.round(window.devicePixelRatio || 1)
 
-  const sameOrigin = (url: string) => {
-    try { return new URL(url, window.location.href).origin === window.location.origin } catch { return true }
-  }
-  const fetchFn = async (url: string): Promise<string | false> => {
-    if (!url || sameOrigin(url) || url.startsWith('data:') || url.startsWith('blob:')) return false
-    try {
-      const res = await fetch(`/api/img-proxy?url=${encodeURIComponent(url)}`)
-      return res.ok ? await res.text() : false
-    } catch { return false }
-  }
+  const fetchFn = proxyCrossOriginImage
 
-  // Wait for fonts so the SVG <foreignObject> embedder doesn't fall back to
-  // system metrics — that mismatch is what makes short strings like "1d ago"
-  // wrap inside the screenshot when they don't on the live page.
-  if (document.fonts && document.fonts.ready) {
-    await Promise.race([
-      document.fonts.ready,
-      new Promise<void>((resolve) => setTimeout(resolve, 1500)),
-    ])
-  }
-  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+  await settleFonts()
 
   // Read geometry AFTER fonts settle — font swap can reflow the element.
   const bands = opts.includeBands !== false
@@ -392,7 +602,15 @@ export async function captureElementWithBands(
   let elemCanvas: HTMLCanvasElement | null = null
   try {
     const { width: elW, height: elH } = elRect
-    elemCanvas = await captureWithVideoFrames(el, { timeout: 8000, scale: DPR, width: elW, height: elH, fetchFn }, mod.domToCanvas)
+    elemCanvas = await captureWithVideoFrames(el, {
+      timeout: 8000,
+      scale: DPR,
+      width: elW,
+      height: elH,
+      fetchFn,
+      style: ROOT_IN_PLACE,
+      onCreateForeignObjectSvg: freezeAnimations,
+    }, mod.domToCanvas)
   } catch (err) {
     console.warn('[Agentation] captureElementWithBands: domToCanvas failed', err)
   } finally {

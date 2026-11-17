@@ -20,6 +20,12 @@ declare global {
   // Set by the build (vite.config.ts inlineCss): every stylesheet the bundle extracted
   // eslint-disable-next-line no-var
   var __AGENTATION_EXTENSION_CSS__: string | undefined
+  /**
+   * Unmounts this copy and stops it listening for on/off, so a newer build
+   * injected into the same page (the bb Agentation Draw plugin) can replace it.
+   */
+  // eslint-disable-next-line no-var
+  var __AGENTATION_EXTENSION_DISPOSE__: (() => void) | undefined
 }
 
 const ROOT_ID = 'agentation-extension-root'
@@ -133,7 +139,17 @@ function apply(state: string | undefined) {
   else if (document.body) mount()
 }
 
-window.addEventListener(STATE_EVENT, (e) => apply((e as CustomEvent<string>).detail))
+function onState(e: Event) {
+  apply((e as CustomEvent<string>).detail)
+}
+
+// A copy injected earlier into this page steps aside for this one.
+globalThis.__AGENTATION_EXTENSION_DISPOSE__?.()
+globalThis.__AGENTATION_EXTENSION_DISPOSE__ = () => {
+  window.removeEventListener(STATE_EVENT, onState)
+  unmount()
+}
+window.addEventListener(STATE_EVENT, onState)
 
 // bridge.js injects this at document_start, before <body> exists.
 // The on/off attribute is normally set by then; default to on until it says otherwise.

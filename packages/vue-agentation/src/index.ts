@@ -76,6 +76,8 @@ export {
   captureDrawingStrokes,
   isDomCaptureAvailable,
   captureElementWithBands,
+  captureRegionPng,
+  type ViewportRegion,
   type CaptureWithBandsOpts,
   type CaptureWithBandsResult,
 } from './utils/screenshot'

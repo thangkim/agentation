@@ -25,6 +25,30 @@ import { detectComponent } from '../handoff/component-detection'
 import { identifyElement } from './element-identification'
 import { getComponentAncestorChain, type ComponentAncestor } from './component-boundary'
 
+const MAX_DOM_ANCESTORS = 6
+
+/**
+ * DOM ancestor chain for pages without Vue components (static HTML, other
+ * frameworks). Walks parentElement up to <body>, keeping only ancestors that
+ * carry a meaningful name (class words, role, aria-label, data-element, or a
+ * landmark/semantic tag) so bare wrapper divs don't pad the breadcrumb with
+ * identical "container" chips. Innermost first, like the Vue chain.
+ */
+function getDomAncestorChain(el: HTMLElement): ComponentAncestor[] {
+  const out: ComponentAncestor[] = []
+  let node = el.parentElement
+  while (node && node !== document.body && node !== document.documentElement) {
+    if (node.closest('[data-agentation-root]')) break
+    const { name } = identifyElement(node)
+    if (name && name !== 'container' && name !== 'div' && name !== 'span') {
+      out.push({ el: node, name })
+      if (out.length >= MAX_DOM_ANCESTORS) break
+    }
+    node = node.parentElement
+  }
+  return out
+}
+
 export type BreadcrumbView = {
   ancestors: ComponentAncestor[]
   current: string
@@ -36,7 +60,10 @@ export function getBreadcrumbView(
 ): BreadcrumbView {
   if (!el) return { ancestors: [], current: '' }
 
-  const chain = getComponentAncestorChain(el)
+  const vueChain = getComponentAncestorChain(el)
+  // Non-Vue targets (or Vue pages where no named component wraps the click)
+  // fall back to DOM wrappers so the designer can still step up a layer.
+  const chain = vueChain.length > 0 ? vueChain : getDomAncestorChain(el)
   const forced = opts?.forcedCurrentName ?? null
 
   if (forced) {

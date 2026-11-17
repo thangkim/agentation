@@ -61,6 +61,8 @@ export type KeyboardShortcutHandlers = {
   copyOutput: () => void
   clearAll: () => void
   cancelAnnotation: () => void
+  /** Alt+S — screenshot the pending selection to clipboard + Downloads. */
+  captureSelection: () => void
   toggleInspect: () => void
   showInspect: Ref<boolean>
   /** Closes toolbar popovers the shortcut handler itself doesn't track (history,
@@ -115,6 +117,7 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     copyOutput,
     clearAll,
     cancelAnnotation,
+    captureSelection,
     toggleInspect,
     showInspect,
     closeExtraPanels,
@@ -215,27 +218,6 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     const action = bindings.actionFor(e, 'toolbar')
 
     // -------------------------------------------------------------------------
-    // Toggle toolbar (Shift+Option+A) — open it, or close every panel/mode and
-    // collapse it in one press.
-    // -------------------------------------------------------------------------
-    if (action === 'toggle-toolbar' && !isTyping) {
-      e.preventDefault()
-      if (!isActive.value) {
-        setIsActive(true)
-        return
-      }
-      closeExtraPanels?.()
-      if (isDesignMode.value) closeDesignMode()
-      if (showSettings.value) setShowSettings(false)
-      if (showInspect?.value) toggleInspect()
-      if (isMeasurementMode.value) toggleMeasurementMode()
-      if (pendingMultiSelectCount.value > 0) clearPendingMultiSelect()
-      if (pendingAnnotation.value) cancelAnnotation()
-      setIsActive(false)
-      return
-    }
-
-    // -------------------------------------------------------------------------
     // Everything else — only while the toolbar is open and never while typing.
     // -------------------------------------------------------------------------
     if (isTyping || e.metaKey || e.ctrlKey || !isActive.value) return
@@ -316,6 +298,51 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     }
   }
 
-  onMounted(() => document.addEventListener('keydown', handleKeyDown))
-  onUnmounted(() => document.removeEventListener('keydown', handleKeyDown))
+  // Open the toolbar, or close every panel/mode and collapse it in one press.
+  function toggleToolbar() {
+    if (!isActive.value) {
+      setIsActive(true)
+      return
+    }
+    closeExtraPanels?.()
+    if (isDesignMode.value) closeDesignMode()
+    if (showSettings.value) setShowSettings(false)
+    if (showInspect?.value) toggleInspect()
+    if (isMeasurementMode.value) toggleMeasurementMode()
+    if (pendingMultiSelectCount.value > 0) clearPendingMultiSelect()
+    if (pendingAnnotation.value) cancelAnnotation()
+    setIsActive(false)
+  }
+
+  // Alt+S and the toolbar toggle run in the capture phase on window: the
+  // annotation popup's textarea stops keydown propagation, and it holds focus
+  // right after a selection, so a bubble-phase listener on document never sees
+  // the key until a click moves focus away. Both combos need Alt, so they
+  // never collide with typing and are safe to take from inside a field.
+  // Matches e.code because Option+S types "ß" and Option+Shift+A "Å" on macOS.
+  function handleCaptureKey(e: KeyboardEvent) {
+    if (isDrawActive.value || bindings.recording.value) return
+
+    if (bindings.actionFor(e, 'toolbar') === 'toggle-toolbar') {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!e.repeat) toggleToolbar()
+      return
+    }
+
+    if (e.code !== 'KeyS' || !e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
+    if (!isActive.value) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (!e.repeat) captureSelection()
+  }
+
+  onMounted(() => {
+    document.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('keydown', handleCaptureKey, true)
+  })
+  onUnmounted(() => {
+    document.removeEventListener('keydown', handleKeyDown)
+    window.removeEventListener('keydown', handleCaptureKey, true)
+  })
 }
