@@ -8,9 +8,28 @@
 // =============================================================================
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { walkDom, walkMultipleRoots } from './walk-dom'
+import {
+  walkDom as walkDomRaw,
+  walkMultipleRoots as walkMultipleRootsRaw,
+  type WalkOptions,
+} from './walk-dom'
+import { hdsComponentEnricher } from './component-enrichment'
+import { recognizeTokensWithHds } from './token-recognition'
 import type { FigmaExportNode } from './types'
 import { FIGMA_EXPORT_LIMITS } from './limits'
+
+// These specs exercise the IN-APP behavior, where the HDS enrichment + token
+// recognizer are injected into the walker. The walker core is now hook-agnostic
+// (clone-only without these), so wire the HDS defaults here once — every
+// existing call site and assertion stays unchanged.
+const HDS_WALK_DEFAULTS = {
+  enrichComponent: hdsComponentEnricher,
+  recognizeTokens: recognizeTokensWithHds,
+}
+const walkDom = (root: HTMLElement, opts: WalkOptions = {}) =>
+  walkDomRaw(root, { ...HDS_WALK_DEFAULTS, ...opts })
+const walkMultipleRoots = (roots: HTMLElement[], opts: WalkOptions = {}) =>
+  walkMultipleRootsRaw(roots, { ...HDS_WALK_DEFAULTS, ...opts })
 
 beforeEach(() => {
   while (document.body.firstChild) document.body.removeChild(document.body.firstChild)
@@ -3029,5 +3048,54 @@ describe('walkDom — align-self capture (Phase 5 Task 5.6)', () => {
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.root.children[0]?.computed.alignSelf).toBeUndefined()
+  })
+})
+
+describe('walkDom — inline-flow keeps box-styled inline descendants as nodes', () => {
+  it('does not flatten an inline-flex wrapper around a bordered chip + icon into plain text', async () => {
+    // Mirrors the HDS "+ Context" chip: tooltip(block) → group(inline-flex, no
+    // box styling) → pill(inline-flex, border + bg-white + radius) → [svg, text].
+    // The path-B (measureLines) per-child check must look at the whole inline
+    // subtree, not just the wrapper — otherwise the pill + icon collapse to the
+    // plain text "Context".
+    const tooltip = document.createElement('div') // block container
+    const group = document.createElement('div')
+    group.style.display = 'inline-flex'
+    const pill = document.createElement('div')
+    pill.style.display = 'inline-flex'
+    pill.style.backgroundColor = 'rgb(255, 255, 255)'
+    pill.style.borderRadius = '9999px'
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    const label = document.createElement('span')
+    label.appendChild(document.createTextNode('Context'))
+    pill.appendChild(icon)
+    pill.appendChild(label)
+    group.appendChild(pill)
+    tooltip.appendChild(group)
+    document.body.appendChild(tooltip)
+
+    const result = await walkDom(tooltip, { includeTextContent: true })
+    if (!result.ok) throw new Error('walkDom failed')
+
+    // Collect every node (children + richText inline items).
+    const all: FigmaExportNode[] = []
+    const visit = (n: FigmaExportNode): void => {
+      all.push(n)
+      for (const c of n.children ?? []) visit(c)
+      const rt = n.richText
+      if (rt && rt.kind === 'lines') {
+        for (const line of rt.lines) {
+          for (const item of line.items) {
+            if (item.kind === 'inline') visit(item.node)
+          }
+        }
+      }
+    }
+    visit(result.root)
+
+    // The bordered pill (bg white) must survive as a real node, not collapse
+    // into a "Context" text segment, and the icon must be captured.
+    expect(all.some(n => n.computed?.backgroundColor === 'rgb(255, 255, 255)')).toBe(true)
+    expect(all.some(n => n.tag === 'svg')).toBe(true)
   })
 })

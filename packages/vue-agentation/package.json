@@ -34,7 +34,8 @@
     "modern-screenshot": "^4.6.8",
     "vitest": "^4.1.7",
     "vue-tsc": "^2.2.0",
-    "vue": "^3.5.13"
+    "vue": "^3.5.13",
+    "@types/node": "^25.5.2"
   },
   "dependencies": {
     "upng-js": "^2.1.0",

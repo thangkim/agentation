@@ -185,3 +185,59 @@ describe('flattenSvgForCapture — currentColor resolution', () => {
     expect(out).toContain('rgb(255, 0, 0)')
   })
 })
+
+describe('flattenSvgForCapture — nested-svg collapse (Figma stroke scaling)', () => {
+  it('hoists a single nested <svg> viewBox onto the root and drops the nesting', () => {
+    // The @holistics/icon shape: a 16px host svg wrapping an inner viewBox svg.
+    // Figma mis-scales stroke-width across the nesting, so we collapse it.
+    const root = makeSvg()
+    root.setAttribute('style', 'width: 16px; height: 16px;')
+    const inner = appendSvgChild(root, 'svg', { viewBox: '0 0 64 64' })
+    appendSvgChild(inner, 'path', {
+      d: 'M32 20h21',
+      stroke: 'rgb(80, 81, 87)',
+      'stroke-width': '4',
+    })
+    document.body.appendChild(root)
+
+    const out = flattenSvgForCapture(root)
+    expect(out.match(/<svg/g)?.length).toBe(1) // nesting collapsed → one svg
+    expect(out).toContain('viewBox="0 0 64 64"') // viewBox hoisted to root
+    expect(out).toContain('stroke-width="4"') // path + stroke preserved
+    expect(out).toContain('d="M32 20h21"')
+  })
+
+  it('leaves a root that already has its own viewBox untouched', () => {
+    const root = makeSvg()
+    root.setAttribute('viewBox', '0 0 16 16')
+    const inner = appendSvgChild(root, 'svg', { viewBox: '0 0 64 64' })
+    appendSvgChild(inner, 'path', { d: 'M0 0' })
+    document.body.appendChild(root)
+
+    const out = flattenSvgForCapture(root)
+    expect(out.match(/<svg/g)?.length).toBe(2) // ambiguous → not collapsed
+  })
+
+  it('pins root pixel width/height from the rendered size so Figma scales the viewBox', () => {
+    // Without width/height ATTRS, Figma sizes the node to the viewBox units
+    // (64) and keeps stroke-width absolute → 4px instead of 1px. Pin the
+    // rendered px size so Figma scales the viewBox (strokes included) to 16px.
+    const root = makeSvg()
+    root.setAttribute('style', 'width: 16px; height: 16px;')
+    const inner = appendSvgChild(root, 'svg', { viewBox: '0 0 64 64' })
+    appendSvgChild(inner, 'path', { d: 'M32 20h21', stroke: 'rgb(0, 0, 0)', 'stroke-width': '4' })
+    document.body.appendChild(root)
+    // jsdom doesn't lay out — stub the rendered size.
+    root.getBoundingClientRect = () =>
+      ({ width: 16, height: 16, top: 0, left: 0, right: 16, bottom: 16, x: 0, y: 0, toJSON() {} }) as DOMRect
+
+    const out = flattenSvgForCapture(root)
+    expect(out).toContain('viewBox="0 0 64 64"') // collapsed, single coord system
+    expect(out).toMatch(/width="16"/) // pixel size pinned as attr
+    expect(out).toMatch(/height="16"/)
+  })
+})
+
+// Note: bakeOneElement baking `fill="none"` for stroke-only icons (so Figma
+// doesn't default the vector to black) is verified in a real browser — jsdom
+// doesn't compute SVG `fill` from inline style, so it can't exercise that path.

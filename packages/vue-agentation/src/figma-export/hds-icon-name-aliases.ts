@@ -4,7 +4,7 @@
 // HDS_ICON_LIBRARY is keyed by the Figma component's literal name (preserving
 // spaces around slashes, capitalization, and any legacy spellings). The
 // codebase passes <HIcon name="..."> values matching the consumer-friendly
-// catalog convention from `.claude/skills/holistics-ds/references/icon-catalog.md`.
+// catalog convention from the global `holistics-design-system` plugin.
 //
 // This table reconciles the two. When `findRegisteredMapping` resolves an
 // HIcon node, it first checks this map; if a hit is found, the aliased name
@@ -14,7 +14,7 @@
 // Sources of truth used to verify each entry:
 //   - Figma file: Design System: Components (RrumCUwk03DcAj8EFQon7av9)
 //   - `@holistics/icon` package: `node_modules/@holistics/icon/src/constants/icons.ts`
-//   - Catalog: `.claude/skills/holistics-ds/references/icon-catalog.md`
+//   - Catalog: global `holistics-design-system` plugin
 //
 // Categories of mismatch handled below:
 //   1. Spaces around slashes — Figma uses `"foo / bar / solid"`, catalog uses `foo/bar/solid`.

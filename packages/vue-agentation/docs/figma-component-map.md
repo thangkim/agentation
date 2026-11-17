@@ -24,7 +24,7 @@ Two signals carried back to the plugin on `MappingHint`:
 ## Adding a `full` entry — recipe
 
 1. **Find the Figma component key.** From the spike plugin or from a fresh `figma-remote-mcp` round trip: `mcp__figma-remote-mcp__get_metadata` on the HDS Components file, then walk to the component. Capture `key`, `properties` (variants + slots).
-2. **Read the codebase contract.** `.claude/skills/holistics-ds/references/components/<name>.md` is the authoritative Vue prop list. Cross-reference each Vue prop to a Figma property.
+2. **Read the HDS contract.** The installed global `holistics-design-system` plugin is the authoritative Vue prop source. Cross-reference each Vue prop to a Figma property.
 3. **Author a `ComponentMapEntry`.** Pick `mappingMode: 'full'`. For each Vue prop, pick a `PropMapping` kind:
 
 | Vue prop shape | PropMapping kind |

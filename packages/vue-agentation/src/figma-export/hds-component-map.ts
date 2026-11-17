@@ -7,7 +7,7 @@
 // apply variant/slot overrides.
 //
 // Seeded from the phase 1 spike (plans/.../hds-figma-keys.json) and the
-// codebase H-component contracts (.claude/skills/holistics-ds/references/).
+// H-component contracts from the global `holistics-design-system` plugin.
 // When a component changes in HDS or Vue, edit this file by PR; CI runs the
 // validator.
 //

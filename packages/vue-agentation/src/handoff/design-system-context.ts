@@ -4,7 +4,7 @@
 // Recognises Holistics Design System (HDS) semantic Tailwind utility classes
 // against the actual token dictionaries shipped by @holistics/configs. The
 // dictionary keys are the authoritative root names — we never regex on color
-// strings (`bg-blue-500` is NOT a token, `bg-default` is).
+// strings (`bg-highlight-default` is NOT a token, `bg-default` is).
 //
 // Typography classes live in the consumer's tailwind.config.ts (not in
 // @holistics/configs), so we encode the stable HDS *role* set inline and

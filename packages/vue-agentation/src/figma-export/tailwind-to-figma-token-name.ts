@@ -1,6 +1,6 @@
 // tailwind-to-figma-token-name.ts
 //
-// Translates Tailwind utility class names (the form 
+// Translates Tailwind utility class names (the form
 // emits) into canonical Figma Variable path names. Used at the figma-export
 // boundary so the export packet carries names like  rather than
 // . The plugin can still resolve either form thanks to alias
