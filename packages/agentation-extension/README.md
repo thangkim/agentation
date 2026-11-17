@@ -10,25 +10,27 @@ both.
 
 ## Run
 
-Develop on the `agentation` branch, checked out at `~/agentation`:
+Develop in a checkout of the Agentation repository (`thangkimle/agentation`):
 
 ```sh
-cd ~/agentation
-pnpm --filter agentation-extension dev    # rebuild on every save, keep running
+pnpm dev:extension    # from the repository root; rebuilds on every save, keep running
 ```
 
 Then, once per browser:
 
 1. Open `chrome://extensions` (Brave: `brave://extensions`).
 2. Turn on **Developer mode**.
-3. **Load unpacked** → pick `~/agentation/packages/agentation-extension/dist`.
+3. **Load unpacked** → pick `packages/agentation-extension/dist` in that checkout.
+
+The BB `agentation-draw` plugin loads the same `dist/page.js`. Its default path is
+`~/agentation/packages/agentation-extension/dist/page.js`; set its bundle path to this checkout.
 
 While `dev` runs, saving a file in `src/` or in `vue-agentation` rebuilds
 `dist/`, and the open localhost:3000 tab reloads itself within about a second
 with the new build. Edits to `public/` (manifest, bridge, background) need one
 click on **Reload** in the extensions page.
 
-`pnpm --filter agentation-extension build` makes a one-off production build
+`pnpm build:extension` makes a one-off production build
 (smaller, no auto-reload).
 
 ## Use
