@@ -19,13 +19,15 @@ pnpm dev:extension     # rebuild the extension on change
 
 ## Use in another app
 
-The prototypes repo installs the toolbar as a pnpm git dependency, pinned to a tag:
+The prototypes repo keeps a synced copy of both packages under `packages/`, so its builds and installs need no access to this private repository. `agentation-source.json` there records the tag and commit the copy came from.
 
-```json
-"vue-agentation": "github:thangkimle/agentation#v0.1.0&path:/packages/vue-agentation"
-```
+To ship a change to prototypes:
 
-To develop against a local checkout, run `pnpm link <path-to-agentation>/packages/vue-agentation` in that app, and `pnpm unlink vue-agentation` when done.
+1. Merge it to `master` here and tag a release (`git tag vX.Y.Z && git push --tags`).
+2. In the prototypes repo, run `node scripts/sync-agentation.mjs vX.Y.Z`, then `pnpm install`.
+3. Commit the two packages, `agentation-source.json` and `pnpm-lock.yaml` together.
+
+Never edit the copy in prototypes: the next sync overwrites it.
 
 ## History
 
