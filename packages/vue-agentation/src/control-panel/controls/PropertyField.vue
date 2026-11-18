@@ -1,12 +1,11 @@
 <script setup lang="ts">
 // =============================================================================
 // PropertyField — one row of the inspect panel, rendered from a FieldSpec.
-// Token properties keep the HDS token dropdown with its Custom escape hatch.
+// Token properties keep the design system's token dropdown with its Custom escape hatch.
 // =============================================================================
 
 import { computed, inject } from 'vue'
 import { EDITOR_CONTEXT, type FieldSpec } from '../editor-context'
-import { getTokenSpec } from '../inspectors/hds-tokens'
 import TokenControl from './TokenControl.vue'
 import ValueField from './ValueField.vue'
 import SelectControl from './SelectControl.vue'
@@ -41,7 +40,7 @@ const unitOf = computed(() => props.spec.unit ?? value.value.match(NUMERIC)?.[2]
 
 <template>
   <TokenControl
-    v-if="tokenInfo && getTokenSpec(spec.prop)"
+    v-if="tokenInfo"
     :label="spec.label"
     :current-token="tokenInfo.current"
     :tokens="tokenInfo.options"
@@ -52,6 +51,7 @@ const unitOf = computed(() => props.spec.unit ?? value.value.match(NUMERIC)?.[2]
     :max="spec.max"
     :step="spec.step ?? 1"
     :unit="unitOf"
+    :allow-none="spec.allowNone"
     :edited="edited"
     @token="ctx.applyToken(spec.prop, $event)"
     @custom="ctx.applyCustom(spec.prop, String($event))"

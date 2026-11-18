@@ -24,7 +24,7 @@ import { useInspectPanel } from '../composables/use-inspect-panel'
 import { ensureStylesLoaded, getStyleOf, isRemoteElement } from '../utils/frame-pierce'
 import { classifyElement } from './inspectors/element-classifier'
 import { findEditableTextNode } from './inspectors/find-editable-text-node'
-import { getTokenSpec, findMatchingToken, describeToken, type TokenSpec } from './inspectors/hds-tokens'
+import { getTokenSpec, findMatchingToken, describeToken, type TokenSpec } from './inspectors/design-tokens'
 import { EDITOR_CONTEXT, type EditorContext, type FieldSpec, type TokenInfo } from './editor-context'
 import type { CssProperty, ElementCategory } from './types'
 
@@ -106,25 +106,31 @@ function edited(...names: string[]): boolean {
   const style = props.element?.style
   if (!style) return false
   return names.some(name => {
-    const cssProps = [...(getTokenSpec(name)?.cssProps ?? [name]), ...(LONGHANDS[name] ?? [])]
+    const cssProps = [...(specFor(name)?.cssProps ?? [name]), ...(LONGHANDS[name] ?? [])]
     return cssProps.some(cssProp => style.getPropertyValue(cssProp) !== '')
   })
 }
 
+// Tokens come from the selected element's own document: an iframe ships its own CSS.
+function specFor(prop: string): TokenSpec | null {
+  return props.element ? getTokenSpec(prop, props.element.ownerDocument) : null
+}
+
 // Token choices are resolved once per element: probing every class is the slow part
-let tokenOptions = new Map<string, TokenInfo['options']>()
+// (and again when the document's vocabulary is replaced, e.g. a frame reporting new values)
+let tokenOptions = new Map<string, { spec: TokenSpec; options: TokenInfo['options'] }>()
 
 function optionsFor(prop: string, spec: TokenSpec) {
-  let options = tokenOptions.get(prop)
-  if (!options) {
-    options = spec.tokens.map(token => ({ value: token, label: token, hint: describeToken(token, spec) }))
-    tokenOptions.set(prop, options)
-  }
+  const cached = tokenOptions.get(prop)
+  if (cached?.spec === spec) return cached.options
+  const doc = props.element?.ownerDocument ?? document
+  const options = spec.tokens.map(token => ({ value: token, label: token, hint: describeToken(token, spec, doc) }))
+  tokenOptions.set(prop, { spec, options })
   return options
 }
 
 function token(prop: string): TokenInfo | null {
-  const spec = getTokenSpec(prop)
+  const spec = specFor(prop)
   if (!spec || !props.element) return null
   void revision.value
   return { current: findMatchingToken(props.element, spec), options: optionsFor(prop, spec) }
@@ -158,7 +164,7 @@ function apply(prop: string, value: string) {
 }
 
 function applyToken(prop: string, className: string) {
-  const spec = getTokenSpec(prop)
+  const spec = specFor(prop)
   if (!spec) return
   const previous = token(prop)?.current ?? read(prop)
   const inline = manipulation.applyToken(prop, className, spec, previous)
@@ -704,7 +710,7 @@ function getUnit(value: string): string {
         <!-- Typography -->
         <EditSection v-if="hasText" title="Typography" :style="{ order: typographyFirst ? 0 : 2 }">
           <div class="field-grid">
-            <PropertyField :spec="F.textStyle" class="cell-full" />
+            <PropertyField v-if="token('text-style')" :spec="F.textStyle" class="cell-full" />
             <PropertyField :spec="F.fontSize" />
             <PropertyField :spec="F.fontWeight" />
             <PropertyField :spec="F.fontFamily" class="cell-full" />

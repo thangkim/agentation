@@ -23,16 +23,24 @@
 // null and the iframe stays a single selectable element, as before.
 //
 
+import { VARIABLE_ROLES, type VariableRole } from '../control-panel/inspectors/design-systems/types'
+
 const NS = '__agentation'
 const CHANNEL = 'frame-agent/1'
 
 const MAX_DEPTH = 256
 const MAX_NODES = 20000
-const ACTIVATE_RETRY_MS = 5000
+// An activate that gets no snapshot back (the agent was not listening yet, the frame was mid-load) is resent
+// after this long. It was 5s, which left the frame unselectable for 5s after every lost message.
+const ACTIVATE_RETRY_MS = 1000
 const POLL_MS = 400
 const INTEREST_MS = 3000
 const DETAILS_TIMEOUT_MS = 1500
 const CAPTURE_TIMEOUT_MS = 3000
+// Design tokens are asked for again after this long, because a theme switch inside the frame changes their values.
+const TOKENS_REFRESH_MS = 3000
+const TOKENS_TIMEOUT_MS = 1500
+const TOKEN_MAX = 120
 
 const TAG_RE = /^[a-z][a-z0-9-]*$/
 
@@ -90,7 +98,20 @@ interface RemoteFrame {
   pullTimer: ReturnType<typeof setTimeout> | 0
   dirty: boolean
   pending: Map<number, { el: Element; done: () => void }>
+  tokens: RemoteTokens | null
+  /** When the tokens were last asked for; they are not asked for again before the refresh interval. */
+  tokensAskedAt: number
 }
+
+/** A CSS custom property the frame's CSS uses, with what it resolves to (per CSS property) in the frame right now. */
+export interface RemoteToken {
+  /** `--ink` */
+  name: string
+  values: Record<string, string>
+}
+
+/** Every role the frame agent reports (`VARIABLE_ROLES`), each possibly empty. */
+export type RemoteTokens = Record<VariableRole, RemoteToken[]>
 
 const FLAG_KEYS = [
   'display',
@@ -110,6 +131,7 @@ const remotesByDoc = new WeakMap<Document, RemoteFrame>()
 let listening = false
 let requestSeq = 0
 const captures = new Map<number, (shot: RemoteFrameShot | null) => void>()
+const tokenListeners = new Set<() => void>()
 
 const NO_RECT = new Float32Array(0)
 
@@ -190,6 +212,28 @@ export function setRemoteStyle(el: Element, prop: string, value: string, importa
   send(remote, { type: 'style', id, ops: [[prop, value, important ? 'important' : '']] })
 }
 
+/**
+ * The CSS variables a mirrored frame's own CSS uses as colours, fills, shadows, radii and type,
+ * or null until the frame agent has answered. Calling this asks the frame (again,
+ * at most every few seconds), so it is safe to call from a render.
+ */
+export function getRemoteDesignTokens(doc: Document): RemoteTokens | null {
+  const remote = remotesByDoc.get(doc)
+  if (!remote) return null
+  const now = performance.now()
+  if (now - remote.tokensAskedAt > (remote.tokens ? TOKENS_REFRESH_MS : TOKENS_TIMEOUT_MS)) {
+    remote.tokensAskedAt = now
+    send(remote, { type: 'tokens', rid: ++requestSeq })
+  }
+  return remote.tokens
+}
+
+/** Runs when a frame reports design tokens that differ from the last it reported. */
+export function onRemoteDesignTokens(listener: () => void): () => void {
+  tokenListeners.add(listener)
+  return () => tokenListeners.delete(listener)
+}
+
 export type RemoteFrameShot = {
   /** XHTML (inline styles) of the frame's visible part, sized `width` × `height` CSS px. */
   html: string
@@ -251,13 +295,16 @@ function createRemote(frame: HTMLIFrameElement, win: Window): RemoteFrame {
     idOf: new WeakMap(),
     idxOf: new WeakMap(),
     styles: new WeakMap(),
-    lastActivate: 0,
+    // Never activated: the first touch must send, whatever `performance.now()` reads this early in the page's life.
+    lastActivate: Number.NEGATIVE_INFINITY,
     lastPull: 0,
     lastUsed: 0,
     pulling: false,
     pullTimer: 0,
     dirty: false,
     pending: new Map(),
+    tokens: null,
+    tokensAskedAt: Number.NEGATIVE_INFINITY,
   }
   remotesByWindow.set(win, remote)
   remotesByFrame.set(frame, remote)
@@ -327,6 +374,11 @@ function onMessage(event: MessageEvent) {
     case 'ready':
       // A fresh agent: the frame (re)loaded, so what we mirror is gone.
       resetMirror(remote)
+      if (remote.tokens) {
+        remote.tokens = null
+        for (const listener of tokenListeners) listener()
+      }
+      remote.tokensAskedAt = Number.NEGATIVE_INFINITY
       activate(remote, now)
       break
     case 'dirty':
@@ -355,6 +407,9 @@ function onMessage(event: MessageEvent) {
     case 'capture':
       applyCapture(data)
       break
+    case 'tokens':
+      applyTokens(remote, data)
+      break
   }
 }
 
@@ -368,6 +423,36 @@ function applyCapture(data: Record<string, unknown>) {
   const width = num(data.width)
   const height = num(data.height)
   finish(typeof data.html === 'string' && data.html && width > 0 && height > 0 ? { html: data.html, width, height } : null)
+}
+
+const TOKEN_NAME_RE = /^--[a-zA-Z0-9_-]{1,60}$/
+const TOKEN_PROP_RE = /^[a-z][a-z-]{0,40}$/
+
+function readTokenList(value: unknown): RemoteToken[] {
+  if (!Array.isArray(value)) return []
+  const out: RemoteToken[] = []
+  for (const item of value.slice(0, TOKEN_MAX)) {
+    const entry = item as { n?: unknown; v?: unknown } | null
+    if (!entry || typeof entry.n !== 'string' || !TOKEN_NAME_RE.test(entry.n)) continue
+    if (!entry.v || typeof entry.v !== 'object') continue
+    const values: Record<string, string> = {}
+    for (const [prop, raw] of Object.entries(entry.v as Record<string, unknown>)) {
+      if (TOKEN_PROP_RE.test(prop) && typeof raw === 'string') values[prop] = raw.slice(0, 500)
+    }
+    out.push({ name: entry.n, values })
+  }
+  return out
+}
+
+function applyTokens(remote: RemoteFrame, data: Record<string, unknown>) {
+  const raw = data.tokens as Record<string, unknown> | null
+  const next: RemoteTokens | null = raw && typeof raw === 'object'
+    ? Object.fromEntries(VARIABLE_ROLES.map(role => [role, readTokenList(raw[role])])) as RemoteTokens
+    : null
+  // An unchanged answer is not a change: a render that asks again would otherwise loop.
+  if (JSON.stringify(next) === JSON.stringify(remote.tokens)) return
+  remote.tokens = next
+  for (const listener of tokenListeners) listener()
 }
 
 function resetMirror(remote: RemoteFrame) {

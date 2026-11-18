@@ -191,6 +191,20 @@ function expandStack(stack: HTMLElement[], x: number, y: number, depth: number):
   return out
 }
 
+/**
+ * Connects every frame on the page to its frame agent ahead of time. A frame
+ * the page cannot read only answers hit tests once its snapshot has arrived,
+ * which takes a round trip, so a click that is the first touch of a frame would
+ * select the whole <iframe>. Call when a targeting mode starts.
+ */
+export function warmFrames(root: Document = document, depth = 0): void {
+  if (depth >= MAX_FRAME_DEPTH) return
+  for (const frame of Array.from(root.querySelectorAll('iframe, frame'))) {
+    const doc = getFrameDocument(frame)
+    if (doc && !isRemoteDocument(doc)) warmFrames(doc, depth + 1)
+  }
+}
+
 /** Every element in the page's frames that marquee selection should consider. */
 export function collectFrameBodyElements(root: Document = document, depth = 0): HTMLElement[] {
   const out: HTMLElement[] = []

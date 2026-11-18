@@ -30,6 +30,8 @@ const props = defineProps<{
   unit?: string
   /** Blue dot: the value was edited in this session */
   edited?: boolean
+  /** The color control accepts and shows "none" (a fill) */
+  allowNone?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -85,6 +87,7 @@ function handleSelect(value: string) {
         class="token-custom-control"
         :label="label"
         :model-value="rawValue ?? ''"
+        :allow-none="allowNone"
         :edited="edited"
         @update:model-value="emit('custom', $event)"
       />

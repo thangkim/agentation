@@ -7,7 +7,7 @@
 import { ref, computed } from 'vue'
 import { getControlPanelStore } from './use-control-panel-store'
 import { findEditableTextNode } from '../inspectors/find-editable-text-node'
-import { resolveToken, type TokenSpec } from '../inspectors/hds-tokens'
+import { isVariableToken, resolveToken, tokenWrites, type TokenSpec } from '../inspectors/design-tokens'
 import type { TokenChange } from '../types'
 import { isInPage, isRemoteElement, querySelectorDeep } from '../../utils/frame-pierce'
 import { setRemoteStyle } from '../../utils/remote-frame'
@@ -228,20 +228,31 @@ export function useCssManipulation() {
     return true
   }
 
-  // Swap in an HDS token class. The same-family classes it replaces are removed,
+  // Swap in a design-system token class. The same-family classes it replaces are removed,
   // and the token's values are pinned inline so it wins over classes it can't
-  // remove (p-4 can't beat a leftover py-2 by class order alone).
+  // remove (p-4 can't beat a leftover py-2 by class order alone). A CSS-variable
+  // token touches no class: it is written inline as the reference itself
+  // (`color: var(--ink)`), so the element keeps following the variable. A
+  // value token (a text style such as `title`) touches no class either: its
+  // declarations are written inline as the design system gives them.
   function applyToken(prop: string, className: string, spec: TokenSpec, oldLabel: string): Record<string, string> | null {
     const el = getElement()
     if (!el) return null
 
     const path = selectedPath.value!
-    const removed = Array.from(el.classList).filter(cls => cls !== className && spec.family.test(cls))
-    const inline = resolveToken(className, spec.cssProps)
+    const writes = tokenWrites(className, spec)
+    const isVariable = isVariableToken(className)
+    const byClass = !writes && !isVariable
+    const removed = byClass ? Array.from(el.classList).filter(cls => cls !== className && spec.family.test(cls)) : []
+    const inline = writes
+      ? { ...writes }
+      : isVariable
+        ? Object.fromEntries(spec.cssProps.map(cssProp => [cssProp, className]))
+        : resolveToken(className, spec.cssProps, el.ownerDocument)
     const previousInline: Record<string, string> = {}
     for (const cssProp of spec.cssProps) previousInline[cssProp] = el.style.getPropertyValue(cssProp)
 
-    const token: TokenChange = { added: className, removed, inline, previousInline }
+    const token: TokenChange = { added: className, removed, inline, previousInline, ...(byClass ? {} : { inlineOnly: true }) }
     applyTokenChange(el, token, 'forward')
 
     store.trackChange({
@@ -264,13 +275,18 @@ export function useCssManipulation() {
   }
 
   function applyTokenChange(el: HTMLElement, token: TokenChange, direction: 'forward' | 'back') {
+    const byClass = !token.inlineOnly && !isVariableToken(token.added)
     if (direction === 'forward') {
-      el.classList.remove(...token.removed)
-      el.classList.add(token.added)
+      if (byClass) {
+        el.classList.remove(...token.removed)
+        el.classList.add(token.added)
+      }
       setInline(el, token.inline)
     } else {
-      el.classList.remove(token.added)
-      el.classList.add(...token.removed)
+      if (byClass) {
+        el.classList.remove(token.added)
+        el.classList.add(...token.removed)
+      }
       setInline(el, token.previousInline)
     }
   }

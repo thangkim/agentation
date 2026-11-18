@@ -313,6 +313,9 @@ const windowInnerHeight = computed(() => typeof window !== 'undefined' ? window.
 }
 
 .select-option-label {
+  /* The token's name stays readable; a long value hint gives way first. */
+  flex-shrink: 0;
+  max-width: 75%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -320,7 +323,10 @@ const windowInnerHeight = computed(() => typeof window !== 'undefined' ? window.
 }
 
 .select-option-hint {
-  flex-shrink: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: rgba(255, 255, 255, 0.35);

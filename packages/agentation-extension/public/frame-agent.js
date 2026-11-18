@@ -23,6 +23,7 @@
 //     pull { ver }            send what changed since snapshot `ver`
 //     details { rid, id }     computed styles of the element with stable id `id`
 //     style { id, ops }       inline style edits for the element with stable id `id`
+//     tokens { rid }          the CSS variables the frame's CSS uses as colours, shadows and radii (works without `activate`)
 //     capture { rid }         render the visible part of the frame (works without `activate`)
 //
 //   agent -> toolbar
@@ -32,6 +33,7 @@
 //     geometry { ver, rects, viewport }   same structure, new rects
 //     clean { ver }           nothing changed
 //     details { rid, id, styles }
+//     tokens { rid, tokens }  { textColors, borderColors, shadows, radii }: [{ n: '--ink', v: { prop: value } }], or null
 //     capture { rid, html, width, height, background }   XHTML with inlined styles, or html: null
 //
 // `rects` is a Float32Array [left, top, width, height] per element, in the
@@ -238,6 +240,146 @@
       }
     }
     markDirty(false)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Design tokens
+  // ---------------------------------------------------------------------------
+  //
+  // The toolbar cannot read this frame's CSS, so the frame says which CSS custom
+  // properties its own stylesheets use as text colours, border colours, fills,
+  // shadows, radii and type (family, size, weight, line height, letter
+  // spacing), and what each resolves to right now (the theme may have changed
+  // them). The role comes from how the CSS uses a variable (`color: var(--ink)`
+  // makes `--ink` a text colour), not from its name, so any naming scheme works.
+  // Values come from a hidden probe element, read with the same serializer the
+  // `details` reply uses, so the toolbar can compare them with an element's styles.
+
+  const RADIUS_PROPS = ['border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius']
+  // What a value must look like to play a role, on top of CSS.supports (a family
+  // name in the `font` shorthand is not a size).
+  const LENGTH = /^(?:[-+]?[\d.]|(?:calc|clamp|min|max|var)\()/
+  const SPACED = /^(?:normal|[-+]?[\d.]|(?:calc|clamp|min|max|var)\()/
+  const TOKEN_ROLES = {
+    textColors: { props: ['color'], supports: 'color' },
+    borderColors: { props: ['border-color'], supports: 'color' },
+    fills: { props: ['background-color'], supports: 'background-color' },
+    shadows: { props: ['box-shadow'], supports: 'box-shadow' },
+    radii: { props: RADIUS_PROPS, supports: 'border-radius' },
+    fontFamilies: { props: ['font-family'], supports: 'font-family', shape: /^[^\d.+-]/ },
+    fontSizes: { props: ['font-size'], supports: 'font-size', shape: LENGTH },
+    fontWeights: { props: ['font-weight'], supports: 'font-weight', shape: /^(?:\d{1,4}|normal|bold|bolder|lighter|(?:calc|var)\(.*)$/ },
+    lineHeights: { props: ['line-height'], supports: 'line-height', shape: SPACED },
+    letterSpacings: { props: ['letter-spacing'], supports: 'letter-spacing', shape: SPACED },
+  }
+
+  // Declarations that put a variable to use, and the roles they give it. A
+  // variable in the `font` shorthand may be its size or its family; the value decides.
+  const USAGE_ROLE = {
+    'color': ['textColors'],
+    'border-color': ['borderColors'], 'border-top-color': ['borderColors'], 'border-right-color': ['borderColors'],
+    'border-bottom-color': ['borderColors'], 'border-left-color': ['borderColors'],
+    'border': ['borderColors'], 'border-top': ['borderColors'], 'border-right': ['borderColors'],
+    'border-bottom': ['borderColors'], 'border-left': ['borderColors'],
+    'outline-color': ['borderColors'],
+    'background-color': ['fills'], 'background': ['fills'],
+    'box-shadow': ['shadows'],
+    'font-family': ['fontFamilies'], 'font-size': ['fontSizes'], 'font-weight': ['fontWeights'],
+    'line-height': ['lineHeights'], 'letter-spacing': ['letterSpacings'],
+    'font': ['fontFamilies', 'fontSizes'],
+  }
+  for (const prop of RADIUS_PROPS) USAGE_ROLE[prop] = ['radii']
+  const USAGE_PROPS = Object.keys(USAGE_ROLE)
+  const VAR_REF = /var\(\s*(--[a-zA-Z0-9_-]{1,60})\s*[,)]/g
+  const TOKEN_MAX = 120
+  const TOKEN_MAX_RULES = 20000
+
+  function sheetsOfDocument() {
+    const sheets = Array.from(document.styleSheets)
+    if (document.adoptedStyleSheets && document.adoptedStyleSheets.length) sheets.push(...document.adoptedStyleSheets)
+    return sheets
+  }
+
+  function collectUsage(rules, usage, state, depth) {
+    if (depth > 8) return
+    for (const rule of rules) {
+      if (++state.rules > TOKEN_MAX_RULES) return
+      const style = rule.style
+      if (style && typeof rule.selectorText === 'string') {
+        for (const prop of USAGE_PROPS) {
+          const value = style.getPropertyValue(prop)
+          if (!value || value.indexOf('var(') < 0) continue
+          for (const match of value.matchAll(VAR_REF)) {
+            let roles = usage.get(match[1])
+            if (!roles) usage.set(match[1], (roles = new Set()))
+            for (const role of USAGE_ROLE[prop]) roles.add(role)
+          }
+        }
+      }
+      // @media, @supports and @layer blocks
+      if (rule.cssRules && !style) collectUsage(rule.cssRules, usage, state, depth + 1)
+    }
+  }
+
+  function collectTokens() {
+    const out = {}
+    for (const role of Object.keys(TOKEN_ROLES)) out[role] = []
+    const root = document.documentElement
+    if (!root) return out
+
+    const usage = new Map()
+    const state = { rules: 0 }
+    for (const sheet of sheetsOfDocument()) {
+      let rules
+      try {
+        rules = sheet.cssRules
+      } catch {
+        continue // another origin without CORS: the page can use it, the agent cannot read it
+      }
+      collectUsage(rules, usage, state, 0)
+    }
+    if (!usage.size) return out
+
+    const rootStyle = getComputedStyle(root)
+    const probe = document.createElement('div')
+    probe.setAttribute('aria-hidden', 'true')
+    probe.style.cssText = 'position:fixed;left:-10000px;top:0;visibility:hidden;pointer-events:none;border-style:solid;'
+    ;(document.body || root).appendChild(probe)
+    const probeStyle = getComputedStyle(probe)
+    try {
+      for (const [name, roles] of usage) {
+        // Only variables the document defines on its root: one defined on a component has no single value.
+        const raw = rootStyle.getPropertyValue(name).trim()
+        if (!raw) continue
+        for (const role of roles) {
+          const list = out[role]
+          const spec = TOKEN_ROLES[role]
+          if (list.length >= TOKEN_MAX || (spec.shape && !spec.shape.test(raw)) || !CSS.supports(spec.supports, raw)) continue
+          const values = {}
+          for (const prop of spec.props) {
+            probe.style.setProperty(prop, 'var(' + name + ')')
+            values[prop] = probeStyle.getPropertyValue(prop)
+            probe.style.removeProperty(prop)
+          }
+          list.push({ n: name, v: values })
+        }
+      }
+    } finally {
+      probe.remove()
+      // The probe is not a change the page made: do not report the frame as dirty for it.
+      if (observer) observer.takeRecords()
+    }
+    return out
+  }
+
+  function sendTokens(message) {
+    let tokens = null
+    try {
+      tokens = collectTokens()
+    } catch {
+      tokens = null
+    }
+    post({ type: 'tokens', rid: message.rid, tokens })
   }
 
   // ---------------------------------------------------------------------------
@@ -512,6 +654,9 @@
           break
         case 'style':
           if (active) applyStyle(data)
+          break
+        case 'tokens':
+          sendTokens(data)
           break
         case 'capture':
           captureFrame(data)

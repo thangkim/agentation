@@ -19,7 +19,9 @@ import {
   onMounted, onUnmounted, provide, ref, computed, watch,
 } from 'vue'
 import type { Annotation } from '../types'
-import { querySelectorDeep } from '../utils/frame-pierce'
+import { querySelectorDeep, warmFrames } from '../utils/frame-pierce'
+import { loadPublishedDesignSystem } from '../control-panel/inspectors/design-system'
+import { getTokenSpec, tokenWrites } from '../control-panel/inspectors/design-tokens'
 import type { AgentationInspector } from '../extension-api'
 import { AGENTATION_KEY } from '../extension-api'
 import type { VueComponentMode } from '../utils/generate-output'
@@ -188,6 +190,12 @@ function isTokenClassChange(change: { property: string; value: string }): boolea
   return typeof CSS !== 'undefined' && !CSS.supports(change.property, change.value) && /^-?[a-z][\w.-]*$/.test(change.value)
 }
 
+/** The declarations a value token (a text style such as `title`) writes inline; null for anything else. */
+function valueTokenWrites(change: { property: string; value: string }, el: HTMLElement): Record<string, string> | null {
+  const spec = getTokenSpec(change.property, el.ownerDocument)
+  return spec ? tokenWrites(change.value, spec) : null
+}
+
 /** Revert inline CSS changes applied by inspect panel for given annotations */
 function revertCssChanges(list: Annotation[]) {
   for (const a of list) {
@@ -197,7 +205,9 @@ function revertCssChanges(list: Annotation[]) {
       if (!el) continue
       for (const change of a.cssChanges) {
         el.style.removeProperty(change.property)
-        if (isTokenClassChange(change)) el.classList.remove(change.value)
+        const writes = valueTokenWrites(change, el)
+        if (writes) for (const prop of Object.keys(writes)) el.style.removeProperty(prop)
+        else if (isTokenClassChange(change)) el.classList.remove(change.value)
       }
     } catch { /* invalid selector */ }
   }
@@ -836,6 +846,11 @@ onMounted(() => {
   }
 })
 
+// A page can publish its own design system (inline JSON or a linked file); the panel then offers its tokens.
+onMounted(() => {
+  void loadPublishedDesignSystem()
+})
+
 // Demo mode
 onMounted(() => {
   if (!props.enableDemoMode || !props.demoAnnotations?.length) return
@@ -924,7 +939,10 @@ onMounted(() => {
         const el = querySelectorDeep(annotation.cssSelector)
         if (!el) continue
         for (const change of annotation.cssChanges) {
-          if (isTokenClassChange(change)) el.classList.add(change.value)
+          const writes = valueTokenWrites(change, el)
+          if (writes) {
+            for (const [prop, value] of Object.entries(writes)) if (value) el.style.setProperty(prop, value, 'important')
+          } else if (isTokenClassChange(change)) el.classList.add(change.value)
           else el.style.setProperty(change.property, change.value)
         }
       } catch { /* invalid selector */ }
@@ -973,8 +991,11 @@ watch(
   isElementTargetingMode,
   (on) => {
     if (typeof document === 'undefined') return
-    if (on) document.body.setAttribute('data-agentation-targeting', '')
-    else document.body.removeAttribute('data-agentation-targeting')
+    if (on) {
+      document.body.setAttribute('data-agentation-targeting', '')
+      // Sandboxed iframes need a round trip before they can be hit-tested; start it now, not on the first click.
+      warmFrames()
+    } else document.body.removeAttribute('data-agentation-targeting')
   },
   { immediate: true },
 )

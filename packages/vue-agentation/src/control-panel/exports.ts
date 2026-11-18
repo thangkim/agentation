@@ -31,3 +31,7 @@ export { createCssInspector, getCssInspector } from './inspectors/css-inspector'
 
 // Types
 export type * from './types'
+
+// Design system — the token vocabulary the panel offers
+export { registerDesignSystem, resetDesignSystem, getDesignSystem } from './inspectors/design-system'
+export type { DesignSystem } from './inspectors/design-system'

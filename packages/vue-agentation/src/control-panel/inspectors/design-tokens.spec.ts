@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { resolveToken } from './hds-tokens'
+import { resolveToken } from './design-tokens'
 
 // jsdom ships no utility CSS, so every probe reads as a page that does not
 // define the class — the situation on any website that isn't built with these tokens.

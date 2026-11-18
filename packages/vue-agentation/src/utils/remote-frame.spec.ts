@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from 'vitest'
-import { getFrameChain, getStyleOf, getTopRect, elementsFromPointDeep, isInPage, querySelectorDeep } from './frame-pierce'
-import { getRemoteFrameDocument, remoteElementsFromPoint, ensureRemoteElementDetails } from './remote-frame'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getFrameChain, getStyleOf, getTopRect, elementsFromPointDeep, isInPage, querySelectorDeep, warmFrames } from './frame-pierce'
+import {
+  getRemoteFrameDocument,
+  getRemoteDesignTokens,
+  onRemoteDesignTokens,
+  remoteElementsFromPoint,
+  ensureRemoteElementDetails,
+} from './remote-frame'
 
 type Flags = [string, string, string, string, string, string, string, string, string]
 
@@ -257,5 +263,130 @@ describe('computed style', () => {
     expect(getStyleOf(button).color).toBe('rgb(1, 2, 3)')
     expect(getStyleOf(button).getPropertyValue('background-color')).toBe('red')
     expect(getStyleOf(button).backgroundColor).toBe('red')
+  })
+})
+
+describe('connection', () => {
+  const activations = (spy: { mock: { calls: unknown[][] } }) =>
+    spy.mock.calls.filter((call) => (call[0] as { type?: string }).type === 'activate').length
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('asks the frame to activate on the first touch, even early in the page life', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(1200)
+    const spy = vi.spyOn(iframe.contentWindow!, 'postMessage')
+    expect(getRemoteFrameDocument(iframe)).toBeNull()
+    expect(activations(spy)).toBe(1)
+  })
+
+  it('asks again soon when the first activate got no answer, but not on every touch', () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1200)
+    const spy = vi.spyOn(iframe.contentWindow!, 'postMessage')
+    getRemoteFrameDocument(iframe)
+    now.mockReturnValue(1400)
+    getRemoteFrameDocument(iframe)
+    expect(activations(spy)).toBe(1)
+    now.mockReturnValue(2300)
+    getRemoteFrameDocument(iframe)
+    expect(activations(spy)).toBe(2)
+  })
+
+  it('warmFrames connects the frames on the page before the first hover', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(1200)
+    const spy = vi.spyOn(iframe.contentWindow!, 'postMessage')
+    warmFrames()
+    expect(activations(spy)).toBe(1)
+  })
+})
+
+describe('design tokens', () => {
+  const answer = (tokens: unknown) => deliver({ type: 'tokens', rid: 1, tokens })
+  const reported = {
+    textColors: [{ n: '--ink', v: { color: 'rgb(24, 20, 31)' } }],
+    borderColors: [{ n: '--border', v: { 'border-color': 'rgba(24, 20, 31, 0.12)' } }],
+    shadows: [],
+    radii: [{ n: '--radius', v: { 'border-radius': '10px' } }],
+    fontFamilies: [{ n: '--mono', v: { 'font-family': '"Geist Mono", monospace' } }],
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  function mirrored() {
+    return mount({ i: 1, t: 'body', f: flags(), rect: [0, 0, 400, 300] })
+  }
+
+  it('asks the frame once, and again only after the refresh interval', () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(10_000)
+    const doc = mirrored()
+    const spy = vi.spyOn(iframe.contentWindow!, 'postMessage')
+    const asks = () => spy.mock.calls.filter((call) => (call[0] as { type?: string }).type === 'tokens').length
+    expect(getRemoteDesignTokens(doc)).toBeNull()
+    now.mockReturnValue(10_200)
+    getRemoteDesignTokens(doc)
+    expect(asks()).toBe(1)
+    answer(reported)
+    now.mockReturnValue(11_000)
+    getRemoteDesignTokens(doc)
+    expect(asks()).toBe(1)
+    now.mockReturnValue(14_000)
+    getRemoteDesignTokens(doc)
+    expect(asks()).toBe(2)
+  })
+
+  it('keeps what the frame reported, by name and with its resolved values', () => {
+    const doc = mirrored()
+    getRemoteDesignTokens(doc)
+    answer(reported)
+    expect(getRemoteDesignTokens(doc)).toEqual({
+      textColors: [{ name: '--ink', values: { color: 'rgb(24, 20, 31)' } }],
+      borderColors: [{ name: '--border', values: { 'border-color': 'rgba(24, 20, 31, 0.12)' } }],
+      fills: [],
+      shadows: [],
+      radii: [{ name: '--radius', values: { 'border-radius': '10px' } }],
+      fontFamilies: [{ name: '--mono', values: { 'font-family': '"Geist Mono", monospace' } }],
+      fontSizes: [],
+      fontWeights: [],
+      lineHeights: [],
+      letterSpacings: [],
+    })
+  })
+
+  it('tells listeners about a change, but not about the same answer again', () => {
+    const doc = mirrored()
+    const listener = vi.fn()
+    const off = onRemoteDesignTokens(listener)
+    getRemoteDesignTokens(doc)
+    answer(reported)
+    answer(reported)
+    expect(listener).toHaveBeenCalledTimes(1)
+    answer({ ...reported, textColors: [{ n: '--ink', v: { color: 'rgb(242, 241, 236)' } }] })
+    expect(listener).toHaveBeenCalledTimes(2)
+    off()
+  })
+
+  it('drops names and values that could not be a custom property or a style value', () => {
+    const doc = mirrored()
+    getRemoteDesignTokens(doc)
+    answer({
+      textColors: [
+        { n: 'color', v: { color: 'red' } },
+        { n: '--x); background: url(//evil)', v: { color: 'red' } },
+        { n: '--ok', v: { color: 'red', 'x y': 'bad', width: 5 } },
+        { n: '--no-values' },
+      ],
+    })
+    expect(getRemoteDesignTokens(doc)!.textColors).toEqual([{ name: '--ok', values: { color: 'red' } }])
+  })
+
+  it('forgets the tokens when the frame reloads', () => {
+    const doc = mirrored()
+    getRemoteDesignTokens(doc)
+    answer(reported)
+    deliver({ type: 'ready' })
+    expect(getRemoteDesignTokens(doc)).toBeNull()
   })
 })

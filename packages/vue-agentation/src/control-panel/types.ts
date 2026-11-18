@@ -81,7 +81,7 @@ export interface Change {
   oldValue: string
   newValue: string
   timestamp: number
-  /** Set when the change swapped an HDS token class instead of editing a raw value */
+  /** Set when the change picked a design-system token (a class, or a `var(--x)` reference) instead of editing a raw value */
   token?: TokenChange
 }
 
@@ -92,6 +92,8 @@ export interface TokenChange {
   inline: Record<string, string>
   /** Inline values those properties had before the swap ('' = none) */
   previousInline: Record<string, string>
+  /** The token is not a class (a CSS variable or a value text style): only the inline values change. */
+  inlineOnly?: boolean
 }
 
 export interface UndoEntry {
