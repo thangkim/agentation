@@ -3,9 +3,11 @@
 // =============================================================================
 //
 // Agentation knows no design system. Each project says which utility classes
-// are its tokens, and the panel offers exactly those. Values are never part of
-// the descriptor: the panel reads them from the page by probing the class (see
-// design-tokens.ts), so the dropdown shows what the page really renders.
+// are its tokens, and the panel offers exactly those. A class carries no value
+// in the descriptor: the panel reads it from the page by probing the class (see
+// design-tokens.ts), so the dropdown shows what the page really renders. A page
+// with no token classes can give tokens by value instead (`typography`, and
+// maps such as `rounded: { md: '6px' }`).
 //
 // A group left out has no token dropdown: the property falls back to a plain
 // control. A list that names classes the page does not define would be worse
@@ -56,6 +58,34 @@ export interface TypeStyle {
   values: Record<string, string>
 }
 
+/**
+ * A token given by its value instead of a class: `on-surface` is
+ * `var(--text)`, `lg` is `10px`. Picking one writes the value inline on the
+ * property being edited. Comes from a published descriptor's DESIGN.md-style
+ * maps (`colors`, `rounded`, `spacing`, …).
+ */
+export interface ValueToken {
+  /** `on-surface`, `lg`, `field-gap` */
+  name: string
+  /** A single CSS value: `var(--text)`, `oklch(0.2 0.02 301)`, `10px` */
+  value: string
+}
+
+/** The panel roles a value token can fill. */
+export const VALUE_ROLES = [
+  'textColors',
+  'fills',
+  'borderColors',
+  'shadows',
+  'radii',
+  'spacing',
+  'borderWidths',
+] as const
+
+export type ValueRole = typeof VALUE_ROLES[number]
+
+export type ValueTokens = { [role in ValueRole]?: ValueToken[] }
+
 export interface DesignSystem {
   /** Shown in diagnostics and written next to the tokens in handoff notes. */
   name: string
@@ -75,6 +105,8 @@ export interface DesignSystem {
   borderWidths?: string[]
   /** Text styles that are values, not classes. Used where no class text style exists. */
   typeStyles?: TypeStyle[]
+  /** Tokens given by value, per role. A role here beats discovered CSS variables; a class group beats it. */
+  values?: ValueTokens
   /** Tokens that are CSS variables. Set by discovery (a page's own CSS, or a frame's agent); not part of a published descriptor. */
   variables?: VariableTokens
 }
@@ -116,7 +148,46 @@ export function parseDesignSystem(value: unknown): DesignSystem | null {
   }
   const typeStyles = parseTypography(raw.typography)
   if (typeStyles.length) system.typeStyles = typeStyles
+  const values = parseValueTokens(raw)
+  if (Object.keys(values).length) system.values = values
   return system
+}
+
+// DESIGN.md keys that stand for panel roles: `colors` is one palette for every
+// colour property, `rounded` is the radius scale.
+const VALUE_ALIASES: Record<string, ValueRole[]> = {
+  colors: ['textColors', 'fills', 'borderColors'],
+  rounded: ['radii'],
+}
+
+/**
+ * Reads the value maps of a descriptor: a role given as an object (`radii: { md: '6px' }`)
+ * rather than a class list, plus the DESIGN.md `colors` and `rounded` maps. A role's own
+ * map beats an alias, so `textColors` can narrow `colors` for the Color field.
+ */
+function parseValueTokens(raw: Record<string, unknown>): ValueTokens {
+  const out: ValueTokens = {}
+  for (const role of VALUE_ROLES) {
+    const list = valueMap(raw[role])
+    if (list.length) out[role] = list
+  }
+  for (const [key, roles] of Object.entries(VALUE_ALIASES)) {
+    const list = valueMap(raw[key])
+    if (!list.length) continue
+    for (const role of roles) out[role] ??= list
+  }
+  return out
+}
+
+function valueMap(value: unknown): ValueToken[] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return []
+  const out: ValueToken[] = []
+  for (const [name, raw] of Object.entries(value as Record<string, unknown>).slice(0, MAX_ITEMS)) {
+    const text = typeof raw === 'number' ? String(raw) : raw
+    if (!STYLE_NAME.test(name) || typeof text !== 'string') continue
+    if (CSS_VALUE.test(text.trim())) out.push({ name, value: text.trim() })
+  }
+  return out
 }
 
 // The DESIGN.md `typography` keys a text style can set, and the CSS property each writes.

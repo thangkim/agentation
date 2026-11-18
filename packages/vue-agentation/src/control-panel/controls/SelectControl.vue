@@ -6,8 +6,11 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { Motion, AnimatePresence } from 'motion-v'
 
-/** hint: secondary text shown in the dropdown only (e.g. a token's resolved value) */
-type SelectOption = string | { value: string; label: string; hint?: string }
+/**
+ * hint: secondary text shown in the dropdown only (e.g. a token's resolved value).
+ * disabled: a muted line that can't be picked (a note or the reason a list is empty).
+ */
+type SelectOption = string | { value: string; label: string; hint?: string; disabled?: boolean }
 
 const props = defineProps<{
   label: string
@@ -17,6 +20,8 @@ const props = defineProps<{
   searchable?: boolean
   /** Blue dot: the value was edited in this session */
   edited?: boolean
+  /** Shown muted in the trigger when no option matches the value */
+  placeholder?: string
 }>()
 
 const emit = defineEmits<{
@@ -32,23 +37,30 @@ const searchInputRef = ref<HTMLInputElement | null>(null)
 const searchQuery = ref('')
 const pos = ref<{ top: number; left: number; width: number; above: boolean } | null>(null)
 
-const normalized = computed(() => {
+type NormalizedOption = { value: string; label: string; hint?: string; disabled?: boolean }
+
+const normalized = computed<NormalizedOption[]>(() => {
   return props.options.map((opt) =>
     typeof opt === 'string' ? { value: opt, label: opt } : opt
   )
 })
 
 const selectedOption = computed(() => {
-  return normalized.value.find((o) => o.value === props.modelValue)
+  return normalized.value.find((o) => o.value === props.modelValue && !o.disabled)
 })
 
+const showPlaceholder = computed(() => !selectedOption.value && !!props.placeholder)
+
+// Notes stay put while filtering; only pickable options are matched
 const filteredOptions = computed(() => {
   if (!props.searchable || !searchQuery.value.trim()) return normalized.value
   const query = searchQuery.value.trim().toLowerCase()
   return normalized.value.filter((o) =>
-    o.label.toLowerCase().includes(query) || o.hint?.toLowerCase().includes(query),
+    o.disabled || o.label.toLowerCase().includes(query) || o.hint?.toLowerCase().includes(query),
   )
 })
+
+const noResults = computed(() => props.searchable && !filteredOptions.value.some((o) => !o.disabled))
 
 function updatePos() {
   const el = triggerRef.value
@@ -123,7 +135,7 @@ const windowInnerHeight = computed(() => typeof window !== 'undefined' ? window.
     >
       <span class="select-label">{{ label }}</span>
       <div class="select-right">
-        <span class="select-value">{{ selectedOption?.label ?? modelValue }}</span>
+        <span class="select-value" :data-placeholder="showPlaceholder || undefined">{{ selectedOption?.label ?? (showPlaceholder ? placeholder : modelValue) }}</span>
         <Motion
           tag="svg"
           class="select-chevron"
@@ -173,17 +185,22 @@ const windowInnerHeight = computed(() => typeof window !== 'undefined' ? window.
             placeholder="Search tokens..."
             @keydown.escape="isOpen = false"
           >
-          <button
-            v-for="option in filteredOptions"
-            :key="option.value"
-            class="select-option"
-            :data-selected="String(option.value === modelValue)"
-            @click="handleSelect(option.value)"
-          >
-            <span class="select-option-label">{{ option.label }}</span>
-            <span v-if="'hint' in option && option.hint" class="select-option-hint">{{ option.hint }}</span>
-          </button>
-          <p v-if="searchable && filteredOptions.length === 0" class="select-no-results">
+          <template v-for="option in filteredOptions" :key="option.value">
+            <!-- Not a button: never focused, clicked or emitted -->
+            <div v-if="option.disabled" class="select-note" aria-disabled="true">
+              {{ option.label }}
+            </div>
+            <button
+              v-else
+              class="select-option"
+              :data-selected="String(option.value === modelValue)"
+              @click="handleSelect(option.value)"
+            >
+              <span class="select-option-label">{{ option.label }}</span>
+              <span v-if="option.hint" class="select-option-hint">{{ option.hint }}</span>
+            </button>
+          </template>
+          <p v-if="noResults" class="select-no-results">
             No matching tokens
           </p>
         </Motion>
@@ -259,6 +276,10 @@ const windowInnerHeight = computed(() => typeof window !== 'undefined' ? window.
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+
+  &[data-placeholder] {
+    color: var(--cp-text-label);
+  }
 }
 
 .select-chevron {
@@ -310,6 +331,16 @@ const windowInnerHeight = computed(() => typeof window !== 'undefined' ? window.
     color: #fff;
     background: rgba(255, 255, 255, 0.15);
   }
+}
+
+.select-note {
+  padding: 6px 10px;
+  font-family: system-ui, -apple-system, 'SF Pro Display', sans-serif;
+  font-size: 12px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.35);
+  cursor: default;
+  user-select: none;
 }
 
 .select-option-label {

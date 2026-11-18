@@ -3,6 +3,8 @@
 // TokenControl — HDS token dropdown with a "Custom" escape hatch
 // Token mode: pick a design-system class. Custom mode: the raw slider/color
 // control, plus a button to return to tokens.
+// A field with no tokens stays a token field: the raw control works as usual,
+// and the token side says why there is nothing to pick.
 // =============================================================================
 
 import { ref, computed } from 'vue'
@@ -13,6 +15,8 @@ import ColorControl from './ColorControl.vue'
 import TextControl from './TextControl.vue'
 
 const CUSTOM = '__custom__'
+const NOTE = '__note__'
+const EMPTY = '__empty__'
 
 const props = defineProps<{
   label: string
@@ -32,6 +36,10 @@ const props = defineProps<{
   edited?: boolean
   /** The color control accepts and shows "none" (a fill) */
   allowNone?: boolean
+  /** Header line above the tokens saying where they come from */
+  note?: string
+  /** Why there are no tokens, shown in their place */
+  empty?: string
 }>()
 
 const emit = defineEmits<{
@@ -44,15 +52,33 @@ const emit = defineEmits<{
 // value doesn't swap the slider out mid-drag.
 const mode = ref<'token' | 'custom'>(props.currentToken || props.custom === 'none' ? 'token' : 'custom')
 
-const options = computed(() => [...props.tokens, { value: CUSTOM, label: 'Custom' }])
+const hasTokens = computed(() => props.tokens.length > 0)
+const emptyReason = computed(() => props.empty || 'No tokens for this property.')
 
-const selected = computed(() => (mode.value === 'token' && props.currentToken) ? props.currentToken : CUSTOM)
+// Text style has no raw control, so without tokens there is nothing to choose
+const offersCustom = computed(() => props.custom !== 'none' || hasTokens.value)
+
+const options = computed(() => [
+  ...(props.note ? [{ value: NOTE, label: props.note, disabled: true }] : []),
+  ...(hasTokens.value ? props.tokens : [{ value: EMPTY, label: emptyReason.value, disabled: true }]),
+  ...(offersCustom.value ? [{ value: CUSTOM, label: 'Custom' }] : []),
+])
+
+// '' matches no option, so the trigger shows the muted "None"
+const selected = computed(() => {
+  if (mode.value === 'token' && props.currentToken) return props.currentToken
+  return offersCustom.value ? CUSTOM : ''
+})
+
+const switchTitle = computed(() => hasTokens.value ? 'Use a design token' : `No tokens: ${emptyReason.value}`)
 
 function handleSelect(value: string) {
   if (value === CUSTOM) {
     mode.value = 'custom'
     return
   }
+  // Only a listed token is ever applied
+  if (!props.tokens.some(token => token.value === value)) return
   mode.value = 'token'
   emit('token', value)
 }
@@ -66,7 +92,8 @@ function handleSelect(value: string) {
       :model-value="selected"
       :options="options"
       :edited="edited"
-      searchable
+      :searchable="hasTokens"
+      placeholder="None"
       @update:model-value="handleSelect"
     />
     <div v-else class="token-custom-row">
@@ -103,8 +130,9 @@ function handleSelect(value: string) {
       <button
         type="button"
         class="token-switch"
-        aria-label="Use a design token"
-        title="Use a design token"
+        :data-empty="!hasTokens || undefined"
+        :aria-label="switchTitle"
+        :title="switchTitle"
         @click="mode = 'token'"
       >
         <PanelIcon name="variable" />
@@ -143,6 +171,15 @@ function handleSelect(value: string) {
   &:hover {
     background: var(--cp-surface-hover);
     color: var(--cp-text-primary);
+  }
+
+  /* Still clickable: the token side explains why there is nothing to pick */
+  &[data-empty] {
+    opacity: 0.45;
+
+    &:hover {
+      opacity: 0.8;
+    }
   }
 }
 </style>

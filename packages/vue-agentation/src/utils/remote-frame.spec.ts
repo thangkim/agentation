@@ -352,7 +352,36 @@ describe('design tokens', () => {
       fontWeights: [],
       lineHeights: [],
       letterSpacings: [],
+      // An agent from before `vars` reports none
+      vars: {},
     })
+  })
+
+  it('keeps the custom properties the frame defines, dropping any that could not be one', () => {
+    const doc = mirrored()
+    getRemoteDesignTokens(doc)
+    const many = Object.fromEntries(Array.from({ length: 450 }, (_, i) => [`--v${i}`, `${i}px`]))
+    answer({
+      ...reported,
+      vars: {
+        '--ink': 'oklch(0.2 0.02 301)',
+        '--long': 'x'.repeat(600),
+        'color': 'red',
+        '--x); background: url(//evil)': 'red',
+        [`--${'a'.repeat(61)}`]: 'red',
+        '--empty': '',
+        '--number': 4,
+      },
+    })
+    const vars = getRemoteDesignTokens(doc)!.vars!
+    expect(Object.keys(vars)).toEqual(['--ink', '--long'])
+    expect(vars['--ink']).toBe('oklch(0.2 0.02 301)')
+    expect(vars['--long']).toHaveLength(500)
+
+    answer({ ...reported, vars: many })
+    expect(Object.keys(getRemoteDesignTokens(doc)!.vars!)).toHaveLength(400)
+    answer({ ...reported, vars: ['--ink'] })
+    expect(getRemoteDesignTokens(doc)!.vars).toEqual({})
   })
 
   it('tells listeners about a change, but not about the same answer again', () => {

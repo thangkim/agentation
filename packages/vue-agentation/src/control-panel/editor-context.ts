@@ -8,6 +8,10 @@ import type { InjectionKey } from 'vue'
 export interface TokenInfo {
   current: string | null
   options: { value: string; label: string; hint: string }[]
+  /** Header line above the options saying where they come from (e.g. "From the page · anfra") */
+  note?: string
+  /** Why there are no options; set when `options` is empty */
+  empty?: string
 }
 
 export interface EditorContext {
@@ -15,7 +19,11 @@ export interface EditorContext {
   read: (prop: string) => string
   /** True when the element carries an inline value for any of these properties */
   edited: (...props: string[]) => boolean
-  /** Token choices for a property, or null when it has none */
+  /**
+   * Token choices for a property. Null only for properties that are not token
+   * fields and have no tokens; a token field without tokens gets empty options
+   * and the reason in `empty`.
+   */
   token: (prop: string) => TokenInfo | null
   /** Apply a raw value */
   apply: (prop: string, value: string) => void

@@ -23,7 +23,7 @@
 //     pull { ver }            send what changed since snapshot `ver`
 //     details { rid, id }     computed styles of the element with stable id `id`
 //     style { id, ops }       inline style edits for the element with stable id `id`
-//     tokens { rid }          the CSS variables the frame's CSS uses as colours, shadows and radii (works without `activate`)
+//     tokens { rid }          the CSS variables the frame's CSS uses as colours, shadows, radii and type, and every one it defines (works without `activate`)
 //     capture { rid }         render the visible part of the frame (works without `activate`)
 //
 //   agent -> toolbar
@@ -33,7 +33,10 @@
 //     geometry { ver, rects, viewport }   same structure, new rects
 //     clean { ver }           nothing changed
 //     details { rid, id, styles }
-//     tokens { rid, tokens }  { textColors, borderColors, shadows, radii }: [{ n: '--ink', v: { prop: value } }], or null
+//     tokens { rid, tokens }  { textColors, borderColors, fills, shadows, radii, font…: [{ n: '--ink', v: { prop: value } }],
+//                               vars: { '--ink': value } }, or null. `vars` is every custom property the frame's
+//                               readable CSS declares that its root resolves, so the toolbar knows which
+//                               `var(--x)` will render here.
 //     capture { rid, html, width, height, background }   XHTML with inlined styles, or html: null
 //
 // `rects` is a Float32Array [left, top, width, height] per element, in the
@@ -293,6 +296,12 @@
   const VAR_REF = /var\(\s*(--[a-zA-Z0-9_-]{1,60})\s*[,)]/g
   const TOKEN_MAX = 120
   const TOKEN_MAX_RULES = 20000
+  // Names are gathered from every rule (most are scoped or utility internals),
+  // and only those the root resolves count towards what is reported.
+  const VARS_SCAN_MAX = 5000
+  const VARS_MAX = 400
+  const VAR_NAME = /^--[a-zA-Z0-9_-]{1,60}$/
+  const VAR_VALUE_MAX = 500
 
   function sheetsOfDocument() {
     const sheets = Array.from(document.styleSheets)
@@ -315,6 +324,11 @@
             for (const role of USAGE_ROLE[prop]) roles.add(role)
           }
         }
+        // Every custom property declared, used or not: the toolbar's tokens may reference it.
+        for (let i = 0; i < style.length && state.declared.size < VARS_SCAN_MAX; i++) {
+          const name = style[i]
+          if (VAR_NAME.test(name)) state.declared.add(name)
+        }
       }
       // @media, @supports and @layer blocks
       if (rule.cssRules && !style) collectUsage(rule.cssRules, usage, state, depth + 1)
@@ -328,7 +342,7 @@
     if (!root) return out
 
     const usage = new Map()
-    const state = { rules: 0 }
+    const state = { rules: 0, declared: new Set() }
     for (const sheet of sheetsOfDocument()) {
       let rules
       try {
@@ -338,9 +352,19 @@
       }
       collectUsage(rules, usage, state, 0)
     }
+    const rootStyle = getComputedStyle(root)
+    // What each declared custom property resolves to on the root; one defined only on a component is left out.
+    out.vars = {}
+    let reported = 0
+    for (const name of state.declared) {
+      if (reported >= VARS_MAX) break
+      const value = rootStyle.getPropertyValue(name).trim()
+      if (!value) continue
+      out.vars[name] = value.slice(0, VAR_VALUE_MAX)
+      reported++
+    }
     if (!usage.size) return out
 
-    const rootStyle = getComputedStyle(root)
     const probe = document.createElement('div')
     probe.setAttribute('aria-hidden', 'true')
     probe.style.cssText = 'position:fixed;left:-10000px;top:0;visibility:hidden;pointer-events:none;border-style:solid;'

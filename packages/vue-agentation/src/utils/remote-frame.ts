@@ -41,6 +41,7 @@ const CAPTURE_TIMEOUT_MS = 3000
 const TOKENS_REFRESH_MS = 3000
 const TOKENS_TIMEOUT_MS = 1500
 const TOKEN_MAX = 120
+const VARS_MAX = 400
 
 const TAG_RE = /^[a-z][a-z0-9-]*$/
 
@@ -110,8 +111,13 @@ export interface RemoteToken {
   values: Record<string, string>
 }
 
-/** Every role the frame agent reports (`VARIABLE_ROLES`), each possibly empty. */
-export type RemoteTokens = Record<VariableRole, RemoteToken[]>
+/**
+ * Every role the frame agent reports (`VARIABLE_ROLES`), each possibly empty, and
+ * `vars`: every custom property the frame's CSS declares that its root resolves,
+ * with that value (`{ '--ink': 'oklch(0.2 0.02 301)' }`). An agent from before
+ * `vars` reports none, which reads as a frame that defines none.
+ */
+export type RemoteTokens = Record<VariableRole, RemoteToken[]> & { vars?: Record<string, string> }
 
 const FLAG_KEYS = [
   'display',
@@ -214,7 +220,7 @@ export function setRemoteStyle(el: Element, prop: string, value: string, importa
 
 /**
  * The CSS variables a mirrored frame's own CSS uses as colours, fills, shadows, radii and type,
- * or null until the frame agent has answered. Calling this asks the frame (again,
+ * and every custom property it defines (`vars`), or null until the frame agent has answered. Calling this asks the frame (again,
  * at most every few seconds), so it is safe to call from a render.
  */
 export function getRemoteDesignTokens(doc: Document): RemoteTokens | null {
@@ -444,10 +450,19 @@ function readTokenList(value: unknown): RemoteToken[] {
   return out
 }
 
+function readVars(value: unknown): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return out
+  for (const [name, raw] of Object.entries(value as Record<string, unknown>).slice(0, VARS_MAX)) {
+    if (TOKEN_NAME_RE.test(name) && typeof raw === 'string' && raw) out[name] = raw.slice(0, 500)
+  }
+  return out
+}
+
 function applyTokens(remote: RemoteFrame, data: Record<string, unknown>) {
   const raw = data.tokens as Record<string, unknown> | null
   const next: RemoteTokens | null = raw && typeof raw === 'object'
-    ? Object.fromEntries(VARIABLE_ROLES.map(role => [role, readTokenList(raw[role])])) as RemoteTokens
+    ? { ...Object.fromEntries(VARIABLE_ROLES.map(role => [role, readTokenList(raw[role])])), vars: readVars(raw.vars) } as RemoteTokens
     : null
   // An unchanged answer is not a change: a render that asks again would otherwise loop.
   if (JSON.stringify(next) === JSON.stringify(remote.tokens)) return

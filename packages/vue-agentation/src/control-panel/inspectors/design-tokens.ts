@@ -12,10 +12,22 @@
 // panel always shows what the page actually renders (HDS ships v3-compiled CSS
 // next to the prototypes app's v4 utilities; the probe sees the winner).
 //
+// An element in an iframe gets its own document's tokens first. Where that
+// document has none for a property, the top page's design system stands in,
+// but only its parts that carry their own values: tokens given by value, text
+// styles given by value, and the page's CSS variables (offered as values, still
+// named `var(--x)`). A class only works where the frame's CSS defines it, so
+// class groups never cross. Each `var(--x)` in such a value is kept where the
+// frame defines `--x`, replaced by the page's own value where only the page
+// does, and the token is dropped where neither does, so every token offered
+// renders in the frame. `getTokenField` says which document the tokens came
+// from, or why there are none.
+//
 
 import { getStyleOf } from '../../utils/frame-pierce'
-import { getDesignSystem, onDesignSystemChange, type DesignSystem } from './design-system'
-import type { TypeStyle, VariableRole, VariableToken } from './design-systems/types'
+import { getRemoteDesignTokens, isRemoteDocument, type RemoteTokens } from '../../utils/remote-frame'
+import { getDesignSystem, getRegisteredDesignSystem, onDesignSystemChange, type DesignSystem } from './design-system'
+import type { TypeStyle, ValueRole, ValueToken, ValueTokens, VariableRole, VariableToken, VariableTokens } from './design-systems/types'
 
 export interface TokenSpec {
   /** Token classes offered in the dropdown, in display order */
@@ -60,6 +72,15 @@ function typeStyleSpec(styles: TypeStyle[]): TokenSpec {
     if (!writes.has(name)) writes.set(name, Object.fromEntries(TYPE_STYLE_PROPS.map(prop => [prop, values[prop] ?? ''])))
   }
   return { tokens: [...writes.keys()], family: NO_CLASS, cssProps: TYPE_STYLE_PROPS, matchProps: TYPE_STYLE_MATCH, writes }
+}
+
+// A value token (`on-surface`, `lg`) writes its one value on every property of the field.
+function valueSpec(list: ValueToken[], cssProps: string[]): TokenSpec {
+  const writes = new Map<string, Record<string, string>>()
+  for (const { name, value } of list) {
+    if (!writes.has(name)) writes.set(name, Object.fromEntries(cssProps.map(prop => [prop, value])))
+  }
+  return { tokens: [...writes.keys()], family: NO_CLASS, cssProps, writes }
 }
 
 /** The inline declarations applying `token` writes, when it is a named value rather than a class. */
@@ -131,7 +152,11 @@ const withStep = (prefix: string, step: string) => (step ? `${prefix}-${step}` :
 // Spec lookup
 // -----------------------------------------------------------------------------
 
-function buildSpecs(ds: DesignSystem): Record<string, TokenSpec> {
+// How a role of CSS variables becomes a field: by reference where the document
+// defines them, or as values when the page's variables stand in for a frame (below).
+type VariableBuilder = (list: VariableToken[], cssProps: string[]) => TokenSpec
+
+function buildSpecs(ds: DesignSystem, fromVariables: VariableBuilder = variableSpec): Record<string, TokenSpec> {
   const specs: Record<string, TokenSpec> = {}
 
   if (ds.spacing?.length) {
@@ -205,17 +230,34 @@ function buildSpecs(ds: DesignSystem): Record<string, TokenSpec> {
     }
   }
 
-  // CSS-variable tokens fill the properties no class group covers.
+  // Tokens given by value (a published DESIGN.md map) fill the properties no class group covers.
+  const values = ds.values
+  if (values?.textColors?.length) specs['color'] ??= valueSpec(values.textColors, ['color'])
+  if (values?.fills?.length) specs['background-color'] ??= valueSpec(values.fills, ['background-color'])
+  if (values?.borderColors?.length) specs['border-color'] ??= valueSpec(values.borderColors, ['border-color'])
+  if (values?.shadows?.length) specs['box-shadow'] ??= valueSpec(values.shadows, ['box-shadow'])
+  if (values?.radii?.length) {
+    for (const prop of Object.keys(RADIUS_PREFIX)) specs[prop] ??= valueSpec(values.radii, [prop])
+  }
+  if (values?.borderWidths?.length) {
+    for (const prop of Object.keys(BORDER_WIDTH_PREFIX)) specs[prop] ??= valueSpec(values.borderWidths, [prop])
+  }
+  if (values?.spacing?.length) {
+    for (const prop of Object.keys(SPACING_PREFIX)) specs[prop] ??= valueSpec(values.spacing, [prop])
+    for (const [prop, { sides }] of Object.entries(AXIS_PREFIX)) specs[prop] ??= valueSpec(values.spacing, sides)
+  }
+
+  // CSS-variable tokens fill the properties no class or value group covers.
   const vars = ds.variables
-  if (vars?.textColors?.length) specs['color'] ??= variableSpec(vars.textColors, ['color'])
-  if (vars?.borderColors?.length) specs['border-color'] ??= variableSpec(vars.borderColors, ['border-color'])
-  if (vars?.shadows?.length) specs['box-shadow'] ??= variableSpec(vars.shadows, ['box-shadow'])
+  if (vars?.textColors?.length) specs['color'] ??= fromVariables(vars.textColors, ['color'])
+  if (vars?.borderColors?.length) specs['border-color'] ??= fromVariables(vars.borderColors, ['border-color'])
+  if (vars?.shadows?.length) specs['box-shadow'] ??= fromVariables(vars.shadows, ['box-shadow'])
   if (vars?.radii?.length) {
-    for (const prop of Object.keys(RADIUS_PREFIX)) specs[prop] ??= variableSpec(vars.radii, [prop])
+    for (const prop of Object.keys(RADIUS_PREFIX)) specs[prop] ??= fromVariables(vars.radii, [prop])
   }
   for (const [role, prop] of VARIABLE_PROPS) {
     const list = vars?.[role]
-    if (list?.length) specs[prop] ??= variableSpec(list, [prop])
+    if (list?.length) specs[prop] ??= fromVariables(list, [prop])
   }
 
   // Pseudo-property: one text style sets size, line height and weight together.
@@ -235,16 +277,208 @@ function buildSpecs(ds: DesignSystem): Record<string, TokenSpec> {
 
 const specCache = new WeakMap<DesignSystem, Record<string, TokenSpec>>()
 
-/** The token spec for `prop` on elements of `doc`, or null when that document has no tokens for it. */
-export function getTokenSpec(prop: string, doc: Document = document): TokenSpec | null {
-  const ds = getDesignSystem(doc)
-  if (!ds) return null
+function specsOf(ds: DesignSystem): Record<string, TokenSpec> {
   let specs = specCache.get(ds)
   if (!specs) {
     specs = buildSpecs(ds)
     specCache.set(ds, specs)
   }
-  return specs[prop] ?? null
+  return specs
+}
+
+export interface TokenField {
+  /** The tokens to offer, or null when there is nothing that would render in this document */
+  spec: TokenSpec | null
+  /**
+   * 'document': the element's own document's system. 'page': the top page's system,
+   * adapted so each token renders in the element's document. null when spec is null.
+   */
+  source: 'document' | 'page' | null
+  /** Name of the registered design system the tokens come from (e.g. 'anfra'); set when source is 'page' and the page registered one */
+  system?: string
+  /** Set when spec is null: one short sentence for the UI, e.g. "anfra defines no border width tokens." */
+  reason?: string
+}
+
+/** Panel properties whose field is always a token field, even with nothing to offer. */
+export const TOKEN_FIELDS: ReadonlySet<string> = new Set([
+  'text-style',
+  'color',
+  'background-color',
+  'border-color',
+  ...Object.keys(BORDER_WIDTH_PREFIX),
+  ...Object.keys(RADIUS_PREFIX),
+  'box-shadow',
+  ...Object.keys(SPACING_PREFIX).filter(prop => prop.startsWith('padding') || prop.startsWith('margin') || prop === 'gap'),
+  ...Object.keys(AXIS_PREFIX),
+])
+
+/**
+ * The tokens for `prop` on elements of `doc`, and where they come from. The
+ * element's own document wins; an iframe without tokens for the property falls
+ * back to what of the top page's system renders inside it.
+ */
+export function getTokenField(prop: string, doc: Document = document): TokenField {
+  const own = getDesignSystem(doc)
+  const spec = own ? specsOf(own)[prop] : undefined
+  if (spec) return { spec, source: 'document' }
+  const role = roleName(prop)
+  if (doc === document) {
+    const registered = getRegisteredDesignSystem()
+    return none(registered ? `${registered.name} defines no ${role} tokens.` : `No ${role} tokens in this page's CSS.`)
+  }
+  const remote = isRemoteDocument(doc)
+  const tokens = remote ? getRemoteDesignTokens(doc) : null
+  if (remote && !tokens) return none('Waiting for the frame to report its tokens.')
+  const page = getDesignSystem(document)
+  if (!page) return none(`Neither this frame nor the page has ${role} tokens.`)
+  const fallback = portableSpecs(doc, page, tokens ?? own)[prop]
+  // A discovered system has no name of its own (it is called 'page'), so only a registered one is named.
+  if (fallback) return { spec: fallback, source: 'page', ...(getRegisteredDesignSystem() ? { system: page.name } : {}) }
+  // The page has tokens for the role, but none of them would render in the frame.
+  if (specsOf(page)[prop]) {
+    const owner = getRegisteredDesignSystem() ? `${page.name}'s` : "the page's"
+    return none(`None of ${owner} ${role} tokens work in this frame.`)
+  }
+  return none(`Neither this frame nor the page has ${role} tokens.`)
+}
+
+function none(reason: string): TokenField {
+  return { spec: null, source: null, reason }
+}
+
+/** What a property's tokens are called in a reason: `radius`, `text color`, `spacing`. */
+function roleName(prop: string): string {
+  if (prop === 'text-style') return 'text style'
+  if (prop === 'color') return 'text color'
+  if (prop === 'background-color') return 'fill'
+  if (prop === 'box-shadow') return 'shadow'
+  if (prop.endsWith('-radius')) return 'radius'
+  if (prop.startsWith('border') && prop.endsWith('-width')) return 'border width'
+  if (prop.startsWith('border') && prop.endsWith('-color')) return 'border color'
+  if (prop in SPACING_PREFIX || prop in AXIS_PREFIX) return 'spacing'
+  return prop.replace(/-/g, ' ')
+}
+
+/** The token spec for `prop` on elements of `doc` (see `getTokenField`), or null when there is nothing to offer. */
+export function getTokenSpec(prop: string, doc: Document = document): TokenSpec | null {
+  return getTokenField(prop, doc).spec
+}
+
+// -----------------------------------------------------------------------------
+// The page's tokens inside a frame
+// -----------------------------------------------------------------------------
+
+// A reference without a fallback; `var(--x, 4px)` renders anywhere as it is.
+const VAR_REF = /var\(\s*(--[a-zA-Z0-9_-]+)\s*\)/g
+// A value the page resolved can itself hold references (not in Chrome, which substitutes them).
+const MAX_VAR_DEPTH = 4
+// The page's values follow its theme, so the adapted tokens are checked again after this long.
+const PORTABLE_RECHECK_MS = 1000
+
+interface Portable {
+  page: DesignSystem
+  /** What the frame's own definitions were read from: its agent's report, or its discovered system */
+  key: unknown
+  checkedAt: number
+  signature: string
+  specs: Record<string, TokenSpec>
+}
+
+let portableCache = new WeakMap<Document, Portable>()
+onDesignSystemChange(() => { portableCache = new WeakMap() })
+
+function portableSpecs(doc: Document, page: DesignSystem, key: unknown): Record<string, TokenSpec> {
+  const now = Date.now()
+  const cached = portableCache.get(doc)
+  if (cached && cached.page === page && cached.key === key && now - cached.checkedAt < PORTABLE_RECHECK_MS) return cached.specs
+  const specs = buildPortableSpecs(page, definedIn(doc))
+  // Unchanged values keep the same specs, so the panel does not probe its options again.
+  const signature = specSignature(specs)
+  if (cached && cached.page === page && cached.key === key && cached.signature === signature) {
+    cached.checkedAt = now
+    return cached.specs
+  }
+  portableCache.set(doc, { page, key, checkedAt: now, signature, specs })
+  return specs
+}
+
+function specSignature(specs: Record<string, TokenSpec>): string {
+  return JSON.stringify(Object.entries(specs).map(([prop, spec]) => [prop, [...(spec.writes ?? [])]]))
+}
+
+/** Whether `doc` defines a custom property: on its root for a real document, in its agent's report for a mirror. */
+function definedIn(doc: Document): (name: string) => boolean {
+  if (isRemoteDocument(doc)) {
+    const vars = getRemoteDesignTokens(doc)?.vars ?? {}
+    return name => !!vars[name]
+  }
+  const root = doc.defaultView?.getComputedStyle(doc.documentElement)
+  return name => !!root?.getPropertyValue(name).trim()
+}
+
+/**
+ * The top page's portable tokens, written so each renders in a document that
+ * defines the custom properties `defines` accepts: value tokens, text styles
+ * given by value, and the page's CSS variables as values named `var(--x)`.
+ */
+function buildPortableSpecs(page: DesignSystem, defines: (name: string) => boolean): Record<string, TokenSpec> {
+  const pageRoot = getComputedStyle(document.documentElement)
+  const adapt = (value: string, depth = 0): string | null => {
+    let renders = true
+    const out = value.replace(VAR_REF, (ref, name: string) => {
+      if (defines(name)) return ref
+      const literal = pageRoot.getPropertyValue(name).trim()
+      const resolved = !literal ? null : depth < MAX_VAR_DEPTH && literal.includes('var(') ? adapt(literal, depth + 1) : literal
+      if (resolved === null) renders = false
+      return resolved ?? ref
+    })
+    return renders ? out : null
+  }
+
+  const system: DesignSystem = { name: page.name }
+  if (page.values) {
+    const values: ValueTokens = {}
+    for (const role of Object.keys(page.values) as ValueRole[]) {
+      const list: ValueToken[] = []
+      for (const { name, value } of page.values[role] ?? []) {
+        const adapted = adapt(value)
+        if (adapted !== null) list.push({ name, value: adapted })
+      }
+      if (list.length) values[role] = list
+    }
+    if (Object.keys(values).length) system.values = values
+  }
+
+  // A text style renders only if every one of its values does.
+  const typeStyles: TypeStyle[] = []
+  for (const style of page.typeStyles ?? []) {
+    const values: Record<string, string> = {}
+    for (const [prop, value] of Object.entries(style.values)) {
+      const adapted = adapt(value)
+      if (adapted === null) break
+      values[prop] = adapted
+    }
+    if (Object.keys(values).length === Object.keys(style.values).length) typeStyles.push({ name: style.name, values })
+  }
+  if (typeStyles.length) system.typeStyles = typeStyles
+
+  const variableValues = new Map<string, string>()
+  if (page.variables) {
+    const variables: VariableTokens = {}
+    for (const role of Object.keys(page.variables) as VariableRole[]) {
+      const list = (page.variables[role] ?? []).filter(({ name }) => {
+        const adapted = variableValues.get(name) ?? adapt(`var(${name})`)
+        if (adapted !== null) variableValues.set(name, adapted)
+        return adapted !== null
+      })
+      if (list.length) variables[role] = list
+    }
+    if (Object.keys(variables).length) system.variables = variables
+  }
+
+  return buildSpecs(system, (list, cssProps) =>
+    valueSpec(list.map(({ name }) => ({ name: `var(${name})`, value: variableValues.get(name)! })), cssProps))
 }
 
 // -----------------------------------------------------------------------------
@@ -327,10 +561,24 @@ function inlineValues(writes: Record<string, string>, cssProps: string[], doc: D
   return values
 }
 
-/** What `token` of `spec` renders as in `doc`: its class probed, its variable looked up, or its declarations probed. */
+/**
+ * What `token` of `spec` renders as in `doc`: its class probed, its variable looked up, or its declarations probed.
+ * A mirror document has no browsing context to probe in, so its declarations are probed in the page instead,
+ * with each of the frame's variables replaced by the value its agent reported.
+ */
 function tokenValues(token: string, spec: TokenSpec, cssProps: string[], doc: Document): Record<string, string> {
   const writes = tokenWrites(token, spec)
-  return writes ? inlineValues(writes, cssProps, doc) : resolveToken(token, cssProps, doc)
+  if (!writes) return resolveToken(token, cssProps, doc)
+  if (!isRemoteDocument(doc)) return inlineValues(writes, cssProps, doc)
+  const vars = getRemoteDesignTokens(doc)?.vars ?? {}
+  const inPage = Object.fromEntries(Object.entries(writes).map(([prop, value]) => [prop, withFrameValues(value, vars)]))
+  return inlineValues(inPage, cssProps, document)
+}
+
+/** `value` with each `var(--x)` the frame reported replaced by what it resolves to there. */
+function withFrameValues(value: string, vars: NonNullable<RemoteTokens['vars']>, depth = 0): string {
+  if (depth > MAX_VAR_DEPTH || !value.includes('var(')) return value
+  return value.replace(VAR_REF, (ref, name: string) => (vars[name] ? withFrameValues(vars[name], vars, depth + 1) : ref))
 }
 
 export function resolveToken(className: string, cssProps: string[], doc: Document = document): Record<string, string> {
@@ -362,8 +610,12 @@ export function resolveToken(className: string, cssProps: string[], doc: Documen
   return values
 }
 
-/** The token the element currently renders, preferring a token class it already carries. */
-export function findMatchingToken(element: HTMLElement, spec: TokenSpec): string | null {
+/**
+ * The token the element currently renders, preferring a token class it already
+ * carries, then `preferred` (the token last picked for it) among tokens that render
+ * the same (`form-gap` and `sheet-padding` are both 24px).
+ */
+export function findMatchingToken(element: HTMLElement, spec: TokenSpec, preferred?: string | null): string | null {
   const props = spec.matchProps ?? spec.cssProps
   const computed = getStyleOf(element)
   const doc = element.ownerDocument
@@ -374,6 +626,7 @@ export function findMatchingToken(element: HTMLElement, spec: TokenSpec): string
   const own = spec.writes ? undefined : spec.tokens.find(token => element.classList.contains(token))
   if (own && matchesOn(own, props)) return own
   const candidates = spec.tokens.filter(token => token !== own && matchesOn(token, props))
+  if (preferred && candidates.includes(preferred)) return preferred
   // Two value styles of the same size (caption and mono-label) differ by what else they write.
   // The one that matches on the most of what it writes wins.
   if (spec.writes && candidates.length > 1) {

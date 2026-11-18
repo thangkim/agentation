@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // =============================================================================
 // PropertyField — one row of the inspect panel, rendered from a FieldSpec.
-// Token properties keep the design system's token dropdown with its Custom escape hatch.
+// Token properties keep the design system's token dropdown with its Custom escape hatch,
+// even when the element's document has no tokens for them (the dropdown says why).
 // =============================================================================
 
 import { computed, inject } from 'vue'
@@ -44,6 +45,8 @@ const unitOf = computed(() => props.spec.unit ?? value.value.match(NUMERIC)?.[2]
     :label="spec.label"
     :current-token="tokenInfo.current"
     :tokens="tokenInfo.options"
+    :note="tokenInfo.note"
+    :empty="tokenInfo.empty"
     :custom="customKind"
     :numeric-value="numericValue"
     :raw-value="value"

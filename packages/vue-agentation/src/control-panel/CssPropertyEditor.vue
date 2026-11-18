@@ -24,7 +24,8 @@ import { useInspectPanel } from '../composables/use-inspect-panel'
 import { ensureStylesLoaded, getStyleOf, isRemoteElement } from '../utils/frame-pierce'
 import { classifyElement } from './inspectors/element-classifier'
 import { findEditableTextNode } from './inspectors/find-editable-text-node'
-import { getTokenSpec, findMatchingToken, describeToken, type TokenSpec } from './inspectors/design-tokens'
+import { getTokenField, TOKEN_FIELDS, findMatchingToken, describeToken, type TokenSpec } from './inspectors/design-tokens'
+import { onDesignSystemChange } from './inspectors/design-system'
 import { EDITOR_CONTEXT, type EditorContext, type FieldSpec, type TokenInfo } from './editor-context'
 import type { CssProperty, ElementCategory } from './types'
 
@@ -111,9 +112,10 @@ function edited(...names: string[]): boolean {
   })
 }
 
-// Tokens come from the selected element's own document: an iframe ships its own CSS.
+// Tokens come from the selected element's own document: an iframe ships its own CSS
+// (or, when it has none, the page's design system adapted to render there).
 function specFor(prop: string): TokenSpec | null {
-  return props.element ? getTokenSpec(prop, props.element.ownerDocument) : null
+  return props.element ? getTokenField(prop, props.element.ownerDocument).spec : null
 }
 
 // Token choices are resolved once per element: probing every class is the slow part
@@ -130,10 +132,23 @@ function optionsFor(prop: string, spec: TokenSpec) {
 }
 
 function token(prop: string): TokenInfo | null {
-  const spec = specFor(prop)
-  if (!spec || !props.element) return null
+  if (!props.element) return null
   void revision.value
-  return { current: findMatchingToken(props.element, spec), options: optionsFor(prop, spec) }
+  const field = getTokenField(prop, props.element.ownerDocument)
+  const spec = field.spec
+  // A token field stays a token field without tokens, so the choice is always offered
+  if (!spec) {
+    if (!TOKEN_FIELDS.has(prop)) return null
+    return { current: null, options: [], empty: field.reason ?? 'No tokens for this property.' }
+  }
+  // Tokens of equal value render alike; the one picked last for this element is the one it uses.
+  const path = manipulation.selectedPath.value
+  const picked = path ? store.getLatestValue(path, prop) : null
+  return {
+    current: findMatchingToken(props.element, spec, picked),
+    options: optionsFor(prop, spec),
+    note: field.source === 'page' ? `From the page${field.system ? ` · ${field.system}` : ''}` : undefined,
+  }
 }
 
 function didChange(prop: string, value: string) {
@@ -225,8 +240,18 @@ function handlePanelShortcut(e: KeyboardEvent) {
   }
 }
 
-onMounted(() => document.addEventListener('keydown', handlePanelShortcut))
-onUnmounted(() => document.removeEventListener('keydown', handlePanelShortcut))
+// The vocabulary can change outside any tracked read (a frame's CSS or agent
+// answering late), so fields re-read it. Deferred: discovery may report mid-render.
+let offDesignSystem: (() => void) | null = null
+
+onMounted(() => {
+  document.addEventListener('keydown', handlePanelShortcut)
+  offDesignSystem = onDesignSystemChange(() => queueMicrotask(() => { revision.value++ }))
+})
+onUnmounted(() => {
+  document.removeEventListener('keydown', handlePanelShortcut)
+  offDesignSystem?.()
+})
 
 // -----------------------------------------------------------------------------
 // Per-element state: sizing, spacing modes and revealed optional fields
@@ -471,7 +496,13 @@ const BOX_MODES: { value: BoxMode; label: string }[] = [
 
 function setBoxMode(kind: 'padding' | 'margin', mode: BoxMode) {
   boxMode[kind] = mode
-  if (mode === 'none') applyToken(kind, kind === 'padding' ? 'p-0' : 'm-0')
+  if (mode !== 'none') return
+  // The system's zero step where it has one (`p-0`, or a value token of 0); otherwise plain 0px.
+  const spec = specFor(kind)
+  const zero = spec?.tokens.find(t => t === (kind === 'padding' ? 'p-0' : 'm-0')
+    || (spec.writes && parseFloat(spec.writes.get(t)?.[kind] ?? '') === 0))
+  if (zero) applyToken(kind, zero)
+  else apply(kind, '0px')
 }
 
 // -----------------------------------------------------------------------------
@@ -710,7 +741,7 @@ function getUnit(value: string): string {
         <!-- Typography -->
         <EditSection v-if="hasText" title="Typography" :style="{ order: typographyFirst ? 0 : 2 }">
           <div class="field-grid">
-            <PropertyField v-if="token('text-style')" :spec="F.textStyle" class="cell-full" />
+            <PropertyField :spec="F.textStyle" class="cell-full" />
             <PropertyField :spec="F.fontSize" />
             <PropertyField :spec="F.fontWeight" />
             <PropertyField :spec="F.fontFamily" class="cell-full" />

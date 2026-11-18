@@ -5,7 +5,7 @@ spacing, border width). Agentation hard-codes no design system. The list comes f
 selected element lives in, in this order:
 
 1. **A registered or published design system** (below). It applies to the page's own document only.
-   Its groups replace discovery's; a group it leaves out has no dropdown. The CSS variables the page
+   Its groups replace discovery's; a group it leaves out has no tokens. The CSS variables the page
    uses (point 3) still apply, because a descriptor cannot name them.
 2. **HDS**, where the document's CSS defines at least three of the Holistics Design System text styles
    (`text-heading-hero`, `text-body-sm`, …). This is the prototypes app.
@@ -33,11 +33,13 @@ selected element lives in, in this order:
    sets them (a family given as `var(--sans)` stays that reference). Publish `typography` (below) to
    offer named roles such as `title` and `caption` instead.
 
-Values are never in a descriptor. The panel reads them from the document by probing each class, so
-the dropdown shows what the page renders.
+A descriptor that names classes carries no values: the panel reads them from the document by probing
+each class, so the dropdown shows what the page renders. A descriptor can also give tokens by value
+(`typography`, and the value maps below) for a page with no token classes.
 
-A document with no such classes or variables gets no dropdowns, because a list naming classes the document does
-not define would change nothing when picked. Stylesheets from another origin without CORS are
+A document with no such classes or variables has no tokens of its own, because a list naming classes the
+document does not define would change nothing when picked (see "Token fields are always available"
+for what the field shows then). Stylesheets from another origin without CORS are
 skipped for the same reason.
 
 4. **CSS variables, inside a sandboxed iframe.** The toolbar cannot read the CSS of an iframe it
@@ -49,15 +51,50 @@ skipped for the same reason.
    panel offers them as `var(--ink)`, `var(--border)`, `var(--shadow-e1)` for Color, Border color,
    Fill, Shadow, Radius and the typography fields, and picking one writes that `var()` reference inline in the frame.
 
+   The agent also reports `vars`: every custom property the frame's CSS declares that its root
+   resolves, with that value, so the panel knows which of the page's `var(--x)` render there (below).
+
    Limits: only variables the frame's CSS actually uses (and defines on `:root`/`html`) are
-   offered; there are no text styles, spacing or border-width tokens in a frame, because a Data App
-   ships no shared utility classes; values are those of the theme at the time of the scan and
-   refresh about every 3 seconds. Until the agent answers, or when the frame uses no such variables,
-   the panel shows plain controls.
+   offered as the frame's own; it has no text style, spacing or border-width tokens of its own,
+   because a Data App ships no shared utility classes; values are those of the theme at the time of
+   the scan and refresh about every 3 seconds.
 
 With discovery the list holds only classes the build emitted. Tailwind v4 emits a utility only when
 the project uses it, so a role nobody uses yet is missing. Publish a descriptor when the list must be
 the full design system.
+
+## Token fields are always available
+
+Text style, Color, Fill, Border color, Border width, Radius, Shadow, Padding, Margin and Gap are
+always token fields, whether or not anything matches. When the element's value matches no token the
+field shows "Custom" with the raw value control, and the token button returns to the list. Text
+style has no raw control, so with no tokens at all it shows "None".
+
+**An iframe borrows the page's tokens.** The element's own document wins, property by property. Where
+an iframe has no tokens for a property, the top page's design system stands in, but only the parts
+that carry their own values: tokens given by value, text styles given by value, and the page's CSS
+variables, offered as values still named `var(--x)`. A literal value renders anywhere; `var(--x)`
+renders only where `--x` is defined; a class renders only where the frame's CSS defines it, so class
+groups never cross. The dropdown then starts with "From the page · <system>".
+
+Each `var(--x)` without a fallback in such a value is checked against the frame: kept where the frame
+defines `--x` (so the token follows the frame's theme), replaced by the page's own value of `--x`
+where only the page defines it, and dropped where neither does. A text style is dropped if any of its
+values cannot render. `var(--x, 4px)` renders anywhere and is kept as is. A same-origin frame is
+checked on its root's computed style; a mirrored frame against the `vars` its agent reported, and its
+hints and matches are probed in the page with those values filled in.
+
+**When there is nothing to offer**, the field says why in place of the tokens:
+
+- "anfra defines no border width tokens." (a registered system) or "No radius tokens in this
+  page's CSS." (discovery), on the page itself.
+- "Waiting for the frame to report its tokens." for a mirrored frame whose agent has not answered.
+- "None of anfra's shadow tokens work in this frame." when the page has tokens for the role but none
+  would render there (they are all classes, or reference variables neither defines).
+- "Neither this frame nor the page has spacing tokens."
+
+Padding and Margin's "None" mode writes the system's zero step (`p-0`, or a value token of 0) where
+there is one, and `0px` otherwise.
 
 ## The descriptor
 
@@ -78,14 +115,32 @@ interface DesignSystem {
     fontFamily?: string           // a family stack or `var(--sans)`
     letterSpacing?: string
   }>
+  // Tokens given by value: name → one CSS value. Any of the groups above may be
+  // an object instead of a class list.
+  textColors?: Record<string, string>    // Color
+  fills?: Record<string, string>         // Fill
+  borderColors?: Record<string, string>  // Border color
+  shadows?: Record<string, string>       // Shadow
+  radii?: Record<string, string>         // every radius field
+  spacing?: Record<string, string>       // padding, margin, gap, inset
+  borderWidths?: Record<string, string>  // every border width field
+  colors?: Record<string, string>        // DESIGN.md: Color, Fill and Border color, where their own map is absent
+  rounded?: Record<string, string>       // DESIGN.md: same as `radii`
 }
 ```
 
 `typography` is for a project whose text styles are values rather than classes. Each entry is a
 Text style option; picking it writes those declarations inline and clears the ones it leaves out
-(so `title` after `mono-label` drops the mono family). Values here are the exception to "never in
-a descriptor": a value style has no class to probe. Other keys (`fontFeature`) are ignored. When
+(so `title` after `mono-label` drops the mono family). Other keys (`fontFeature`) are ignored. When
 `textStyles` is also given, the classes win.
+
+The value maps do the same for the other fields: picking `on-surface` writes `color: var(--text)`,
+picking `lg` writes `border-radius: 10px`, and a padding axis writes both of its sides. A value can be
+a `var()` reference to the page's own variable, which keeps the page the one place the value lives,
+or a literal. The map's order is the dropdown's. A role given by value replaces the CSS variables
+discovery would offer for it; a class list for the same role wins over both. DESIGN.md's `colors` is
+one palette for every colour field, so a descriptor that wants text and fill colours apart gives
+`textColors` and `fills` instead.
 
 ## Publishing one
 
@@ -110,6 +165,14 @@ name (or, in `typography`, a single CSS value) is dropped, and a linked file on 
 
 The descriptor lives with the project whose tokens it names, so the design system and its list change
 in the same commit. When a project adds a token or role, it adds the class to its descriptor.
+
+## Example: the anfra interaction-patterns gallery
+
+The gallery is plain CSS over `:root` variables, with no utility classes. It publishes its design
+system inline (`gallery/gallery.src.html`), named after the anfra app's DESIGN.md and pointing each
+name at the gallery's variable: `typography`, `textColors` (`on-surface` → `var(--text)`), `fills`
+(`surface-chrome` → `var(--paper)`), `borderColors`, `shadows` (`e1` → `var(--e1)`), `rounded` and
+`spacing`. When DESIGN.md changes, that block changes with it.
 
 ## Example: the anfra app
 

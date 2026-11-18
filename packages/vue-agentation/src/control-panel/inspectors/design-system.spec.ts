@@ -4,7 +4,8 @@ import { getDesignSystem, loadPublishedDesignSystem, registerDesignSystem, reset
 import { classify, scanDocument } from './design-systems/discover'
 import { parseDesignSystem } from './design-systems/types'
 import { scanTypeStyles } from './design-systems/type-styles'
-import { describeToken, findMatchingToken, getTokenSpec, resolveToken } from './design-tokens'
+import { describeToken, findMatchingToken, getTokenField, getTokenSpec, resolveToken, TOKEN_FIELDS } from './design-tokens'
+import type { DesignSystem } from './design-systems/types'
 
 const remoteDocs = new Set<Document>()
 // What each mirrored frame has reported; absent until its agent answers.
@@ -236,8 +237,9 @@ describe('discovered design system', () => {
     expect(getTokenSpec('font-size', doc)!.tokens).toEqual(['var(--fs-sm)'])
     // A role the frame did not report has no dropdown
     expect(getTokenSpec('font-weight', doc)).toBeNull()
-    // The frame has no text styles or spacing classes to offer, and the page's registered system does not apply to it
+    // The frame has no text styles or spacing classes to offer, and the page's classes do not cross into it
     expect(getTokenSpec('text-style', doc)).toBeNull()
+    expect(getTokenField('text-style', doc).reason).toBe("None of anfra's text style tokens work in this frame.")
     expect(getTokenSpec('padding', doc)).toBeNull()
     expect(getTokenSpec('color')!.tokens).toContain('text-weak')
 
@@ -337,11 +339,275 @@ describe('registered design system', () => {
     expect(findMatchingToken(label, spec)).toBe('mono-label')
   })
 
+  it('offers colours, radii, spacing, borders and shadows a descriptor gives by value', () => {
+    document.head.innerHTML = `<style>:root { --text: rgb(20, 20, 20); --weak: rgb(90, 90, 90); --border: rgb(220, 220, 220) }
+      body { color: var(--text); border-color: var(--border) }</style>`
+    registerDesignSystem(parseDesignSystem({
+      name: 'anfra',
+      colors: { 'on-surface': 'var(--text)', surface: 'rgb(255, 255, 255)' },
+      textColors: { 'on-surface': 'var(--text)', 'on-surface-weak': 'var(--weak)' },
+      borderColors: { default: 'var(--border)' },
+      shadows: { none: 'none', e1: '0 1px 2px rgb(0 0 0 / 0.06)' },
+      rounded: { md: '6px', lg: '10px' },
+      spacing: { 'field-gap': '8px', 'form-gap': '24px', 'panel-inset': '8px' },
+      borderWidths: { hairline: '1px' },
+    })!)
+    // A role's own map beats the `colors` palette; a role without one takes the palette
+    expect(getTokenSpec('color')!.tokens).toEqual(['on-surface', 'on-surface-weak'])
+    expect(getTokenSpec('background-color')!.tokens).toEqual(['on-surface', 'surface'])
+    // The descriptor's tokens replace the variables the page's CSS uses for the role
+    expect(getTokenSpec('border-color')!.tokens).toEqual(['default'])
+    expect(getTokenSpec('box-shadow')!.tokens).toEqual(['none', 'e1'])
+    expect(getTokenSpec('border-top-left-radius')!.writes!.get('lg')).toEqual({ 'border-top-left-radius': '10px' })
+    expect(getTokenSpec('border-width')!.tokens).toEqual(['hairline'])
+    expect(getTokenSpec('gap')!.writes!.get('form-gap')).toEqual({ gap: '24px' })
+    // An axis writes both of its sides
+    expect(getTokenSpec('padding-x')!.writes!.get('field-gap')).toEqual({ 'padding-left': '8px', 'padding-right': '8px' })
+
+    const spec = getTokenSpec('color')!
+    expect(spec.family.test('text-weak')).toBe(false)
+    // The hint is what the token renders (jsdom leaves var() unresolved, so a literal shows it)
+    expect(describeToken('surface', getTokenSpec('background-color')!)).toBe('#ffffff')
+    const el = document.createElement('p')
+    el.style.color = 'var(--weak)'
+    document.body.appendChild(el)
+    expect(findMatchingToken(el, spec)).toBe('on-surface-weak')
+    el.style.padding = '0 8px'
+    expect(findMatchingToken(el, getTokenSpec('padding-x')!)).toBe('field-gap')
+    // Of two tokens of one value, the one last picked is the one shown
+    expect(findMatchingToken(el, getTokenSpec('padding-x')!, 'panel-inset')).toBe('panel-inset')
+    expect(findMatchingToken(el, getTokenSpec('padding-x')!, 'form-gap')).toBe('field-gap')
+  })
+
   it('builds spacing with auto margins from the registered steps', () => {
     registerDesignSystem({ name: 'x', spacing: ['0', '2', '4'] })
     expect(getTokenSpec('padding')!.tokens).toEqual(['p-0', 'p-2', 'p-4'])
     expect(getTokenSpec('margin-x')!.tokens).toEqual(['mx-0', 'mx-2', 'mx-4', 'mx-auto'])
     expect(getTokenSpec('padding')!.family.test('px-2')).toBe(true)
+  })
+})
+
+describe('token fields', () => {
+  afterEach(() => {
+    document.documentElement.removeAttribute('style')
+    remoteDocs.clear()
+    remoteTokens.clear()
+  })
+
+  const setPageVars = (vars: Record<string, string>) => {
+    for (const [name, value] of Object.entries(vars)) document.documentElement.style.setProperty(name, value)
+  }
+  const setFrameVars = (doc: Document, vars: Record<string, string>) => {
+    for (const [name, value] of Object.entries(vars)) doc.documentElement.style.setProperty(name, value)
+  }
+
+  // A descriptor whose every token carries its own value, so all of it can cross into a frame.
+  const PORTABLE: DesignSystem = {
+    name: 'anfra',
+    values: {
+      textColors: [{ name: 'ink', value: 'rgb(20, 20, 20)' }],
+      fills: [{ name: 'surface', value: 'rgb(255, 255, 255)' }],
+      radii: [{ name: 'md', value: '6px' }],
+      spacing: [{ name: 'field-gap', value: '8px' }],
+    },
+    typeStyles: [{ name: 'title', values: { 'font-size': '20px', 'line-height': '28px', 'font-weight': '600' } }],
+  }
+
+  it('lists the properties whose field is always a token field', () => {
+    for (const prop of [
+      'text-style', 'color', 'background-color', 'border-color', 'box-shadow',
+      'border-width', 'border-top-width', 'border-left-width',
+      'border-radius', 'border-top-left-radius', 'border-bottom-right-radius',
+      'padding', 'padding-top', 'padding-x', 'padding-y', 'margin', 'margin-left', 'margin-x', 'margin-y', 'gap',
+    ]) expect(TOKEN_FIELDS.has(prop), prop).toBe(true)
+    // Inset and single typography properties keep their plain control when there are no tokens
+    for (const prop of ['top', 'left', 'font-size', 'font-family', 'font-weight', 'width', 'opacity']) {
+      expect(TOKEN_FIELDS.has(prop), prop).toBe(false)
+    }
+  })
+
+  it("keeps the element's own document's tokens over the page's", () => {
+    registerDesignSystem(PORTABLE)
+    const doc = docWith(ANFRA_CSS)
+    const field = getTokenField('color', doc)
+    expect(field.source).toBe('document')
+    expect(field.system).toBeUndefined()
+    expect(field.spec!.tokens).toEqual(['text-weak', 'text-default'])
+    expect(getTokenField('text-style', doc).source).toBe('document')
+    expect(getTokenField('border-top-left-radius', doc).spec!.tokens).toContain('rounded-tl-xl')
+    // Decided per property: the frame's CSS has no fills, so the page's stand in
+    expect(getTokenField('background-color', doc)).toMatchObject({ source: 'page', system: 'anfra' })
+  })
+
+  it('says why the page has no tokens for a role', () => {
+    registerDesignSystem(ANFRA)
+    expect(getTokenField('padding')).toEqual({ spec: null, source: null, reason: 'anfra defines no spacing tokens.' })
+    expect(getTokenField('border-top-width').reason).toBe('anfra defines no border width tokens.')
+    expect(getTokenField('background-color').reason).toBe('anfra defines no fill tokens.')
+    resetDesignSystem()
+    expect(getTokenField('text-style')).toEqual({ spec: null, source: null, reason: "No text style tokens in this page's CSS." })
+    expect(getTokenField('color').reason).toBe("No text color tokens in this page's CSS.")
+    expect(getTokenField('margin-x').reason).toBe("No spacing tokens in this page's CSS.")
+  })
+
+  it("offers a same-origin frame without tokens the page's value tokens and text styles", () => {
+    registerDesignSystem(PORTABLE)
+    const doc = docWith('')
+    expect(getDesignSystem(doc)).toBeNull()
+
+    const color = getTokenField('color', doc)
+    expect(color).toMatchObject({ source: 'page', system: 'anfra' })
+    expect(color.spec!.tokens).toEqual(['ink'])
+    expect(color.spec!.writes!.get('ink')).toEqual({ color: 'rgb(20, 20, 20)' })
+    expect(getTokenField('border-bottom-left-radius', doc).spec!.writes!.get('md')).toEqual({ 'border-bottom-left-radius': '6px' })
+    expect(getTokenField('padding-x', doc).spec!.writes!.get('field-gap')).toEqual({ 'padding-left': '8px', 'padding-right': '8px' })
+
+    const style = getTokenField('text-style', doc)
+    expect(style.source).toBe('page')
+    expect(style.spec!.writes!.get('title')).toEqual({
+      'font-size': '20px', 'line-height': '28px', 'font-weight': '600', 'font-family': '', 'letter-spacing': '',
+    })
+    // Probed in the frame, where the element lives
+    expect(describeToken('ink', color.spec!, doc)).toBe('#141414')
+    const heading = doc.createElement('h1')
+    heading.style.cssText = 'font-size: 20px; line-height: 28px; font-weight: 600'
+    doc.body.appendChild(heading)
+    expect(findMatchingToken(heading, style.spec!)).toBe('title')
+
+    // A role neither has
+    expect(getTokenField('border-width', doc)).toEqual({
+      spec: null, source: null, reason: 'Neither this frame nor the page has border width tokens.',
+    })
+  })
+
+  it("never carries the page's class groups into a frame", () => {
+    registerDesignSystem({ ...ANFRA, values: { textColors: [{ name: 'ink', value: 'rgb(1, 2, 3)' }] } })
+    // The page itself uses its classes
+    expect(getTokenSpec('color')!.tokens).toEqual(ANFRA.textColors)
+    const doc = docWith('')
+    // The frame gets only what carries its own value
+    expect(getTokenField('color', doc).spec!.tokens).toEqual(['ink'])
+    expect(getTokenField('text-style', doc)).toEqual({
+      spec: null, source: null, reason: "None of anfra's text style tokens work in this frame.",
+    })
+    expect(getTokenField('box-shadow', doc).reason).toBe("None of anfra's shadow tokens work in this frame.")
+
+    // Discovered (unregistered) classes do not cross either
+    resetDesignSystem()
+    document.head.innerHTML = `<style>${ANFRA_CSS}</style>`
+    clock += 10_000 // past the page's rescan interval
+    expect(getTokenSpec('color')!.tokens).toEqual(['text-weak', 'text-default'])
+    expect(getTokenField('color', doc).reason).toBe("None of the page's text color tokens work in this frame.")
+  })
+
+  it('keeps a var() the frame defines, writes the page value where only the page does, and drops the rest', () => {
+    setPageVars({ '--text': 'rgb(20, 20, 20)', '--weak': 'rgb(90, 90, 90)', '--sans': 'Inter, sans-serif', '--alias': 'var(--weak)' })
+    registerDesignSystem({
+      name: 'anfra',
+      values: {
+        textColors: [
+          { name: 'on-surface', value: 'var(--text)' },
+          { name: 'on-weak', value: 'var(--weak)' },
+          { name: 'aliased', value: 'var(--alias)' },
+          { name: 'gone', value: 'var(--nowhere)' },
+          { name: 'with-fallback', value: 'var(--nowhere, red)' },
+        ],
+      },
+      typeStyles: [
+        { name: 'body', values: { 'font-size': '14px', 'font-family': 'var(--sans)' } },
+        { name: 'broken', values: { 'font-size': '12px', 'font-family': 'var(--nowhere)' } },
+      ],
+    })
+    const doc = docWith('')
+    setFrameVars(doc, { '--text': 'rgb(1, 1, 1)' })
+
+    const writes = getTokenField('color', doc).spec!.writes!
+    expect([...writes.keys()]).toEqual(['on-surface', 'on-weak', 'aliased', 'with-fallback'])
+    // The frame's own --text wins: the token still follows the frame's theme
+    expect(writes.get('on-surface')).toEqual({ color: 'var(--text)' })
+    expect(writes.get('on-weak')).toEqual({ color: 'rgb(90, 90, 90)' })
+    // A page value that is itself a reference is followed to a literal
+    expect(writes.get('aliased')).toEqual({ color: 'rgb(90, 90, 90)' })
+    // A reference with a fallback renders anywhere
+    expect(writes.get('with-fallback')).toEqual({ color: 'var(--nowhere, red)' })
+
+    // A text style is offered only if every one of its values renders
+    const style = getTokenField('text-style', doc).spec!
+    expect(style.tokens).toEqual(['body'])
+    expect(style.writes!.get('body')!['font-family']).toBe('Inter, sans-serif')
+
+    // The page keeps its references as they are
+    expect(getTokenSpec('color')!.writes!.get('on-weak')).toEqual({ color: 'var(--weak)' })
+  })
+
+  it("offers the page's CSS variables to a frame as values named var(--x)", () => {
+    document.head.innerHTML = `<style>:root { --ink: rgb(20, 20, 20); --paper: #fafafa }
+      body { color: var(--ink); background: var(--paper) }</style>`
+    const page = getDesignSystem()!
+    expect(getTokenSpec('color')!.variables).toBeDefined()
+
+    const doc = docWith(':root { --ink: rgb(1, 1, 1) }')
+    const color = getTokenField('color', doc)
+    expect(color).toMatchObject({ source: 'page' })
+    // A discovered system is not named in the note (it would read "From the page · page").
+    expect(color.system).toBeUndefined()
+    expect(color.spec!.tokens).toEqual(['var(--ink)'])
+    // Written as a value, not looked up as the frame's own variable
+    expect(color.spec!.variables).toBeUndefined()
+    expect(color.spec!.writes!.get('var(--ink)')).toEqual({ color: 'var(--ink)' })
+    expect(getTokenField('background-color', doc).spec!.writes!.get('var(--paper)')).toEqual({ 'background-color': '#fafafa' })
+  })
+
+  it('waits for a mirrored frame to report before offering the page tokens', () => {
+    registerDesignSystem(PORTABLE)
+    const doc = docWith('')
+    remoteDocs.add(doc)
+    expect(getTokenField('color', doc)).toEqual({ spec: null, source: null, reason: 'Waiting for the frame to report its tokens.' })
+    expect(getTokenField('text-style', doc).reason).toBe('Waiting for the frame to report its tokens.')
+    // The page itself is unaffected
+    expect(getTokenField('color').source).toBe('document')
+  })
+
+  it('adapts the page tokens to the variables a mirrored frame reported', () => {
+    setPageVars({ '--weak': 'rgb(90, 90, 90)' })
+    registerDesignSystem({
+      name: 'anfra',
+      values: {
+        textColors: [
+          { name: 'on-surface', value: 'var(--ink)' },
+          { name: 'on-weak', value: 'var(--weak)' },
+          { name: 'gone', value: 'var(--nowhere)' },
+        ],
+      },
+    })
+    const doc = docWith('')
+    remoteDocs.add(doc)
+    const empty = { textColors: [], borderColors: [], fills: [], shadows: [], radii: [], fontFamilies: [], fontSizes: [], fontWeights: [], lineHeights: [], letterSpacings: [] }
+    remoteTokens.set(doc, { ...empty, vars: { '--ink': 'rgb(24, 20, 31)' } })
+
+    const field = getTokenField('color', doc)
+    expect(field).toMatchObject({ source: 'page', system: 'anfra' })
+    expect([...field.spec!.writes!.entries()]).toEqual([
+      ['on-surface', { color: 'var(--ink)' }],
+      ['on-weak', { color: 'rgb(90, 90, 90)' }],
+    ])
+    // A mirror cannot be probed: the value is probed in the page with the frame's variables filled in
+    expect(describeToken('on-surface', field.spec!, doc)).toBe('#18141f')
+    const el = doc.createElement('p')
+    el.style.color = 'rgb(24, 20, 31)'
+    doc.body.appendChild(el)
+    expect(findMatchingToken(el, field.spec!)).toBe('on-surface')
+
+    // An agent that reports no `vars` reads as a frame that defines none
+    const old = docWith('')
+    remoteDocs.add(old)
+    remoteTokens.set(old, { ...empty })
+    expect(getTokenField('color', old).spec!.tokens).toEqual(['on-weak'])
+
+    // Neither the frame's variables nor the page's render
+    resetDesignSystem()
+    registerDesignSystem({ name: 'anfra', values: { textColors: [{ name: 'gone', value: 'var(--nowhere)' }] } })
+    expect(getTokenField('color', doc).reason).toBe("None of anfra's text color tokens work in this frame.")
   })
 })
 
@@ -369,6 +635,24 @@ describe('parseDesignSystem', () => {
     expect(ds!.typeStyles).toEqual([
       { name: 'title', values: { 'font-family': 'Inter', 'font-size': '20px', 'font-weight': '600', 'line-height': '28px' } },
     ])
+  })
+
+  it('reads DESIGN.md value maps, keeping class lists apart', () => {
+    const ds = parseDesignSystem({
+      name: 'anfra',
+      colors: { primary: 'oklch(0.565 0.194 300.3)', 'bad': 'red; background: url(x)', '<b>': 'red' },
+      rounded: { md: '6px', pill: 9999 },
+      spacing: ['2', '4'],
+      shadows: { e1: 'var(--e1)' },
+    })!
+    expect(ds.spacing).toEqual(['2', '4'])
+    expect(ds.values).toEqual({
+      textColors: [{ name: 'primary', value: 'oklch(0.565 0.194 300.3)' }],
+      fills: [{ name: 'primary', value: 'oklch(0.565 0.194 300.3)' }],
+      borderColors: [{ name: 'primary', value: 'oklch(0.565 0.194 300.3)' }],
+      shadows: [{ name: 'e1', value: 'var(--e1)' }],
+      radii: [{ name: 'md', value: '6px' }, { name: 'pill', value: '9999' }],
+    })
   })
 
   it('rejects a value that is not a descriptor', () => {
