@@ -134,7 +134,7 @@ export function useDrawKeys(session: DrawSession, cb: DrawKeyCallbacks) {
     swallow(e)
     if (session.capturing.value) return
 
-    if (mod) {
+    if (mod && !action) {
       switch (e.code) {
         case 'KeyZ':
           if (e.shiftKey) scene.redo()

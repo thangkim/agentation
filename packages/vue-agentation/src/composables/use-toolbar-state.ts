@@ -51,7 +51,7 @@ const SETTINGS_KEY = 'feedback-toolbar-settings'
 
 const DEFAULT_SETTINGS: ToolbarSettings = {
   outputDetail: 'detailed',
-  autoClearAfterCopy: false,
+  autoClearAfterCopy: true,
   annotationColorId: 'blue',
   blockInteractions: true,
   vueEnabled: true,

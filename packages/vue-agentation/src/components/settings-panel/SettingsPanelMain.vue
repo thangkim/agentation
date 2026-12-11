@@ -163,7 +163,7 @@ const showMcpNavIndicator = computed(
         class="checkbox-field"
         label="Clear on copy/send"
         :checked="settings.autoClearAfterCopy"
-        tooltip="Automatically clear annotations after copying"
+        tooltip="Clears all annotations after you copy or send them"
         @change="(checked) => emit('settings-change', { autoClearAfterCopy: checked })"
       />
       <CheckboxField

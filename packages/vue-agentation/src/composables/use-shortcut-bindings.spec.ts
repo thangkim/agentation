@@ -27,10 +27,15 @@ describe('comboFromEvent', () => {
     expect(comboFromEvent(key('KeyA', { altKey: true, shiftKey: true }))).toBe('Alt+Shift+KeyA')
   })
 
-  it('ignores bare modifiers and Cmd/Ctrl combos', () => {
+  it('ignores bare modifiers', () => {
     expect(comboFromEvent(key('ShiftLeft', { shiftKey: true }))).toBeNull()
-    expect(comboFromEvent(key('KeyF', { metaKey: true }))).toBeNull()
-    expect(comboFromEvent(key('KeyF', { ctrlKey: true }))).toBeNull()
+    expect(comboFromEvent(key('MetaLeft', { metaKey: true }))).toBeNull()
+    expect(comboFromEvent(key('ControlLeft', { ctrlKey: true }))).toBeNull()
+  })
+
+  it('builds Cmd and Ctrl combos', () => {
+    expect(comboFromEvent(key('KeyK', { metaKey: true }))).toBe('Cmd+KeyK')
+    expect(comboFromEvent(key('KeyK', { ctrlKey: true, shiftKey: true }))).toBe('Ctrl+Shift+KeyK')
   })
 })
 
@@ -54,6 +59,10 @@ describe('isReservedCombo', () => {
     expect(isReservedCombo('KeyZ')).toBe(true)
     expect(isReservedCombo('KeyG')).toBe(true)
     expect(isReservedCombo('Shift+KeyZ')).toBe(false)
+    expect(isReservedCombo('Cmd+KeyZ')).toBe(true)
+    expect(isReservedCombo('Ctrl+KeyC')).toBe(true)
+    expect(isReservedCombo('Cmd+KeyK')).toBe(false)
+    expect(isReservedCombo('Ctrl+Shift+KeyG')).toBe(false)
     expect(isReservedCombo('KeyB')).toBe(false)
   })
 })
@@ -66,7 +75,7 @@ describe('overrides', () => {
   })
 
   it('falls back to the default; empty string means unassigned', () => {
-    expect(effectiveCombo({}, 'feedback')).toBe('KeyF')
+    expect(effectiveCombo({}, 'feedback')).toBe('KeyA')
     expect(effectiveCombo({ feedback: '' }, 'feedback')).toBe('')
     expect(effectiveCombo({ feedback: 'KeyB' }, 'feedback')).toBe('KeyB')
   })
@@ -74,7 +83,7 @@ describe('overrides', () => {
 
 describe('conflicts and lookup', () => {
   it('flags a key already used in a shared scope', () => {
-    expect(findConflict({}, 'edit', 'KeyF')?.id).toBe('feedback')
+    expect(findConflict({}, 'edit', 'KeyA')?.id).toBe('feedback')
   })
 
   it('allows the same key in scopes that never overlap', () => {
@@ -85,11 +94,11 @@ describe('conflicts and lookup', () => {
   })
 
   it('a freed key can be taken by another action', () => {
-    expect(findConflict({ feedback: '' }, 'edit', 'KeyF')).toBeNull()
+    expect(findConflict({ feedback: '' }, 'edit', 'KeyA')).toBeNull()
   })
 
   it('unassigned actions match nothing', () => {
-    expect(actionForCombo({ feedback: '' }, 'KeyF', 'toolbar')).toBeNull()
+    expect(actionForCombo({ feedback: '' }, 'KeyA', 'toolbar')).toBeNull()
   })
 
   it('codeOfCombo drops modifiers', () => {
@@ -105,7 +114,7 @@ describe('useShortcutBindings', () => {
 
   it('rebinds, rejects clashes, clears and resets', () => {
     const sc = useShortcutBindings()
-    expect(sc.label('feedback')).toBe('F')
+    expect(sc.label('feedback')).toBe('A')
 
     expect(sc.set('feedback', 'KeyB')).toEqual({ ok: true })
     expect(sc.label('feedback')).toBe('B')
@@ -127,7 +136,7 @@ describe('useShortcutBindings', () => {
   it('setting a key back to its default drops the override', () => {
     const sc = useShortcutBindings()
     sc.set('feedback', 'KeyB')
-    sc.set('feedback', 'KeyF')
+    sc.set('feedback', 'KeyA')
     expect(sc.isCustom('feedback')).toBe(false)
     expect(sc.hasCustom()).toBe(false)
   })
@@ -135,15 +144,15 @@ describe('useShortcutBindings', () => {
   it('reset unassigns whoever took the default key since', () => {
     const sc = useShortcutBindings()
     sc.clear('feedback')
-    sc.set('edit', 'KeyF')
+    sc.set('edit', 'KeyA')
     sc.reset('feedback')
-    expect(sc.bindingOf('feedback')).toBe('KeyF')
+    expect(sc.bindingOf('feedback')).toBe('KeyA')
     expect(sc.bindingOf('edit')).toBe('')
   })
 
   it('matches nothing while a row is recording', () => {
     const sc = useShortcutBindings()
-    const e = { code: 'KeyF', altKey: false, shiftKey: false, metaKey: false, ctrlKey: false } as KeyboardEvent
+    const e = { code: 'KeyA', altKey: false, shiftKey: false, metaKey: false, ctrlKey: false } as KeyboardEvent
     expect(sc.actionFor(e, 'toolbar')).toBe('feedback')
     sc.recording.value = true
     expect(sc.actionFor(e, 'toolbar')).toBeNull()
@@ -159,10 +168,10 @@ describe('default bindings', () => {
     }
   })
 
-  it('C copies and D draws with the pen; S is unbound, in the toolbar and in Draw mode', () => {
+  it('Shift+C copies and D draws with the pen; S is unbound, in the toolbar and in Draw mode', () => {
     const sc = useShortcutBindings()
     for (const scope of ['toolbar', 'draw'] as const) {
-      expect(sc.actionFor(key('KeyC') as KeyboardEvent, scope)).toBe('copy')
+      expect(sc.actionFor(key('KeyC', { shiftKey: true }) as KeyboardEvent, scope)).toBe('copy')
       expect(sc.actionFor(key('KeyD') as KeyboardEvent, scope)).toBe('pen')
       expect(sc.actionFor(key('KeyS') as KeyboardEvent, scope)).toBeNull()
     }
