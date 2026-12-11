@@ -44,12 +44,12 @@ export type ToolbarItemDef = {
 
 /** Default order. Items not shown by default sit after Clear all. */
 export const TOOLBAR_ITEMS: readonly ToolbarItemDef[] = [
-  { id: 'feedback',        label: 'Feedback',         shortcut: 'A',       defaultShown: true },
+  { id: 'feedback',        label: 'Feedback',         shortcut: 'C',       defaultShown: true },
   { id: 'edit',            label: 'Edit',             shortcut: 'E',       defaultShown: true },
   { id: 'draw',            label: 'Draw',             shortcut: 'D',       defaultShown: true },
-  { id: 'shapes',          label: 'Shapes',           shortcut: 'R O L ⇧A', defaultShown: true, split: true },
+  { id: 'shapes',          label: 'Shapes',           shortcut: 'R O L A', defaultShown: true, split: true },
   { id: 'text',            label: 'Text',             shortcut: 'T',       defaultShown: true },
-  { id: 'send',            label: 'Copy',             shortcut: '⇧C',       defaultShown: true },
+  { id: 'send',            label: 'Copy',             shortcut: '⌘C',       defaultShown: true },
   { id: 'markers',         label: 'Hide markers',     shortcut: 'H',       defaultShown: true },
   { id: 'clear',           label: 'Clear all',        shortcut: 'X',       defaultShown: true },
   { id: 'layout',          label: 'Layout',           shortcut: '⇧L',      defaultShown: false },

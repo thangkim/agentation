@@ -10,7 +10,8 @@
 // prefixes in that order, then KeyboardEvent.code ("KeyF", "Alt+Shift+KeyA",
 // "Cmd+KeyK"). Letters match on e.code because Option rewrites e.key on macOS.
 // Cmd/Ctrl combos are bindable, except the editing keys Draw mode and the page
-// own (Cmd+Z, Cmd+C and so on, see RESERVED_MOD_CODES).
+// own (Cmd+Z, Cmd+V and so on, see RESERVED_MOD_CODES). Cmd+C is the default Copy;
+// Draw mode keeps it for copying selected layers.
 //
 // Only differences from the default are stored. '' means "no shortcut".
 //
@@ -56,15 +57,18 @@ export type ShortcutDef = {
   scopes: readonly ShortcutScope[]
 }
 
+/** Cmd on Mac, Ctrl elsewhere: the modifier the shipped defaults use. */
+const MOD = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? 'Cmd+' : 'Ctrl+'
+
 const BOTH = ['toolbar', 'draw'] as const
 const TOOLBAR = ['toolbar'] as const
 const DRAW = ['draw'] as const
 
 export const SHORTCUTS: readonly ShortcutDef[] = [
-  { id: 'toggle-toolbar', label: 'Open or close toolbar', group: 'General', default: 'Alt+Shift+KeyA', scopes: BOTH },
-  { id: 'feedback', label: 'Feedback', group: 'General', default: 'KeyA', scopes: BOTH },
+  { id: 'toggle-toolbar', label: 'Open or close toolbar', group: 'General', default: `${MOD}Shift+KeyA`, scopes: BOTH },
+  { id: 'feedback', label: 'Feedback', group: 'General', default: 'KeyC', scopes: BOTH },
   { id: 'edit', label: 'Edit', group: 'General', default: 'KeyE', scopes: BOTH },
-  { id: 'copy', label: 'Copy', group: 'General', default: 'Shift+KeyC', scopes: BOTH },
+  { id: 'copy', label: 'Copy', group: 'General', default: `${MOD}KeyC`, scopes: BOTH },
   { id: 'markers', label: 'Hide or show markers', group: 'General', default: 'KeyH', scopes: TOOLBAR },
   { id: 'clear', label: 'Clear all', group: 'General', default: 'KeyX', scopes: TOOLBAR },
 
@@ -72,7 +76,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'rect', label: 'Rectangle', group: 'Draw', default: 'KeyR', scopes: BOTH },
   { id: 'ellipse', label: 'Ellipse', group: 'Draw', default: 'KeyO', scopes: BOTH },
   { id: 'line', label: 'Line', group: 'Draw', default: 'KeyL', scopes: BOTH },
-  { id: 'arrow', label: 'Arrow', group: 'Draw', default: 'Shift+KeyA', scopes: BOTH },
+  { id: 'arrow', label: 'Arrow', group: 'Draw', default: 'KeyA', scopes: BOTH },
   { id: 'text', label: 'Text', group: 'Draw', default: 'KeyT', scopes: BOTH },
   { id: 'select', label: 'Select layers', group: 'Draw', default: 'KeyV', scopes: DRAW },
   { id: 'marquee', label: 'Select area', group: 'Draw', default: 'KeyM', scopes: DRAW },
@@ -152,13 +156,18 @@ const RESERVED_COMBOS = new Set(['KeyZ', 'KeyG'])
 
 /** Cmd/Ctrl editing keys: Draw mode (undo, redo, cut, copy, paste, duplicate, zoom) and measure (select all) own them. */
 const RESERVED_MOD_CODES = new Set([
-  'KeyZ', 'KeyY', 'KeyX', 'KeyC', 'KeyV', 'KeyD', 'KeyJ', 'KeyA', 'Equal', 'Minus',
+  'KeyZ', 'KeyY', 'KeyX', 'KeyV', 'KeyD', 'KeyJ', 'KeyA', 'Equal', 'Minus',
 ])
 
 export function isReservedCombo(combo: string): boolean {
   const parts = combo.split('+')
   const hasMod = parts.includes('Cmd') || parts.includes('Ctrl')
-  if (hasMod) return RESERVED_MOD_CODES.has(codeOfCombo(combo))
+  if (hasMod) {
+    const code = codeOfCombo(combo)
+    // Cmd+Shift+A is free (it opens the toolbar); Cmd+A selects all guides.
+    if (code === 'KeyA' && parts.includes('Shift')) return false
+    return RESERVED_MOD_CODES.has(code)
+  }
   return RESERVED_CODES.has(codeOfCombo(combo)) || RESERVED_COMBOS.has(combo)
 }
 
