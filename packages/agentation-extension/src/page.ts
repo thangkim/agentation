@@ -15,6 +15,7 @@
 
 import { createApp, type App } from 'vue'
 import { AgentationWithInspectPanel } from 'vue-agentation'
+import { renderMarkdownPage } from './markdown'
 
 declare global {
   // Set by the build (vite.config.ts inlineCss): every stylesheet the bundle extracted
@@ -153,7 +154,9 @@ window.addEventListener(STATE_EVENT, onState)
 
 // bridge.js injects this at document_start, before <body> exists.
 // The on/off attribute is normally set by then; default to on until it says otherwise.
+// A Markdown file is rendered first, whether the toolbar is on or off: the page is unreadable without it.
 function start() {
+  renderMarkdownPage()
   apply(document.documentElement.dataset.agentationExtension)
 }
 if (document.body) start()

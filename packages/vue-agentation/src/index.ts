@@ -93,6 +93,7 @@ export {
   detectVueApp,
 } from './utils/source-location'
 export type { SourceLocation, SourceLocationResult, SourceLocationNotFoundReason } from './utils/source-location'
+export { MARKDOWN_SOURCE_ATTR, MARKDOWN_LINES_ATTR, detectMarkdownSource } from './utils/markdown-source'
 
 // Extension API types
 export type { AgentationInspector, InspectorResult, AgentationMode } from './extension-api'

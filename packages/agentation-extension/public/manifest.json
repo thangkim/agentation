@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Agentation",
   "version": "0.2.0",
-  "description": "Agentation toolbar on the local Holistics app, and on any site you enable (private, unpacked).",
+  "description": "Agentation toolbar on the local Holistics app, on Markdown files opened from disk, and on any site you enable (private, unpacked).",
   "permissions": [
     "storage",
     "activeTab",
@@ -11,7 +11,8 @@
   "host_permissions": [
     "http://localhost:3000/*",
     "http://127.0.0.1:3000/*",
-    "http://127.0.0.1:7878/*"
+    "http://127.0.0.1:7878/*",
+    "file:///*"
   ],
   "optional_host_permissions": [
     "http://*/*",
@@ -28,7 +29,10 @@
       "matches": [
         "http://localhost:3000/*",
         "http://127.0.0.1:3000/*",
-        "http://127.0.0.1:7878/*"
+        "http://127.0.0.1:7878/*",
+        "file:///*.md",
+        "file:///*.markdown",
+        "file:///*.mdx"
       ],
       "js": [
         "bridge.js"
@@ -61,7 +65,8 @@
       "matches": [
         "http://localhost:3000/*",
         "http://127.0.0.1:3000/*",
-        "http://127.0.0.1:7878/*"
+        "http://127.0.0.1:7878/*",
+        "file:///*"
       ]
     }
   ]

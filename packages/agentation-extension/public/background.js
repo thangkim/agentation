@@ -1,10 +1,16 @@
 // Toolbar button.
-// - On localhost:3000 / 127.0.0.1:3000/7878: turns Agentation on or off globally.
+// - On localhost:3000 / 127.0.0.1:3000/7878, and on a Markdown file opened from disk: turns Agentation on or off globally.
 // - On any other http(s) site: enables or disables Agentation for that site only.
 
 const ENABLED_KEY = 'enabled'
 const SITES_KEY = 'sites'
 const LOCAL_HOSTS = new Set(['localhost:3000', '127.0.0.1:3000', '127.0.0.1:7878'])
+const MARKDOWN_FILE = /\.(md|markdown|mdx)$/i
+
+/** Pages the manifest's content scripts already cover, switched by the global toggle. */
+function isBuiltIn(u) {
+  return LOCAL_HOSTS.has(u.host) || (u.protocol === 'file:' && MARKDOWN_FILE.test(u.pathname))
+}
 
 async function isEnabled() {
   const items = await chrome.storage.local.get({ [ENABLED_KEY]: true })
@@ -31,7 +37,7 @@ async function showTabState(tabId, url) {
   let title = 'Agentation'
   try {
     const u = new URL(url)
-    if (LOCAL_HOSTS.has(u.host)) {
+    if (isBuiltIn(u)) {
       const enabled = await isEnabled()
       text = enabled ? '' : 'off'
       title = `Agentation: ${enabled ? 'on' : 'off'}`
@@ -134,7 +140,7 @@ chrome.action.onClicked.addListener(async (tab) => {
     return
   }
 
-  if (LOCAL_HOSTS.has(u.host)) {
+  if (isBuiltIn(u)) {
     const next = !(await isEnabled())
     await chrome.storage.local.set({ [ENABLED_KEY]: next })
     showGlobalState(next)

@@ -56,6 +56,21 @@ click on **Reload** in the extensions page.
   **Cmd+J** copies the area to a new layer in place, **Cmd+D** deselects,
   **Delete** leaves a hole, **Cmd+X/C/V** cut, copy and paste the area.
 
+## Markdown files
+
+Agentation renders a Markdown file before it mounts. Each note then names the
+file and lines it came from, for example `**Source:** /path/plan.md:7-9`, so an
+agent edits the right part of the `.md` file.
+
+- **Chrome or Brave:** open the file as `file:///…/plan.md`. The extension
+  matches `.md`, `.markdown` and `.mdx`. Once, turn on **Allow access to file
+  URLs** in the extension's details page; Chrome gives no file access without it.
+- **BB Browser tab or file preview:** the `agentation-draw` plugin serves the
+  page from `/api/v1/plugins/agentation-draw/http/markdown?path=<absolute path>`.
+  Pick **Markdown (Agentation)** as the opener for `.md` in Settings → Files, or
+  right-click a file link → Open with. The page reloads when the file changes.
+- Images with relative paths do not show yet.
+
 ## How it's built
 
 | File | Runs in | Does |

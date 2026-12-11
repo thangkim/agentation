@@ -16,6 +16,8 @@
 // - __vueParentComponent is a Vue internal — may change across versions
 // =============================================================================
 
+import { detectMarkdownSource } from './markdown-source'
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -418,6 +420,8 @@ export function checkSourceLocationSupport(): {
 // =============================================================================
 
 export async function detectSourceFile(element: HTMLElement): Promise<string | undefined> {
+  const markdown = detectMarkdownSource(element)
+  if (markdown) return markdown
   const result = await getSourceLocation(element)
   const loc = result.found ? result : await findNearestComponentSource(element)
   if (loc.found && loc.source) {

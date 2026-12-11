@@ -27,6 +27,7 @@ import {
   type DescribePoint,
 } from '../../utils/draw-describe'
 import { identifyElement, closestCrossingShadow } from '../../utils/element-identification'
+import { detectMarkdownSource } from '../../utils/markdown-source'
 
 export type DrawingExport = {
   /** PNG data URL at screenshot size × dpr. */
@@ -86,7 +87,9 @@ function nameAt(x: number, y: number): string | null {
   const el = deepElementFromPoint(x, y)
   if (!el || el === document.documentElement || el === document.body) return null
   if (closestCrossingShadow(el, '[data-agentation-root]') || closestCrossingShadow(el, '[data-feedback-toolbar]')) return null
-  return identifyElement(el).name
+  const name = identifyElement(el).name
+  const source = detectMarkdownSource(el)
+  return source ? `${name} (${source})` : name
 }
 
 /**
