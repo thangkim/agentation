@@ -220,7 +220,7 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
     // -------------------------------------------------------------------------
     // Everything else — only while the toolbar is open and never while typing.
     // -------------------------------------------------------------------------
-    if (isTyping || e.metaKey || e.ctrlKey || !isActive.value) return
+    if (isTyping || !isActive.value) return
 
     // G — guide sub-mode, measurement mode only (fixed, like the other measure keys)
     if (!action) {

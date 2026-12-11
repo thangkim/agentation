@@ -6,10 +6,12 @@
 // handler, the pause-animations key and every tooltip hint read from here, so a
 // rebind takes effect everywhere at once.
 //
-// A binding is a combo string: optional "Alt+" and "Shift+" prefixes, then
-// KeyboardEvent.code ("KeyF", "Alt+Shift+KeyA"). Letters match on e.code because
-// Option rewrites e.key on macOS. Cmd/Ctrl combos are not bindable: the browser
-// and the page own them (Cmd+Z undo stays fixed).
+// A binding is a combo string: optional "Cmd+", "Ctrl+", "Alt+" and "Shift+"
+// prefixes in that order, then KeyboardEvent.code ("KeyF", "Alt+Shift+KeyA",
+// "Cmd+KeyK"). Letters match on e.code because Option rewrites e.key on macOS.
+// Cmd/Ctrl combos are bindable, except the editing keys Draw mode and the page
+// own (Cmd+Z, Cmd+V and so on, see RESERVED_MOD_CODES). Cmd+C is the default Copy;
+// Draw mode keeps it for copying selected layers.
 //
 // Only differences from the default are stored. '' means "no shortcut".
 //
@@ -55,15 +57,18 @@ export type ShortcutDef = {
   scopes: readonly ShortcutScope[]
 }
 
+/** Cmd on Mac, Ctrl elsewhere: the modifier the shipped defaults use. */
+const MOD = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? 'Cmd+' : 'Ctrl+'
+
 const BOTH = ['toolbar', 'draw'] as const
 const TOOLBAR = ['toolbar'] as const
 const DRAW = ['draw'] as const
 
 export const SHORTCUTS: readonly ShortcutDef[] = [
-  { id: 'toggle-toolbar', label: 'Open or close toolbar', group: 'General', default: 'Alt+Shift+KeyA', scopes: BOTH },
-  { id: 'feedback', label: 'Feedback', group: 'General', default: 'KeyF', scopes: BOTH },
+  { id: 'toggle-toolbar', label: 'Open or close toolbar', group: 'General', default: `${MOD}Shift+KeyA`, scopes: BOTH },
+  { id: 'feedback', label: 'Feedback', group: 'General', default: 'KeyC', scopes: BOTH },
   { id: 'edit', label: 'Edit', group: 'General', default: 'KeyE', scopes: BOTH },
-  { id: 'copy', label: 'Copy', group: 'General', default: 'KeyC', scopes: BOTH },
+  { id: 'copy', label: 'Copy', group: 'General', default: `${MOD}KeyC`, scopes: BOTH },
   { id: 'markers', label: 'Hide or show markers', group: 'General', default: 'KeyH', scopes: TOOLBAR },
   { id: 'clear', label: 'Clear all', group: 'General', default: 'KeyX', scopes: TOOLBAR },
 
@@ -97,13 +102,11 @@ const MODIFIER_CODES = new Set([
 ])
 
 /**
- * Combo for a key event, or null when it can't be a shortcut (a bare modifier,
- * or Cmd/Ctrl held).
+ * Combo for a key event, or null when it can't be a shortcut (a bare modifier).
  */
 export function comboFromEvent(e: Pick<KeyboardEvent, 'code' | 'altKey' | 'shiftKey' | 'metaKey' | 'ctrlKey'>): string | null {
   if (!e.code || MODIFIER_CODES.has(e.code) || e.code === 'Unidentified') return null
-  if (e.metaKey || e.ctrlKey) return null
-  return `${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${e.code}`
+  return `${e.metaKey ? 'Cmd+' : ''}${e.ctrlKey ? 'Ctrl+' : ''}${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${e.code}`
 }
 
 /** KeyboardEvent.code part of a combo ("Alt+Shift+KeyA" → "KeyA"). */
@@ -136,8 +139,10 @@ export function formatCombo(combo: string, mac: boolean = IS_MAC): string {
   const code = parts[parts.length - 1]
   const shift = parts.includes('Shift')
   const alt = parts.includes('Alt')
-  if (mac) return `${shift ? '⇧' : ''}${alt ? '⌥' : ''}${keyLabel(code)}`
-  return [shift ? 'Shift' : '', alt ? 'Alt' : '', keyLabel(code)].filter(Boolean).join('+')
+  const cmd = parts.includes('Cmd')
+  const ctrl = parts.includes('Ctrl')
+  if (mac) return `${ctrl ? '⌃' : ''}${shift ? '⇧' : ''}${alt ? '⌥' : ''}${cmd ? '⌘' : ''}${keyLabel(code)}`
+  return [ctrl ? 'Ctrl' : '', cmd ? 'Win' : '', shift ? 'Shift' : '', alt ? 'Alt' : '', keyLabel(code)].filter(Boolean).join('+')
 }
 
 /** Keys the editors and Draw mode already own; they can't be bound bare or with Shift/Alt. */
@@ -149,7 +154,20 @@ const RESERVED_CODES = new Set([
 /** Plain Z is Draw mode's zoom; G is the measure guide switch. */
 const RESERVED_COMBOS = new Set(['KeyZ', 'KeyG'])
 
+/** Cmd/Ctrl editing keys: Draw mode (undo, redo, cut, copy, paste, duplicate, zoom) and measure (select all) own them. */
+const RESERVED_MOD_CODES = new Set([
+  'KeyZ', 'KeyY', 'KeyX', 'KeyV', 'KeyD', 'KeyJ', 'KeyA', 'Equal', 'Minus',
+])
+
 export function isReservedCombo(combo: string): boolean {
+  const parts = combo.split('+')
+  const hasMod = parts.includes('Cmd') || parts.includes('Ctrl')
+  if (hasMod) {
+    const code = codeOfCombo(combo)
+    // Cmd+Shift+A is free (it opens the toolbar); Cmd+A selects all guides.
+    if (code === 'KeyA' && parts.includes('Shift')) return false
+    return RESERVED_MOD_CODES.has(code)
+  }
   return RESERVED_CODES.has(codeOfCombo(combo)) || RESERVED_COMBOS.has(combo)
 }
 

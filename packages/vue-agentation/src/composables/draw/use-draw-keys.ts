@@ -134,7 +134,9 @@ export function useDrawKeys(session: DrawSession, cb: DrawKeyCallbacks) {
     swallow(e)
     if (session.capturing.value) return
 
-    if (mod) {
+    // Cmd+C copies the selected layers; with none selected it is the bound Copy.
+    const copiesLayers = action === 'copy' && e.code === 'KeyC' && scene.selection.value.length > 0
+    if (mod && (!action || copiesLayers)) {
       switch (e.code) {
         case 'KeyZ':
           if (e.shiftKey) scene.redo()

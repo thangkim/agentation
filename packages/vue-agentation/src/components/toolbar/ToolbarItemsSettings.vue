@@ -127,11 +127,8 @@ function onRecordKeyDown(e: KeyboardEvent) {
     return
   }
   const combo = comboFromEvent(e)
-  if (!combo) {
-    // A bare modifier is still on its way to a combo; Cmd/Ctrl never is.
-    if (e.metaKey || e.ctrlKey) error.value = 'Cmd and Ctrl combos are left to the browser'
-    return
-  }
+  // A bare modifier is still on its way to a combo.
+  if (!combo) return
   const result = shortcuts.set(id, combo)
   if (result.ok) stopRecording()
   else error.value = result.reason
@@ -312,7 +309,7 @@ function onGripKey(e: KeyboardEvent, id: ToolbarItemId, index: number) {
     </div>
 
     <p v-if="error" class="toolbar-items-error">{{ error }}</p>
-    <p v-else class="toolbar-items-note">Click a key, then press the new one. Shift and Option can be added. Settings and Close always show at the end.</p>
+    <p v-else class="toolbar-items-note">Click a key, then press the new one. Cmd, Ctrl, Shift and Option can be added. Settings and Close always show at the end.</p>
   </div>
 </template>
 
